@@ -1,9 +1,61 @@
 # Kestrel
 
-An open-source, real-time HDR video processor for Linux x86 with an Nvidia GPU:
-frame-by-frame dynamic tone mapping, aspect-ratio handling (NLS, masking, CIW),
-geometry correction, 3D LUT calibration and motion interpolation up to 4K120.
+An open-source, real-time HDR video processor for Linux x86 with an Nvidia GPU.
+HDMI in (capture card) or files played on the box, processed on the GPU, straight
+out to the projector or TV.
 
-Licensed under the GNU GPL v3 or later (see `LICENSE`).
+- **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
+  scene cut's first frame and makes room for highlights before they appear.
+- **Picture shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
+  stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
+  the bars kept in view.
+- **Geometry:** 8-point keystone and barrel / pincushion correction.
+- **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
+  reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
+  built at full resolution on the GPU, with scene-cut and confidence fallbacks.
+- **Calibration:** 3D LUTs (.cube), display gamut mapping, SDR / HDR10 output.
+- **Software genlock** for capture: follows the source clock, absorbs drift.
+- **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
+  trace, bypass switches, freeze/step, timings).
 
-Development happens on branches; see the open pull requests.
+Licensed under the **GNU GPL v3 or later** (see `LICENSE`).
+
+![Kestrel web UI](docs/img/ui.png)
+
+## Status
+
+| Part | State |
+|---|---|
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, keystone, cadence, clock lock | done, 34 unit tests |
+| GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
+| File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
+| Direct display output (VK_KHR_display), frame-rate matching | written, needs a real GPU + display to test |
+| Control socket, debug API, web UI (Python), profiles | done, 7 UI tests |
+| DeckLink capture | written against the SDK, not yet compiled |
+| RIFE on TensorRT | written against TensorRT 10, not yet compiled |
+| Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
+| Bitstream audio passthrough, Dolby Vision beyond libplacebo's mapping, HDMI 2.1 VRR | planned |
+
+## Quick start
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config libplacebo-dev \
+     libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
+     nlohmann-json3-dev
+cmake -S . -B build -G Ninja && ninja -C build
+build/kestrel_tests
+
+# Test pattern -> file, with interpolation to 120 Hz:
+build/kestreld -c '' -i testpattern -o y4m:/tmp/out.y4m -n 60 \
+    -s '{"interp":{"enabled":true,"target_hz":120}}'
+
+# Play a file on the display (console, no desktop running):
+build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
+
+# Web UI on http://<box>:8080/
+cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
+```
+
+More: [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+[architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
+[interpolation](docs/interpolation.md)

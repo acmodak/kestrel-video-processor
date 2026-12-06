@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Kestrel web UI
+After=kestreld.service
+Wants=kestreld.service
+
+[Service]
+Type=simple
+User=kestrel
+Group=kestrel
+StateDirectory=kestrel
+WorkingDirectory=/opt/kestrel/ui
+ExecStart=/usr/bin/python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080 --profiles /var/lib/kestrel/profiles
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

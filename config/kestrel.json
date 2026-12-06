@@ -1,0 +1,119 @@
+{
+  "aspect": {
+    "anamorphic_factor": 1.0,
+    "auto_detect": true,
+    "detect_hold_frames": 12,
+    "detect_threshold": 0.04,
+    "keep_subtitles": true,
+    "mask_bottom": 0.0,
+    "mask_left": 0.0,
+    "mask_right": 0.0,
+    "mask_top": 0.0,
+    "mode": "fit",
+    "nls_center": 0.6,
+    "nls_strength": 0.5,
+    "screen_aspect": 1.77778,
+    "vertical_anchor": "center"
+  },
+  "calibration": {
+    "enabled": false,
+    "lut3d_path": ""
+  },
+  "display": {
+    "black_nits": 0.005,
+    "gamma": "bt1886",
+    "height": 2160,
+    "output": "sdr_bt2020",
+    "peak_nits": 100.0,
+    "primaries": "bt2020",
+    "refresh_hz": 0.0,
+    "width": 3840
+  },
+  "geometry": {
+    "barrel": 0.0,
+    "enabled": false,
+    "points": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        0.0
+      ]
+    ]
+  },
+  "input": {
+    "decklink_device": 0,
+    "loop": false,
+    "path": "/srv/films/film.mkv",
+    "source": "file"
+  },
+  "interp": {
+    "confidence": 0.5,
+    "enabled": false,
+    "flow_backend": "cpu",
+    "flow_width": 480,
+    "mode": "flow",
+    "model_path": "",
+    "scene_cut": 6.0,
+    "strength": 1.0,
+    "target_hz": 120.0
+  },
+  "log_level": "info",
+  "output": {
+    "display_index": 0,
+    "max_frames": 0,
+    "path": "",
+    "sink": "display"
+  },
+  "scaling": {
+    "antiringing": 0.6,
+    "deband": true,
+    "downscaler": "mitchell",
+    "upscaler": "ewa_lanczossharp"
+  },
+  "server": {
+    "bind": "0.0.0.0",
+    "enabled": true,
+    "port": 8080
+  },
+  "tonemap": {
+    "brightness": 0.0,
+    "contrast_recovery": 0.3,
+    "curve": "spline",
+    "enabled": true,
+    "knee_offset": 1.0,
+    "lookahead_frames": 4,
+    "max_peak_nits": 10000.0,
+    "min_peak_nits": 100.0,
+    "percentile": 99.99,
+    "scene_high": 3.0,
+    "scene_low": 1.0,
+    "smoothing_frames": 20.0
+  }
+}

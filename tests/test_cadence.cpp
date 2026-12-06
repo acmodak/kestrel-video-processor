@@ -2,6 +2,8 @@
 #include "interp/cadence.hpp"
 #include "test.hpp"
 
+#include <cmath>
+
 using namespace kestrel;
 
 TEST(cadence_24_to_120_is_five_even_steps)
@@ -58,4 +60,32 @@ TEST(snap_rates)
     CHECK_NEAR(snap_frame_rate(23.976), 24000.0 / 1001, 1e-9);
     CHECK_NEAR(snap_frame_rate(59.94), 60000.0 / 1001, 1e-9);
     CHECK_NEAR(snap_frame_rate(25.0), 25.0, 1e-9);
+}
+
+TEST(cadence_millisecond_timestamps_neither_skip_nor_repeat)
+{
+    // MKV-style rounded timestamps for 23.976 fps, shown at 23.976 Hz (and 119.88 Hz).
+    std::vector<double> ft;
+    std::vector<int64_t> idx;
+    for (int i = 0; i < 200; i++) {
+        ft.push_back(std::round(i * 1001.0 / 24000.0 * 1000.0) / 1000.0);
+        idx.push_back(i);
+    }
+    for (int mult : {1, 5}) {
+        CadenceParams p;
+        p.mode = mult == 1 ? InterpMode::Repeat : InterpMode::Flow;
+        double hz = 24000.0 / 1001.0 * mult;
+        int64_t last = -1;
+        int skips = 0, repeats = 0;
+        for (int k = 0; k < 150 * mult; k++) {
+            CadenceStep s = plan_step(k / hz, ft, idx, p);
+            if (s.synthesize())
+                continue;
+            if (last >= 0 && s.a == last) repeats++;
+            if (last >= 0 && s.a > last + 1) skips++;
+            last = s.a;
+        }
+        CHECK(skips == 0);
+        CHECK(repeats == 0);
+    }
 }

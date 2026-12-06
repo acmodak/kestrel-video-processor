@@ -10,7 +10,7 @@ static float apply_strength(float t, const CadenceParams &p)
 {
     switch (p.mode) {
     case InterpMode::Repeat:
-        return 0.0f;
+        return t < 0.5f ? 0.0f : 1.0f; // nearest frame
     case InterpMode::Blend:
     case InterpMode::Flow: {
         // Pull toward the nearer frame: strength 1 keeps t, 0 snaps to it.
@@ -40,10 +40,13 @@ CadenceStep plan_step(double time, const std::vector<double> &ft,
     double t0 = ft[j - 1], t1 = ft[j];
     float t = t1 > t0 ? float((time - t0) / (t1 - t0)) : 0.0f;
     t = apply_strength(t, p);
-    // Snap numerically-near values so exact multiples never synthesise needlessly.
-    if (t < 1e-3f) {
+    // Snap near-integer positions: container timestamps are rounded (MKV stores
+    // milliseconds, so 23.976 fps frames sit up to ~0.5 ms off their ideal time).
+    // Without this, a frame stamped a hair late is skipped once and repeated once.
+    const float snap = 0.03f;
+    if (t < snap) {
         s.a = s.b = idx[j - 1];
-    } else if (t > 1.0f - 1e-3f) {
+    } else if (t > 1.0f - snap) {
         s.a = s.b = idx[j];
     } else {
         s.a = idx[j - 1];
