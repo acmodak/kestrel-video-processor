@@ -78,6 +78,7 @@ static void usage()
                  "      --socket PATH      control socket (default /run/kestrel/kestreld.sock, '' = off)\n"
                  "      --gpu NAME         Vulkan device name to use\n"
                  "      --no-software      refuse software Vulkan drivers\n"
+                 "  -V, --version          print the version and exit\n"
                  "  -v, --verbose          debug logging\n"
                  "      --print-settings   print the effective settings and exit\n"
                  "      --tap STAGE:PATH[@N]  save a debug capture after N frames (working, synth,\n"
@@ -125,6 +126,16 @@ int main(int argc, char **argv)
         else if (a == "--pack-audio" && i + 2 < argc) return pack_audio(argv[i + 1], argv[i + 2]);
 #endif
         else if (a == "-h" || a == "--help") { usage(); return 0; }
+        else if (a == "-V" || a == "--version") {
+            std::printf("kestreld %s (capture: %s)\n", KESTREL_VERSION,
+#ifdef KESTREL_WITH_DECKLINK
+                        "DeckLink"
+#else
+                        "none"
+#endif
+            );
+            return 0;
+        }
         else { usage(); return 1; }
     }
 

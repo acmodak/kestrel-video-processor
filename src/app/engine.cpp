@@ -1164,7 +1164,10 @@ int Engine::run()
 {
     while (!stop_) {
         apply_settings_if_changed();
-        if (reopen_ || (!source_ && settings_.input.source != "idle")) {
+        // A failed input (capture card absent, driver missing) is retried every 2 s.
+        const auto now = std::chrono::steady_clock::now();
+        if (reopen_ || (!source_ && settings_.input.source != "idle" && now >= next_open_try_)) {
+            next_open_try_ = now + std::chrono::seconds(2);
             restart_source();
             ended_ = false;
             idle_shown_ = false;

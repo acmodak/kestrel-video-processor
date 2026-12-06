@@ -10,13 +10,14 @@ works: look-ahead tone mapping, aspect handling, NLS, interpolation, 3D LUTs.
 
 ## Set up
 
-1. Install Kestrel (`sudo scripts/install.sh`). This also installs
-   `/usr/local/bin/kestrel-play`.
-2. Copy `packaging/kodi/playercorefactory.xml` to Kodi's userdata folder, for the
-   user Kodi runs as:
+1. Install Kestrel (`docs/install.md`, "With Kodi"). This also installs
+   `kestrel-play` (`/usr/bin`; `/usr/local/bin` for a source install).
+2. Copy the player file to Kodi's userdata folder, for the user Kodi runs as:
    ```sh
-   cp packaging/kodi/playercorefactory.xml ~/.kodi/userdata/
+   cp /usr/share/kestrel/kodi/playercorefactory.xml ~/.kodi/userdata/
    ```
+   (Source install: `/usr/local/share/kestrel/kodi/`. The file names the right
+   `kestrel-play` path for each.)
 3. Make sure that user can reach the engine's socket:
    `sudo usermod -aG kestrel <kodi-user>` (log out and back in).
 4. Restart Kodi.

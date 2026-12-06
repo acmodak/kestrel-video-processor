@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent passwd kestrel >/dev/null; then
+        useradd --system --user-group --home-dir /var/lib/kestrel --no-create-home \
+            --shell /usr/sbin/nologin --comment "Kestrel video processor" kestrel
+    fi
+    # GPU, display and audio devices.
+    for g in video render audio; do
+        if getent group "$g" >/dev/null; then usermod -a -G "$g" kestrel; fi
+    done
+
+    install -d -o kestrel -g kestrel -m 755 /etc/kestrel /var/lib/kestrel
+    install -d -o kestrel -g kestrel -m 755 /var/lib/kestrel/profiles /var/lib/kestrel/luts
+    # The engine owns its settings file (the web UI saves to it), so it is copied
+    # once rather than shipped as a conffile.
+    if [ ! -e /etc/kestrel/kestrel.json ]; then
+        install -o kestrel -g kestrel -m 644 /usr/share/kestrel/kestrel.json /etc/kestrel/kestrel.json
+    fi
+
+    # Units left by scripts/install.sh would override the packaged ones.
+    for old in /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service; do
+        if [ -e "$old" ]; then
+            echo "kestrel: $old (from a source install) hides the packaged unit." >&2
+            echo "kestrel: remove it: sudo rm $old && sudo systemctl daemon-reload" >&2
+        fi
+    done
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        # Upgrades: restart whatever was running; a first install starts nothing,
+        # because direct display output needs the desktop stopped first.
+        systemctl try-restart kestreld.service kestrel-ui.service || true
+    fi
+
+    if [ -z "$2" ]; then
+        cat <<'MSG'
+
+Kestrel is installed but not started. Next steps (/usr/share/doc/kestrel/install.md):
+  Direct display output (no desktop):
+    sudo systemctl disable --now display-manager
+    sudo systemctl enable --now kestreld kestrel-ui
+  With Kodi: see install.md, "With Kodi".
+Then open http://<this-box>:8080/
+MSG
+    fi
+fi
+
+exit 0

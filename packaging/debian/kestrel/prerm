@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl stop kestrel-ui.service kestreld.service 2>/dev/null || true
+    systemctl disable kestrel-ui.service kestreld.service 2>/dev/null || true
+fi
+
+# Python byte-code written next to the web UI and tools when they run.
+find /usr/share/kestrel -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+exit 0

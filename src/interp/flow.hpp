@@ -40,10 +40,23 @@ public:
 };
 
 std::unique_ptr<FlowEstimator> make_cpu_flow();
-#ifdef KESTREL_WITH_TENSORRT
-std::unique_ptr<FlowEstimator> make_tensorrt_flow(const std::string &engine_path, int width,
-                                                  int height);
-#endif
+
+// Optional estimators live in plugins (shared libraries) so the engine runs on
+// machines without their libraries: RIFE on TensorRT is libkestrel-rife-trt.so,
+// shipped in the kestrel-tensorrt package. A plugin exports two C functions:
+//   int kestrel_plugin_abi();   // must equal KESTREL_PLUGIN_ABI
+//   kestrel::FlowEstimator *kestrel_make_flow(const char *model, int w, int h);
+// Plugins are searched in $KESTREL_PLUGIN_DIR, next to kestreld (build tree),
+// then the installed plugin directory. Bump the ABI number whenever FlowEstimator,
+// FlowImage or FlowField change.
+constexpr int KESTREL_PLUGIN_ABI = 1;
+using PluginAbiFn = int (*)();
+using MakeFlowFn = FlowEstimator *(*)(const char *model, int width, int height);
+
+// Loads plugin `file` (e.g. "libkestrel-rife-trt.so") and asks it for an estimator.
+// On failure returns nullptr and puts the reason in *why.
+std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const std::string &model,
+                                                int width, int height, std::string *why);
 
 // Chooses the backend from settings, falling back to the CPU estimator.
 std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int width, int height);

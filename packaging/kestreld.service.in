@@ -2,8 +2,9 @@
 [Unit]
 Description=Kestrel video processor
 After=systemd-udev-settle.service network.target sound.target
-# The box runs without a desktop: nothing else may hold the display.
-Conflicts=display-manager.service
+# Direct display output needs the screen to itself: stop the desktop first
+# (systemctl disable --now display-manager). With Kodi, Kestrel shares the
+# desktop's screen instead (see docs/install.md).
 
 [Service]
 Type=simple
@@ -12,7 +13,7 @@ Group=kestrel
 SupplementaryGroups=video render audio
 RuntimeDirectory=kestrel
 RuntimeDirectoryMode=0750
-ExecStart=/usr/local/bin/kestreld -c /etc/kestrel/kestrel.json --socket /run/kestrel/kestreld.sock
+ExecStart=@KESTREL_BIN_DIR@/kestreld -c /etc/kestrel/kestrel.json --socket /run/kestrel/kestreld.sock
 Restart=on-failure
 RestartSec=2
 # Real-time scheduling for the present loop (frame pacing).

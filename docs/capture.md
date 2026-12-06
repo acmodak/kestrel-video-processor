@@ -6,12 +6,13 @@ calibration.
 
 ## Set up
 
-1. Install Blackmagic **Desktop Video** (the driver) for Linux and download
-   the **DeckLink SDK** from Blackmagic's support site.
-2. Build Kestrel with capture:
-   ```sh
-   sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include
-   ```
+1. Install Blackmagic **Desktop Video** (the driver) for Linux from
+   Blackmagic's support site.
+2. Kestrel's packages already include capture support (`kestreld --version`
+   says `capture: DeckLink`); restart the engine after installing the driver:
+   `sudo systemctl restart kestreld`. Building from source instead: download
+   the **DeckLink SDK** too and run
+   `sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include`.
 3. In the web UI's Input tab choose `decklink` (device 0 is the first card).
 
 The card detects the incoming format by itself and switches between

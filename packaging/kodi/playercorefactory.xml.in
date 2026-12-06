@@ -5,7 +5,7 @@
 <playercorefactory>
   <players>
     <player name="Kestrel" type="ExternalPlayer" audio="false" video="true">
-      <filename>/usr/local/bin/kestrel-play</filename>
+      <filename>@KESTREL_BIN_DIR@/kestrel-play</filename>
       <args>"{1}"</args>
       <hidexbmc>true</hidexbmc>
       <hideconsole>true</hideconsole>

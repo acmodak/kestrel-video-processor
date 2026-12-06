@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+
+case "$1" in
+remove)
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+    ;;
+purge)
+    # Settings, profiles, LUTs and the resume list. The kestrel user stays
+    # (Debian practice: files elsewhere may still belong to it).
+    rm -rf /etc/kestrel /var/lib/kestrel
+    rm -f /etc/systemd/system/multi-user.target.wants/kestreld.service \
+          /etc/systemd/system/multi-user.target.wants/kestrel-ui.service
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+    ;;
+esac
+
+exit 0

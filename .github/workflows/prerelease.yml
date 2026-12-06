@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Test builds: every push to main that passes CI becomes a GitHub pre-release
+# with the .deb packages for Ubuntu 24.04.
+#
+# Versions are 0.1.0~alphaYYYYMMDD.<commit> ("~" sorts before 0.1.0, so the first
+# real release upgrades over them); tags are v0.1.0-alpha.YYYYMMDD.<commit>.
+# The newest 10 pre-releases are kept. Stable releases (tags like v0.1.0) come
+# later, once Kestrel has been checked on real hardware.
+name: Pre-release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:   # build one now from the chosen branch (not published unless main)
+
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build packages
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.pkg.outputs.version }}
+      tag: ${{ steps.pkg.outputs.tag }}
+      sha: ${{ steps.pkg.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential cmake ninja-build pkg-config dpkg-dev file \
+            libplacebo-dev libvulkan-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswresample-dev \
+            libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev \
+            libass-dev python3 python3-pip
+
+      - name: Build packages
+        id: pkg
+        run: |
+          scripts/build-packages.sh
+          deb=$(ls build-pkg/packages/kestrel_*_amd64.deb)
+          version=$(dpkg-deb -f "$deb" Version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version/\~alpha/-alpha.}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: build-pkg/packages/*.deb
+          if-no-files-found: error
+
+  install-test:
+    name: Install on a clean Ubuntu 24.04
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: debs
+      - name: Install, run, purge
+        run: scripts/test-package-install.sh debs
+
+  publish:
+    name: Publish pre-release
+    needs: [build, install-test]
+    if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: debs
+
+      - name: Create the pre-release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already published"; exit 0
+          fi
+          cat > notes.md <<EOF
+          **Test build, not yet run on real hardware.** Built from ${SHA:0:7} after CI passed.
+
+          Install on Ubuntu 24.04 (instructions: [docs/install.md](https://github.com/$GH_REPO/blob/$SHA/docs/install.md)):
+
+          \`\`\`sh
+          sudo apt install ./kestrel_${VERSION}_amd64.deb
+          sudo apt install ./kestrel-tensorrt_${VERSION}_amd64.deb   # optional: RIFE motion on TensorRT
+          \`\`\`
+
+          Changes: https://github.com/$GH_REPO/commits/$SHA
+          EOF
+          gh release create "$TAG" debs/*.deb --prerelease --target "$SHA" \
+            --title "Kestrel $VERSION (test build)" --notes-file notes.md
+
+      - name: Keep the newest 10 pre-releases
+        run: |
+          gh release list --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("^v[0-9.]+-alpha\\.")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+          while read -r old; do
+            echo "deleting $old"
+            gh release delete "$old" --cleanup-tag --yes
+          done

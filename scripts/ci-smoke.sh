@@ -221,6 +221,26 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "Motion plugin: kestreld loads a RIFE-style plugin and uses its motion"
+# The RIFE/TensorRT plugin needs NVIDIA's libraries, so a stand-in with the same
+# entry points (tests/fake_flow_plugin.cpp) is installed under the real name.
+if [[ -f "$BUILD/libkestrel-fake-flow.so" ]]; then
+    mkdir -p "$WORK/plugins"
+    cp "$BUILD/libkestrel-fake-flow.so" "$WORK/plugins/libkestrel-rife-trt.so"
+    if KESTREL_PLUGIN_DIR="$WORK/plugins" run plugin -i "file:$CLIP" -o null -n 40 \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_backend\":\"tensorrt\",\"model_path\":\"good.model\"}}" >/dev/null; then
+        if grep -q "motion estimator: fake-plugin" "$WORK/plugin.log" && grep -q "loaded model good.model" "$WORK/plugin.log" \
+                && (( $(counter plugin synthesised) > 0 )); then
+            pass "plugin loaded, logged through kestreld, $(counter plugin synthesised) frames synthesised from its motion"
+        else
+            fail "plugin not used"; grep -i "flow\|plugin" "$WORK/plugin.log" | head -5
+        fi
+    fi
+else
+    echo "skipped (built without tests)"
+fi
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.
