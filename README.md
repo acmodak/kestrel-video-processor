@@ -1,9 +1,9 @@
 # Kestrel
 
 An open-source, real-time HDR video processor and player for Linux x86 with an
-Nvidia GPU. Films are played on the box (launched from Kodi or the web UI),
-processed on the GPU and sent straight to the projector or TV. A capture card
-input exists as an option but is not needed.
+Nvidia GPU. Two inputs: films played on the box (launched from Kodi or the web
+UI), and HDMI sources through a Blackmagic DeckLink capture card. Everything is
+processed on the GPU and sent straight to the projector or TV.
 
 - **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
   scene cut's first frame and makes room for highlights before they appear.
@@ -65,4 +65,5 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 
 More: [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
-[interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md)
+[interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
+[capture](docs/capture.md)
