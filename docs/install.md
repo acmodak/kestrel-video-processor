@@ -20,6 +20,7 @@ To build from source instead (development, other distributions), see
 
 ```sh
 sudo ubuntu-drivers install     # the recommended proprietary driver
+                                # (GTX 10-series cards: the 580 branch, docs/hardware.md)
 sudo reboot
 nvidia-smi                      # shows the GPU
 vulkaninfo --summary | grep deviceName   # (package vulkan-tools) shows it too
@@ -118,7 +119,9 @@ installed" and Kestrel keeps retrying every 2 s.
    ldconfig -p | grep -E 'libnvinfer\.so\.10|libcudart\.so\.12'
    ```
    The release plugin is built for these versions. For another TensorRT
-   version, build the plugin from source (`docs/build.md`).
+   version, build the plugin from source (`docs/build.md`). TensorRT needs an
+   RTX 20-series (Turing) or newer GPU; GTX 10-series cards use the CPU
+   estimator.
 3. Export a RIFE model and build an engine for your GPU, as in
    `docs/build.md` ("Motion interpolation with RIFE"); the export tool is
    installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
