@@ -68,10 +68,10 @@
     ]
   },
   "input": {
+    "source": "testpattern",
+    "path": "",
     "decklink_device": 0,
-    "loop": false,
-    "path": "/srv/films/film.mkv",
-    "source": "file"
+    "loop": false
   },
   "interp": {
     "confidence": 0.5,

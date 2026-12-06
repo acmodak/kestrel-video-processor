@@ -122,6 +122,7 @@ bool Engine::open_source()
     if (!source_ || !source_->open())
         return false;
     src_info_ = source_->info();
+    open_input_ = in;
     if (realtime && src_info_.has_audio)
         source_->set_paused(true); // start audio with the first picture
     return true;
@@ -160,8 +161,14 @@ bool Engine::init()
     analyzer_ = std::make_unique<Analyzer>(*ctx_);
     synth_ = std::make_unique<Synthesizer>(*ctx_);
 
-    if (!open_source())
-        return false;
+    if (!open_source()) {
+        if (out.sink != "display")
+            return false;
+        KLOGW("engine", "input not available; starting with the test pattern");
+        settings_.input.source = pending_.input.source = "testpattern";
+        if (!open_source())
+            return false;
+    }
 
     // Output rate: the source rate, or an exact multiple near the interpolation target.
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
@@ -208,6 +215,11 @@ void Engine::apply_settings_if_changed()
         }
     }
     applied_version_ = v;
+    {
+        const auto &a = settings_.input, &b = open_input_;
+        if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device))
+            reopen_ = true;
+    }
     pipeline_->configure(settings_);
     sink_->set_color(pipeline_->output_color());
 
@@ -623,11 +635,78 @@ bool Engine::present_one()
     return true;
 }
 
+void Engine::restart_source()
+{
+    pl_gpu gpu = ctx_->gpu();
+    pl_gpu_finish(gpu);
+    while (!recs_.empty()) {
+        recycle(recs_.front()->working);
+        recs_.front()->gpu_flow.destroy(gpu);
+        recs_.pop_front();
+    }
+    {
+        std::lock_guard<std::mutex> lk(flow_m_);
+        flow_jobs_.clear();
+        flow_done_.clear();
+    }
+    if (source_)
+        source_->release_gpu(gpu);
+    source_.reset();
+    tracker_.reset();
+    bars_.reset();
+    eof_ = false;
+    first_present_ = true;
+    last_shown_ = -1;
+    reopen_ = false;
+    if (!open_source()) {
+        KLOGE("engine", "cannot open the new input; waiting for another");
+        source_.reset();
+        return;
+    }
+    // Follow the new source's frame rate.
+    const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+    double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
+                    : settings_.interp.enabled       ? settings_.interp.target_hz
+                                                     : 0.0;
+    if (sink_->realtime()) {
+        std::vector<double> rates;
+        const DisplayMode cur = sink_->mode();
+        for (auto &m : sink_->modes())
+            if (m.width == cur.width && m.height == cur.height)
+                rates.push_back(m.refresh);
+        sink_->set_mode({cur.width, cur.height, choose_refresh(fps, target, rates)});
+        out_hz_ = sink_->mode().refresh;
+    }
+    KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(), fps, out_hz_);
+}
+
 int Engine::run()
 {
-    while (!stop_)
-        if (!present_one())
-            break;
+    while (!stop_) {
+        apply_settings_if_changed();
+        if (reopen_ || !source_) {
+            restart_source();
+            if (!source_) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                continue;
+            }
+        }
+        if (present_one())
+            continue;
+        if (!sink_->realtime() || (settings_.output.max_frames > 0 &&
+                                   counters_.presented >= settings_.output.max_frames))
+            break; // file outputs: done
+        // On a display the box keeps running: loop the file, or wait for a new input.
+        if (settings_.input.loop && settings_.input.source == "file") {
+            reopen_ = true;
+        } else {
+            KLOGI("engine", "end of input; waiting for a new one");
+            while (!stop_ && !reopen_) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                apply_settings_if_changed();
+            }
+        }
+    }
     pl_gpu_finish(ctx_->gpu());
     KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld dropped",
           (long long)counters_.presented, (long long)counters_.synthesized,

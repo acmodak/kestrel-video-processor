@@ -165,6 +165,9 @@ private:
 
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
+    bool reopen_ = false;          // input settings changed: switch source
+    InputSettings open_input_;     // the input currently open
+    void restart_source();
 };
 
 } // namespace kestrel
