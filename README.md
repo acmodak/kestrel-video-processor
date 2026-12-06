@@ -18,7 +18,9 @@ out to the projector or TV.
 - **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
   trace, bypass switches, freeze/step, timings).
 
-Licensed under the **GNU GPL v3 or later** (see `LICENSE`).
+Free software, non-commercial: **GNU GPL v3 or later** (`LICENSE`), with an
+additional permission to link with the DeckLink SDK, CUDA, TensorRT and the
+NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 ![Kestrel web UI](docs/img/ui.png)
 
