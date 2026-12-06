@@ -108,6 +108,25 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     return pl_render_image(ctx_.renderer(), &src, &dst, &rp);
 }
 
+std::vector<float> Pipeline::sample_curve(const Settings &s, float target, const std::vector<float> &x)
+{
+    pl_tone_map_params p{};
+    p.function = s.tonemap.enabled ? curve_by_name(s.tonemap.curve) : &pl_tone_map_clip;
+    p.constants = {PL_TONE_MAP_CONSTANTS};
+    p.constants.knee_offset = s.tonemap.knee_offset;
+    p.input_scaling = PL_HDR_NITS;
+    p.output_scaling = PL_HDR_NITS;
+    p.input_min = 0.0f;
+    p.input_max = std::max(target, s.display.peak_nits);
+    p.output_min = s.display.black_nits;
+    p.output_max = s.display.peak_nits;
+    std::vector<float> out;
+    out.reserve(x.size());
+    for (float v : x)
+        out.push_back(pl_tone_map_sample(std::min(v, p.input_max), &p));
+    return out;
+}
+
 void Pipeline::update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h)
 {
     warp_->set_map(build_warp_map(p, g, out_w, out_h));

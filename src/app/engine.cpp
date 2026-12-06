@@ -349,6 +349,7 @@ bool Engine::ingest_one(bool block)
         avg(times_.ingest, t_ingest);
         avg(times_.analysis, t_analysis);
         last_stats_ = rec->stats;
+        last_img_ = img;
     }
     recs_.push_back(std::move(rec));
     return true;
@@ -719,6 +720,77 @@ json Engine::status_json()
     };
 }
 
+// Data for the UI's graphs: tone curve, waveform and a small preview picture.
+json Engine::scopes_json(int pw)
+{
+    AnalysisImage img;
+    ToneDecision tone;
+    Settings s;
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        img = last_img_;
+        tone = last_tone_;
+    }
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        s = settings_;
+    }
+    json out = {{"ok", true}};
+
+    // Tone curve: 64 log-spaced points from 0.01 nits to 10000 nits.
+    std::vector<float> xs;
+    for (int i = 0; i < 64; i++)
+        xs.push_back(0.01f * std::pow(1e6f, i / 63.0f));
+    float target = tone.target_peak_nits > 0 ? tone.target_peak_nits : 1000.0f;
+    auto ys = Pipeline::sample_curve(s, target, xs);
+    out["curve"] = {{"in_nits", xs}, {"out_nits", ys}, {"target_peak_nits", target},
+                    {"display_peak_nits", s.display.peak_nits}};
+
+    if (img.width <= 0)
+        return out;
+
+    // Waveform: per column, how many pixels sit at each PQ level (max of R,G,B).
+    const int WC = 128, WL = 64;
+    std::vector<uint32_t> wf(size_t(WC) * WL, 0);
+    for (int y = 0; y < img.height; y++)
+        for (int x = 0; x < img.width; x++) {
+            const float *p = img.px(x, y);
+            float m = std::clamp(std::max({p[0], p[1], p[2]}), 0.0f, 1.0f);
+            int c = x * WC / img.width, l = std::min(int(m * WL), WL - 1);
+            wf[size_t(l) * WC + c]++;
+        }
+    uint32_t mx = 1;
+    for (auto v : wf) mx = std::max(mx, v);
+    std::vector<int> wf8(wf.size());
+    for (size_t i = 0; i < wf.size(); i++)
+        wf8[i] = wf[i] ? std::max(1, int(std::lround(255.0 * std::sqrt(double(wf[i]) / mx)))) : 0;
+    out["waveform"] = {{"columns", WC}, {"levels", WL}, {"pq", true}, {"data", wf8}};
+
+    // Preview: PQ -> nits -> a simple display rendering for the browser (sRGB).
+    const int ph = std::max(2, pw * img.height / img.width);
+    std::vector<int> rgb(size_t(pw) * ph * 3);
+    const float white = std::max(tone.target_peak_nits, 100.0f);
+    for (int y = 0; y < ph; y++)
+        for (int x = 0; x < pw; x++) {
+            const float *p = img.px(x * img.width / pw, y * img.height / ph);
+            float lin[3];
+            for (int c = 0; c < 3; c++) {
+                float n = nits_from_pq(p[c]) / white;
+                lin[c] = n / (1.0f + n) * 2.0f; // soft roll-off, white near 1
+            }
+            // BT.2020 -> BT.709 primaries.
+            float r = 1.6605f * lin[0] - 0.5876f * lin[1] - 0.0728f * lin[2];
+            float g = -0.1246f * lin[0] + 1.1329f * lin[1] - 0.0083f * lin[2];
+            float b = -0.0182f * lin[0] - 0.1006f * lin[1] + 1.1187f * lin[2];
+            float v[3] = {r, g, b};
+            for (int c = 0; c < 3; c++)
+                rgb[(size_t(y) * pw + x) * 3 + c] =
+                    int(std::lround(255.0f * std::pow(std::clamp(v[c], 0.0f, 1.0f), 1.0f / 2.2f)));
+        }
+    out["preview"] = {{"width", pw}, {"height", ph}, {"rgb", rgb}};
+    return out;
+}
+
 json Engine::handle(const json &req)
 {
     const std::string cmd = req.value("cmd", "");
@@ -728,6 +800,8 @@ json Engine::handle(const json &req)
         std::lock_guard<std::mutex> lk(settings_m_);
         return {{"ok", true}, {"settings", pending_}};
     }
+    if (cmd == "scopes")
+        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384));
     if (cmd == "schema")
         return {{"ok", true}, {"schema", settings_schema()}};
     if (cmd == "set_settings") {

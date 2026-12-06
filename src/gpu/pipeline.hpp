@@ -16,6 +16,7 @@
 #include <libplacebo/shaders/lut.h>
 
 #include <memory>
+#include <vector>
 
 namespace kestrel {
 
@@ -36,6 +37,10 @@ public:
 
     // The output colour space the settings ask for.
     pl_color_space output_color() const { return out_color_; }
+
+    // The luminance curve in use, sampled at `in_nits` (for the UI). Thread-safe.
+    static std::vector<float> sample_curve(const Settings &s, float target_peak_nits,
+                                           const std::vector<float> &in_nits);
 
     // Rebuild the warp map (call when placement or geometry changes).
     void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);

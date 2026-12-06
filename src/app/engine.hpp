@@ -93,6 +93,7 @@ private:
     WorkingFrame take_working();
     bool open_source();
     nlohmann::json status_json();
+    nlohmann::json scopes_json(int preview_w);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                      const char *fallback);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
@@ -154,6 +155,7 @@ private:
     ToneDecision last_tone_;
     ActiveArea last_area_;
     FrameStats last_stats_;
+    AnalysisImage last_img_;
     CadenceStep last_step_;
     FILE *trace_ = nullptr;
     std::string tap_stage_, tap_path_;
