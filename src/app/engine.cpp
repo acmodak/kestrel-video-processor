@@ -739,8 +739,15 @@ void Engine::handle_actions()
             seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
             seek_req_ = true;
         } else if (a == "stop") {
+            // Back / Stop first clears an alignment pattern left on the
+            // screen; only the next press stops playback.
             std::lock_guard<std::mutex> lk(settings_m_);
-            pending_.input.source = "idle";
+            if (pending_.geometry.pattern != "off") {
+                pending_.geometry.pattern = "off";
+                pending_.geometry.pattern_focus = -1;
+            } else {
+                pending_.input.source = "idle";
+            }
             settings_version_++;
         }
         KLOGD("engine", "action %s", a.c_str());
@@ -754,6 +761,31 @@ void Engine::show_black()
         pl_frame_clear_rgba(ctx_->gpu(), &target, (const float[4]){0, 0, 0, 1});
         sink_->present();
     }
+}
+
+bool Engine::show_pattern_if_due()
+{
+    if (settings_.geometry.pattern == "off" || !sink_->realtime()) {
+        pattern_shown_version_ = 0;
+        return false;
+    }
+    if (pattern_shown_version_ == applied_version_)
+        return true;
+    pl_frame target{};
+    if (!sink_->begin(&target))
+        return true;
+    fit_target_color(target);
+    PlacementInput pin;
+    pin.src_w = pin.out_w = sink_->mode().width;
+    pin.src_h = pin.out_h = sink_->mode().height;
+    Placement p = compute_placement(pin, settings_.aspect, settings_.geometry);
+    pipeline_->update_warp(p, settings_.geometry, pin.out_w, pin.out_h);
+    placed_ = false; // the film's own placement is rebuilt when it starts
+    if (!pipeline_->render_pattern(p, target))
+        counters_.render_errors++;
+    sink_->present();
+    pattern_shown_version_ = applied_version_;
+    return true;
 }
 
 void Engine::apply_transport()
@@ -809,12 +841,18 @@ int Engine::run()
         }
         handle_actions();
         if (!source_) {
-            // Idle: black screen (a window hides, so Kodi is visible), wait for an input.
-            if (!idle_shown_ && sink_->realtime()) {
-                show_black();
-                sink_->set_active(false);
+            // Idle: black screen (a window hides, so Kodi is visible), wait for an
+            // input. An alignment pattern, if one is selected, is shown instead.
+            if (sink_->realtime()) {
+                if (show_pattern_if_due()) {
+                    sink_->set_active(true);
+                    idle_shown_ = false;
+                } else if (!idle_shown_) {
+                    show_black();
+                    sink_->set_active(false);
+                }
             }
-            idle_shown_ = true;
+            idle_shown_ = idle_shown_ || settings_.geometry.pattern == "off";
             if (!sink_->realtime())
                 break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -836,6 +874,7 @@ int Engine::run()
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 handle_actions();
                 apply_settings_if_changed();
+                show_pattern_if_due(); // so alignment works with the film stopped
             }
             ended_ = false;
         }

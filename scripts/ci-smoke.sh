@@ -96,6 +96,35 @@ if run refs -i "file:$CLIP" -o "y4m:$WORK/out.y4m" -s "{$BASE,\"interp\":{\"enab
 fi
 
 # ---------------------------------------------------------------------------
+say "Geometry: keystone, fine grid, curved screen, lens, convergence, pattern"
+# The alignment pattern is procedural, so this frame checks the whole warp path
+# (map, inverse, edge anti-aliasing, per-channel convergence) bit for bit.
+G5='[[[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0.03,0.02],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0]],[[0,0],[0,0],[0,0],[0,0],[0,0]]]'
+GEO="\"geometry\":{\"enabled\":true,\"pattern\":\"points\",\"pattern_focus\":112,\"points\":[[0.04,0.03],[0,0],[-0.04,0.03],[0,0],[0,0],[0,0],[0,0],[0,0]],\"grid_cols\":5,\"grid_rows\":5,\"grid\":$G5,\"curve_smile\":0.01,\"barrel\":0.03,\"lens_center_y\":0.1,\"red_x\":1.5,\"blue_y\":-1}"
+for kind in pattern picture; do
+    patch="{$BASE,$GEO}"
+    [[ $kind == picture ]] && patch="${patch/\"points\",\"pattern_focus\"/\"off\",\"pattern_focus\"}"
+    ref="$DATA/ref_geometry_$kind.png"
+    if run "geo_$kind" -i "file:$CLIP" -o "y4m:$WORK/geo_$kind.y4m" -n 3 -s "$patch"; then
+        if [[ $UPDATE -eq 1 ]]; then
+            ffmpeg -loglevel error -y -i "$WORK/geo_$kind.y4m" -vf "select=eq(n\\,2)" -frames:v 1 -pix_fmt rgb48be "$ref"
+            echo "wrote $ref"; continue
+        fi
+        [[ -f "$ref" ]] || { fail "missing $ref (run with --update-refs)"; continue; }
+        psnr=$(ffmpeg -hide_banner -i "$WORK/geo_$kind.y4m" -i "$ref" -filter_complex \
+            "[0:v]select=eq(n\\,2),setpts=0,format=rgb48le[a];[1:v]setpts=0,format=rgb48le[b];[a][b]psnr" \
+            -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | cut -d: -f2)
+        if [[ "$psnr" == inf ]] || python3 -c "import sys; sys.exit(0 if float('$psnr') >= 45 else 1)" 2>/dev/null; then
+            pass "geometry $kind: PSNR $psnr dB"
+        else
+            fail "geometry $kind: PSNR ${psnr:-?} dB (want >= 45)"
+            mkdir -p "$ROOT/out" && ffmpeg -loglevel error -y -i "$WORK/geo_$kind.y4m" -vf "select=eq(n\\,2)" \
+                -frames:v 1 -pix_fmt rgb48be "$ROOT/out/got_geometry_$kind.png" && echo "  saved out/got_geometry_$kind.png"
+        fi
+    fi
+done
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.

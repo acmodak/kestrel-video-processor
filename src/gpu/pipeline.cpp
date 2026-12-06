@@ -129,7 +129,7 @@ std::vector<float> Pipeline::sample_curve(const Settings &s, float target, const
 
 void Pipeline::update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h)
 {
-    warp_->set_map(build_warp_map(p, g, out_w, out_h));
+    warp_->set_map(build_warp_map(p, g, out_w, out_h), warp_params_for(g, s_.display.output == "hdr10"));
 }
 
 bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
@@ -177,6 +177,18 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
     if (!tex_ensure(gpu, &inter_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
         return false;
+    pl_frame inter = inter_frame(target_in);
+    inter.crop = target.crop;
+    inter.lut = target.lut;
+    inter.lut_type = target.lut_type;
+    params.dither_params = nullptr; // dither once, at the end
+    if (!pl_render_image(ctx_.renderer(), &image, &inter, &params))
+        return false;
+    return warp_to_target(target_in, p);
+}
+
+pl_frame Pipeline::inter_frame(const pl_frame &target_in) const
+{
     pl_frame inter{};
     inter.num_planes = 1;
     inter.planes[0].texture = inter_;
@@ -185,13 +197,24 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
         inter.planes[0].component_mapping[i] = i;
     inter.repr = pl_color_repr_rgb;
     inter.color = target_in.color;
-    inter.crop = target.crop;
-    inter.lut = target.lut;
-    inter.lut_type = target.lut_type;
-    params.dither_params = nullptr; // dither once, at the end
-    if (!pl_render_image(ctx_.renderer(), &image, &inter, &params))
-        return false;
+    return inter;
+}
 
+bool Pipeline::render_pattern(const Placement &p, const pl_frame &target_in)
+{
+    pl_gpu gpu = ctx_.gpu();
+    pl_tex tgt_tex = target_in.planes[0].texture;
+    if (!tex_ensure(gpu, &inter_, tex_desc(tgt_tex->params.w, tgt_tex->params.h, ctx_.fmt_working(), true, true)))
+        return false;
+    pl_tex_clear(gpu, inter_, (const float[4]){0, 0, 0, 1});
+    return warp_to_target(target_in, p);
+}
+
+bool Pipeline::warp_to_target(const pl_frame &target_in, const Placement &p)
+{
+    pl_gpu gpu = ctx_.gpu();
+    pl_tex tgt_tex = target_in.planes[0].texture;
+    const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
     const bool direct = target_in.num_planes == 1 && tgt_tex->params.storable &&
                         target_in.repr.sys == PL_COLOR_SYSTEM_RGB;
     if (direct)
@@ -202,7 +225,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     if (!warp_->run(inter_, final_, p))
         return false;
     // Copy into the real target (swapchain / YUV planes), same colour space.
-    pl_frame fin = inter;
+    pl_frame fin = inter_frame(target_in);
     fin.planes[0].texture = final_;
     fin.crop = {0, 0, float(ow), float(oh)};
     fin.lut = nullptr;

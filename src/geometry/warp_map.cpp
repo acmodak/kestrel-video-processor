@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "geometry/warp_map.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace kestrel {
@@ -36,6 +37,69 @@ void keystone_offset(const GeometrySettings &g, float x, float y, float *dx, flo
     *dy = oy;
 }
 
+static float catmull(float p0, float p1, float p2, float p3, float t)
+{
+    float t2 = t * t, t3 = t2 * t;
+    return 0.5f * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+                   (3 * p1 - p0 - 3 * p2 + p3) * t3);
+}
+
+void grid_offset(const GeometrySettings &g, float x, float y, float *dx, float *dy)
+{
+    *dx = *dy = 0;
+    const int C = g.grid_cols, R = g.grid_rows;
+    if (C < 2 || R < 2 || g.grid.size() != size_t(C) * R * 2)
+        return;
+    float gx = std::clamp(x, 0.0f, 1.0f) * (C - 1), gy = std::clamp(y, 0.0f, 1.0f) * (R - 1);
+    int ix = std::min(int(gx), C - 2), iy = std::min(int(gy), R - 2);
+    float fx = gx - ix, fy = gy - iy;
+    // Points beyond the edge are extended linearly, so the edge rows bend no
+    // more than the user asked for.
+    auto raw = [&](int i, int j, int c) { return g.grid[(size_t(j) * C + i) * 2 + c]; };
+    auto ext_x = [&](int i, int j, int c) {
+        if (i < 0) return 2 * raw(0, j, c) - raw(1, j, c);
+        if (i >= C) return 2 * raw(C - 1, j, c) - raw(C - 2, j, c);
+        return raw(i, j, c);
+    };
+    auto at = [&](int i, int j, int c) {
+        if (j < 0) return 2 * ext_x(i, 0, c) - ext_x(i, 1, c);
+        if (j >= R) return 2 * ext_x(i, R - 1, c) - ext_x(i, R - 2, c);
+        return ext_x(i, j, c);
+    };
+    float out[2];
+    for (int c = 0; c < 2; c++) {
+        float rows[4];
+        for (int k = 0; k < 4; k++) {
+            int j = iy - 1 + k;
+            rows[k] = catmull(at(ix - 1, j, c), at(ix, j, c), at(ix + 1, j, c), at(ix + 2, j, c), fx);
+        }
+        out[c] = catmull(rows[0], rows[1], rows[2], rows[3], fy);
+    }
+    *dx = out[0];
+    *dy = out[1];
+}
+
+void curve_offset(const GeometrySettings &g, float x, float y, float *dx, float *dy)
+{
+    // A cylindrical screen is closer to the projector at the sides, so the
+    // picture there comes out shorter (edge height) and, with the projector
+    // above or below the centre, horizontal lines bend (smile). Both grow with
+    // the square of the distance from the centre column.
+    float u = 2 * x - 1, v = 2 * y - 1;
+    *dx = 0;
+    *dy = 0.5f * g.curve_edge_height * v * u * u + g.curve_smile * u * u;
+}
+
+void forward_displacement(const GeometrySettings &g, float x, float y, float *dx, float *dy)
+{
+    float kx, ky, gx, gy, cx, cy;
+    keystone_offset(g, x, y, &kx, &ky);
+    grid_offset(g, x, y, &gx, &gy);
+    curve_offset(g, x, y, &cx, &cy);
+    *dx = kx + gx + cx;
+    *dy = ky + gy + cy;
+}
+
 WarpMap build_warp_map(const Placement &p, const GeometrySettings &g, int out_w, int out_h,
                        int gw, int gh)
 {
@@ -49,6 +113,8 @@ WarpMap build_warp_map(const Placement &p, const GeometrySettings &g, int out_w,
     const float ow = float(out_w), oh = float(out_h);
     const float aspect = ow / oh;
     const bool geo = g.enabled;
+    const bool lens = geo && (g.barrel != 0.0f || g.barrel_k2 != 0.0f);
+    const float lcy = 0.5f + g.lens_center_y;
 
     for (int j = 0; j < gh; j++) {
         for (int i = 0; i < gw; i++) {
@@ -56,21 +122,23 @@ WarpMap build_warp_map(const Placement &p, const GeometrySettings &g, int out_w,
             float qx = ox, qy = oy;
 
             if (geo) {
-                // Keystone: the user moved control points by `offset`; invert the
-                // forward map q -> q + offset(q) by fixed-point iteration.
-                for (int it = 0; it < 12; it++) {
+                // The forward map is q -> q + D(q); invert it by fixed-point
+                // iteration (converges while D changes more slowly than q, which
+                // the setting ranges guarantee).
+                for (int it = 0; it < 16; it++) {
                     float dx, dy;
-                    keystone_offset(g, qx, qy, &dx, &dy);
+                    forward_displacement(g, qx, qy, &dx, &dy);
                     qx = ox - dx;
                     qy = oy - dy;
                 }
-                // Barrel / pincushion around the centre (aspect-corrected radius).
-                if (g.barrel != 0.0f) {
-                    float cx = (qx - 0.5f) * aspect, cy = qy - 0.5f;
+                // Lens distortion around (0.5, lcy), aspect-corrected radius
+                // normalised so the frame corner of a centred lens is r = 1.
+                if (lens) {
+                    float cx = (qx - 0.5f) * aspect, cy = qy - lcy;
                     float r2 = (cx * cx + cy * cy) / (0.25f * (aspect * aspect + 1));
-                    float k = 1.0f + g.barrel * r2;
+                    float k = 1.0f + g.barrel * r2 + g.barrel_k2 * r2 * r2;
                     qx = 0.5f + cx * k / aspect;
-                    qy = 0.5f + cy * k;
+                    qy = lcy + cy * k;
                 }
             }
 

@@ -7,10 +7,30 @@
 
 namespace kestrel {
 
+WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output)
+{
+    WarpParams w;
+    if (g.enabled) {
+        w.red_px[0] = g.red_x;
+        w.red_px[1] = g.red_y;
+        w.blue_px[0] = g.blue_x;
+        w.blue_px[1] = g.blue_y;
+    }
+    w.pattern = g.pattern == "grid" ? 1 : g.pattern == "points" ? 2 : g.pattern == "convergence" ? 3 : 0;
+    w.focus = g.pattern_focus;
+    w.grid_cols = g.enabled ? g.grid_cols : 0;
+    w.grid_rows = g.enabled ? g.grid_rows : 0;
+    // Pattern white: about 200 nits on an HDR10 output (PQ 0.58), near full
+    // white on SDR, so thin lines are easy to see without glare.
+    w.white = hdr_output ? 0.58f : 0.9f;
+    return w;
+}
+
 WarpPass::~WarpPass() { pl_tex_destroy(ctx_.gpu(), &map_); }
 
-void WarpPass::set_map(const WarpMap &m)
+void WarpPass::set_map(const WarpMap &m, const WarpParams &wp)
 {
+    wp_ = wp;
     if (!tex_ensure(ctx_.gpu(), &map_, tex_desc(m.grid_w, m.grid_h, ctx_.fmt_flow(), false, false, true))) {
         KLOGE("warp", "cannot create the warp map texture");
         return;
@@ -20,9 +40,9 @@ void WarpPass::set_map(const WarpMap &m)
     tex_upload(ctx_.gpu(), map_, m.uv.data());
 }
 
+static const char *kWarpHeader = R"(
 // Catmull-Rom bicubic sampling of the intermediate, so the warp adds no blur
 // beyond what the geometry demands.
-static const char *kWarpHeader = R"(
 vec4 cubic_w(float f) {
     float f2 = f * f, f3 = f2 * f;
     return vec4(-0.5 * f3 + f2 - 0.5 * f,
@@ -30,35 +50,141 @@ vec4 cubic_w(float f) {
                 -1.5 * f3 + 2.0 * f2 + 0.5 * f,
                  0.5 * f3 - 0.5 * f2);
 }
-vec4 sample_bicubic(vec2 uv) {
+vec3 sample_bicubic(vec2 uv) {
     vec2 px = uv * src_size - 0.5;
     vec2 base = floor(px);
     vec2 f = px - base;
     vec4 wx = cubic_w(f.x), wy = cubic_w(f.y);
-    vec4 acc = vec4(0.0);
+    vec3 acc = vec3(0.0);
     for (int j = 0; j < 4; j++) {
-        vec4 row = vec4(0.0);
+        vec3 row = vec3(0.0);
         for (int i = 0; i < 4; i++) {
             ivec2 c = clamp(ivec2(base) + ivec2(i - 1, j - 1), ivec2(0), ivec2(src_size) - 1);
-            row += texelFetch(src_tex, c, 0) * wx[i];
+            row += texelFetch(src_tex, c, 0).rgb * wx[i];
         }
         acc += row * wy[j];
     }
     return acc;
 }
+
+// The warp map, interpolated by hand (float textures are not linearly
+// filterable on every GPU).
+vec2 map_at(vec2 o) {
+    vec2 g = clamp(o / out_size, 0.0, 1.0) * (grid_size - 1.0);
+    ivec2 i0 = min(ivec2(floor(g)), ivec2(grid_size) - 2);
+    vec2 f = g - vec2(i0);
+    vec2 a = texelFetch(warp_map, i0, 0).xy;
+    vec2 b = texelFetch(warp_map, i0 + ivec2(1, 0), 0).xy;
+    vec2 c = texelFetch(warp_map, i0 + ivec2(0, 1), 0).xy;
+    vec2 d = texelFetch(warp_map, i0 + ivec2(1, 1), 0).xy;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 bool in_rect(vec2 p, vec4 r) { return p.x >= r.x && p.y >= r.y && p.x < r.z && p.y < r.w; }
+
+// ---- alignment patterns (drawn in intermediate pixels, then warped) ----
+float aaline(float d, float w) { return clamp(0.5 * w + 0.5 - abs(d), 0.0, 1.0); }
+float gridlines(vec2 P, float sp, vec2 origin, float w) {
+    vec2 r = P - origin;
+    vec2 d = r - sp * floor(r / sp + 0.5);
+    return max(aaline(d.x, w), aaline(d.y, w));
+}
+float ring(vec2 P, vec2 c, float r, float w) { return aaline(length(P - c) - r, w); }
+float crossmark(vec2 P, vec2 c, float r, float w) {
+    vec2 d = abs(P - c);
+    return (d.x < r && d.y < r) ? max(aaline(d.x, w), aaline(d.y, w)) : 0.0;
+}
+
+vec3 pattern(vec2 q) {
+    if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0))))
+        return vec3(0.0);
+    vec2 S = src_size, P = q * S, C = 0.5 * S;
+    float W = pattern_white;
+    if (pattern_mode == 3) // convergence: 1-pixel white crosshatch
+        return vec3(gridlines(P, 64.0, C, 1.0) * W);
+
+    float dim = pattern_mode == 2 ? 0.18 : 0.35;
+    float minor = gridlines(P, S.y / 16.0, C, 1.0) * dim;
+    vec2 e = min(P, S - P);
+    float major = max(max(aaline(P.x - C.x, 3.0), aaline(P.y - C.y, 3.0)),
+                      max(aaline(e.x - 1.5, 3.0), aaline(e.y - 1.5, 3.0)));
+    major = max(major, ring(P, C, 0.4 * S.y, 2.0)); // must look round on the screen
+    vec3 col = vec3(max(minor, major * (pattern_mode == 2 ? 0.6 : 1.0)));
+    if (pattern_mode != 2)
+        return col * W;
+
+    // Keystone points: corners and edge centres.
+    vec2 kn = floor(q * 2.0 + 0.5) * 0.5;
+    if (kn != vec2(0.5))
+        col = max(col, vec3(max(ring(P, kn * S, 26.0, 4.0), ring(P, kn * S, 6.0, 4.0))));
+    // Fine grid points.
+    if (grid_cols >= 2 && grid_rows >= 2) {
+        vec2 n = vec2(grid_cols - 1, grid_rows - 1);
+        vec2 gp = floor(q * n + 0.5) / n;
+        col = max(col, vec3(0.25, 0.85, 0.8) * crossmark(P, gp * S, 14.0, 3.0));
+    }
+    // The point being adjusted.
+    if (focus >= 0) {
+        vec2 fp = vec2(-1.0);
+        if (focus < 8) {
+            vec2 k8[8] = vec2[8](vec2(0, 0), vec2(0.5, 0), vec2(1, 0), vec2(1, 0.5),
+                                 vec2(1, 1), vec2(0.5, 1), vec2(0, 1), vec2(0, 0.5));
+            fp = k8[focus];
+        } else if (focus >= 100 && grid_cols >= 2) {
+            int k = focus - 100;
+            fp = vec2(k % grid_cols, k / grid_cols) / vec2(grid_cols - 1, grid_rows - 1);
+        }
+        if (fp.x >= 0.0) {
+            float f = max(ring(P, fp * S, 44.0, 5.0), crossmark(P, fp * S, 60.0, 2.0));
+            col = mix(col, vec3(1.0, 0.82, 0.2), f);
+        }
+    }
+    return col * W;
+}
+
+// Picture (or pattern) at output position o, with edge coverage.
+vec3 shade(vec2 o) {
+    vec2 q = map_at(o);
+    vec2 qx = map_at(o + vec2(1.0, 0.0)) - q;  // change of q per output pixel
+    vec2 qy = map_at(o + vec2(0.0, 1.0)) - q;
+    // Anti-aliased picture edge: distance to the edge of the intermediate in
+    // output pixels.
+    vec2 dsrc = min(q, 1.0 - q) * src_size;
+    vec2 per = max(vec2(length(vec2(qx.x, qy.x)), length(vec2(qx.y, qy.y))) * src_size, vec2(1e-4));
+    vec2 dout = dsrc / per;
+    float cov = clamp(min(dout.x, dout.y) + 0.5, 0.0, 1.0);
+    if (cov <= 0.0)
+        return vec3(0.0);
+    if (pattern_mode > 0)
+        return pattern(q) * cov;
+    // Where the warp shrinks the picture, average several taps over the
+    // pixel's footprint so fine detail does not alias.
+    float s = max(length(qx * src_size), length(qy * src_size));
+    int n = s > 2.25 ? 3 : (s > 1.25 ? 2 : 1);
+    if (n == 1)
+        return sample_bicubic(q) * cov;
+    vec3 acc = vec3(0.0);
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++) {
+            vec2 t = (vec2(i, j) + 0.5) / float(n) - 0.5;
+            acc += sample_bicubic(q + t.x * qx + t.y * qy);
+        }
+    return acc / float(n * n) * cov;
+}
 )";
 
 static const char *kWarpBody = R"(
     vec2 opx = vec2(gl_GlobalInvocationID.xy) + vec2(0.5);
-    vec2 o = opx / out_size;
-    // Grid lookup (linear between grid points).
-    vec2 g = (o * (grid_size - 1.0) + 0.5) / grid_size;
-    vec2 q = texture(warp_map, g).xy;
-    if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0))))
-        color = vec4(0.0, 0.0, 0.0, 1.0);
-    else
-        color = vec4(sample_bicubic(q).rgb, 1.0);
+    vec3 c;
+    if (conv_on != 0) {
+        // Each colour is drawn shifted by its convergence offset.
+        c.r = shade(opx - red_px).r;
+        c.g = shade(opx).g;
+        c.b = shade(opx - blue_px).b;
+    } else {
+        c = shade(opx);
+    }
+    color = vec4(c, 1.0);
     if (in_rect(opx, mask0) || in_rect(opx, mask1) || in_rect(opx, mask2) || in_rect(opx, mask3))
         color.rgb = vec3(0.0);
 )";
@@ -77,6 +203,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         masks[i][2] = p.masks[i].x1;
         masks[i][3] = p.masks[i].y1;
     }
+    int conv_on = (wp_.red_px[0] != 0 || wp_.red_px[1] != 0 || wp_.blue_px[0] != 0 || wp_.blue_px[1] != 0);
 
     pl_shader_desc descs[2] = {};
     descs[0].desc = {.name = "src_tex", .type = PL_DESC_SAMPLED_TEX};
@@ -84,9 +211,9 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
     descs[1].desc = {.name = "warp_map", .type = PL_DESC_SAMPLED_TEX};
     descs[1].binding = {.object = map_, .address_mode = PL_TEX_ADDRESS_CLAMP,
-                        .sample_mode = ctx_.flow_linear() ? PL_TEX_SAMPLE_LINEAR : PL_TEX_SAMPLE_NEAREST};
+                        .sample_mode = PL_TEX_SAMPLE_NEAREST};
 
-    pl_shader_var vars[7] = {
+    pl_shader_var vars[] = {
         {.var = pl_var_vec2("out_size"), .data = out_size},
         {.var = pl_var_vec2("src_size"), .data = src_size},
         {.var = pl_var_vec2("grid_size"), .data = grid},
@@ -94,6 +221,14 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         {.var = pl_var_vec4("mask1"), .data = masks[1]},
         {.var = pl_var_vec4("mask2"), .data = masks[2]},
         {.var = pl_var_vec4("mask3"), .data = masks[3]},
+        {.var = pl_var_vec2("red_px"), .data = wp_.red_px},
+        {.var = pl_var_vec2("blue_px"), .data = wp_.blue_px},
+        {.var = pl_var_int("conv_on"), .data = &conv_on},
+        {.var = pl_var_int("pattern_mode"), .data = &wp_.pattern},
+        {.var = pl_var_int("focus"), .data = &wp_.focus},
+        {.var = pl_var_int("grid_cols"), .data = &wp_.grid_cols},
+        {.var = pl_var_int("grid_rows"), .data = &wp_.grid_rows},
+        {.var = pl_var_float("pattern_white"), .data = &wp_.white},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -106,7 +241,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     cs.descriptors = descs;
     cs.num_descriptors = 2;
     cs.variables = vars;
-    cs.num_variables = 7;
+    cs.num_variables = int(sizeof(vars) / sizeof(vars[0]));
     cs.compute = true;
     cs.output_w = dst->params.w;
     cs.output_h = dst->params.h;
