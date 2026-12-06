@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// File player: FFmpeg demux + decode, audio to ALSA, frames mapped into
+// libplacebo with pl_map_avframe (HDR10, HLG and Dolby Vision metadata included).
+//
+// Threads: demux -> {video decode -> frame queue}, {audio decode -> sink}.
+// Decoding is on the CPU for now (portable); NVDEC/Vulkan hardware decoding is
+// a later step and only changes how frames are produced, not how they are used.
+#include "core/log.hpp"
+#include "io/audio.hpp"
+#include "io/source.hpp"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+}
+#define PL_LIBAV_IMPLEMENTATION 0
+#include <libplacebo/utils/libav.h>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace kestrel {
+
+namespace {
+
+// Bounded queue of owned FFmpeg objects.
+template <typename T, void (*Free)(T **)>
+class Queue {
+public:
+    explicit Queue(size_t cap) : cap_(cap) {}
+    ~Queue() { clear(); }
+    // Returns false if aborted.
+    bool push(T *v, const std::atomic<bool> &abort)
+    {
+        std::unique_lock<std::mutex> lk(m_);
+        cv_.wait(lk, [&] { return q_.size() < cap_ || abort; });
+        if (abort) {
+            Free(&v);
+            return false;
+        }
+        q_.push_back(v);
+        cv_.notify_all();
+        return true;
+    }
+    // nullptr on timeout / abort / closed-and-empty.
+    T *pop(int timeout_ms, const std::atomic<bool> &abort, bool *closed_empty)
+    {
+        std::unique_lock<std::mutex> lk(m_);
+        cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                     [&] { return !q_.empty() || closed_ || abort; });
+        *closed_empty = q_.empty() && closed_;
+        if (q_.empty() || abort)
+            return nullptr;
+        T *v = q_.front();
+        q_.pop_front();
+        cv_.notify_all();
+        return v;
+    }
+    void close()
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        closed_ = true;
+        cv_.notify_all();
+    }
+    void reopen()
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        closed_ = false;
+    }
+    void wake() { cv_.notify_all(); }
+    void clear()
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        for (T *v : q_)
+            Free(&v);
+        q_.clear();
+    }
+    size_t size()
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        return q_.size();
+    }
+
+private:
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<T *> q_;
+    size_t cap_;
+    bool closed_ = false;
+};
+
+using PacketQ = Queue<AVPacket, av_packet_free>;
+using FrameQ = Queue<AVFrame, av_frame_free>;
+
+class AvSourceFrame final : public SourceFrame {
+public:
+    AvSourceFrame(AVFrame *f, pl_tex *tex) : f_(f), tex_(tex) {}
+    ~AvSourceFrame() override { av_frame_free(&f_); }
+    bool map(pl_gpu gpu, pl_frame *out) override
+    {
+        pl_avframe_params p{};
+        p.frame = f_;
+        p.tex = tex_;
+        p.map_dovi = true;
+        return pl_map_avframe_ex(gpu, out, &p);
+    }
+    void unmap(pl_gpu gpu, pl_frame *f) override { pl_unmap_avframe(gpu, f); }
+
+private:
+    AVFrame *f_;
+    pl_tex *tex_;
+};
+
+class FfmpegSource final : public VideoSource {
+public:
+    FfmpegSource(std::string path, bool loop, bool audio)
+        : path_(std::move(path)), loop_(loop), want_audio_(audio), vpq_(256), apq_(1024),
+          vfq_(12)
+    {
+    }
+    ~FfmpegSource() override
+    {
+        abort_ = true;
+        vpq_.wake();
+        apq_.wake();
+        vfq_.wake();
+        for (std::thread *t : {&demux_, &vdec_, &adec_})
+            if (t->joinable())
+                t->join();
+        avcodec_free_context(&vctx_);
+        avcodec_free_context(&actx_);
+        avformat_close_input(&fmt_);
+        swr_free(&swr_);
+    }
+
+    bool open() override
+    {
+        if (avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr) < 0) {
+            KLOGE("ffmpeg", "cannot open %s", path_.c_str());
+            return false;
+        }
+        if (avformat_find_stream_info(fmt_, nullptr) < 0)
+            return false;
+        vidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (vidx_ < 0) {
+            KLOGE("ffmpeg", "%s has no video", path_.c_str());
+            return false;
+        }
+        if (!open_codec(vidx_, &vctx_))
+            return false;
+        AVStream *vs = fmt_->streams[vidx_];
+        AVRational fr = av_guess_frame_rate(fmt_, vs, nullptr);
+        info_.fps = fr.num && fr.den ? av_q2d(fr) : 24.0;
+        info_.width = vctx_->width;
+        info_.height = vctx_->height;
+        info_.hdr = vctx_->color_trc == AVCOL_TRC_SMPTE2084 || vctx_->color_trc == AVCOL_TRC_ARIB_STD_B67;
+        info_.description = path_;
+
+        if (want_audio_) {
+            aidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_AUDIO, -1, vidx_, nullptr, 0);
+#ifdef KESTREL_WITH_ALSA
+            if (aidx_ >= 0 && open_codec(aidx_, &actx_)) {
+                sink_ = make_alsa_sink("default");
+                int ch = std::min(actx_->ch_layout.nb_channels, 8);
+                if (sink_->open(actx_->sample_rate, ch)) {
+                    AVChannelLayout out_layout;
+                    av_channel_layout_default(&out_layout, ch);
+                    if (swr_alloc_set_opts2(&swr_, &out_layout, AV_SAMPLE_FMT_S32, actx_->sample_rate,
+                                            &actx_->ch_layout, actx_->sample_fmt, actx_->sample_rate,
+                                            0, nullptr) >= 0 && swr_init(swr_) >= 0) {
+                        out_channels_ = ch;
+                        info_.has_audio = true;
+                    }
+                }
+                if (!info_.has_audio)
+                    sink_.reset();
+            }
+#endif
+        }
+        KLOGI("ffmpeg", "%s: %dx%d @ %.3f fps, %s, audio %s", path_.c_str(), info_.width, info_.height,
+              info_.fps, info_.hdr ? "HDR" : "SDR", info_.has_audio ? "on" : "off");
+
+        demux_ = std::thread([this] { demux_loop(); });
+        vdec_ = std::thread([this] { video_loop(); });
+        if (info_.has_audio)
+            adec_ = std::thread([this] { audio_loop(); });
+        return true;
+    }
+
+    SourceInfo info() const override { return info_; }
+
+    std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
+    {
+        bool closed_empty = false;
+        AVFrame *f = vfq_.pop(timeout_ms, abort_, &closed_empty);
+        *eof = closed_empty;
+        if (!f)
+            return nullptr;
+        AVStream *vs = fmt_->streams[vidx_];
+        int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+        auto out = std::make_unique<AvSourceFrame>(f, tex_);
+        out->pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) - start_seconds() : 0.0;
+        out->index = frame_count_++;
+        out->hdr = f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+                   av_frame_get_side_data(f, AV_FRAME_DATA_DOVI_METADATA) != nullptr;
+        return out;
+    }
+
+    double clock() const override { return sink_ ? sink_->clock() : -1.0; }
+    void release_gpu(pl_gpu gpu) override
+    {
+        for (pl_tex &t : tex_)
+            pl_tex_destroy(gpu, &t);
+    }
+    void set_paused(bool p) override
+    {
+        paused_ = p;
+        pause_cv_.notify_all();
+    }
+
+private:
+    // Common zero for audio and video: the container's start time.
+    double start_seconds() const
+    {
+        return fmt_->start_time != AV_NOPTS_VALUE ? double(fmt_->start_time) / AV_TIME_BASE : 0.0;
+    }
+
+    bool open_codec(int idx, AVCodecContext **ctx)
+    {
+        AVStream *st = fmt_->streams[idx];
+        const AVCodec *dec = avcodec_find_decoder(st->codecpar->codec_id);
+        if (!dec)
+            return false;
+        *ctx = avcodec_alloc_context3(dec);
+        avcodec_parameters_to_context(*ctx, st->codecpar);
+        (*ctx)->thread_count = 0; // auto
+        (*ctx)->pkt_timebase = st->time_base;
+        if (avcodec_open2(*ctx, dec, nullptr) < 0) {
+            KLOGE("ffmpeg", "cannot open decoder %s", dec->name);
+            avcodec_free_context(ctx);
+            return false;
+        }
+        return true;
+    }
+
+    void demux_loop()
+    {
+        AVPacket *pkt = av_packet_alloc();
+        while (!abort_) {
+            int r = av_read_frame(fmt_, pkt);
+            if (r == AVERROR_EOF) {
+                break; // (looping is handled by reopening the source in the engine)
+            }
+            if (r < 0)
+                break;
+            if (pkt->stream_index == vidx_) {
+                AVPacket *c = av_packet_clone(pkt);
+                vpq_.push(c, abort_);
+            } else if (pkt->stream_index == aidx_ && info_.has_audio) {
+                AVPacket *c = av_packet_clone(pkt);
+                apq_.push(c, abort_);
+            }
+            av_packet_unref(pkt);
+        }
+        av_packet_free(&pkt);
+        vpq_.close();
+        apq_.close();
+    }
+
+    void video_loop()
+    {
+        AVFrame *f = av_frame_alloc();
+        bool closed = false;
+        while (!abort_) {
+            AVPacket *p = vpq_.pop(100, abort_, &closed);
+            if (!p && !closed)
+                continue;
+            avcodec_send_packet(vctx_, p); // nullptr flushes
+            av_packet_free(&p);
+            while (!abort_) {
+                int r = avcodec_receive_frame(vctx_, f);
+                if (r != 0)
+                    break;
+                vfq_.push(av_frame_clone(f), abort_);
+                av_frame_unref(f);
+            }
+            if (closed)
+                break;
+        }
+        av_frame_free(&f);
+        vfq_.close();
+    }
+
+    void audio_loop()
+    {
+        AVFrame *f = av_frame_alloc();
+        std::vector<int32_t> buf;
+        AVStream *as = fmt_->streams[aidx_];
+        bool closed = false;
+        while (!abort_) {
+            {
+                std::unique_lock<std::mutex> lk(pause_m_);
+                pause_cv_.wait(lk, [&] { return !paused_ || abort_; });
+            }
+            AVPacket *p = apq_.pop(100, abort_, &closed);
+            if (!p && !closed)
+                continue;
+            avcodec_send_packet(actx_, p);
+            av_packet_free(&p);
+            while (!abort_ && avcodec_receive_frame(actx_, f) == 0) {
+                int max_out = swr_get_out_samples(swr_, f->nb_samples);
+                buf.resize(size_t(max_out) * out_channels_);
+                uint8_t *outp = reinterpret_cast<uint8_t *>(buf.data());
+                int n = swr_convert(swr_, &outp, max_out, (const uint8_t **)f->extended_data, f->nb_samples);
+                int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+                double pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(as->time_base) - start_seconds() : 0.0;
+                if (n > 0)
+                    sink_->write(buf.data(), n, pts);
+                av_frame_unref(f);
+            }
+            if (closed)
+                break;
+        }
+        av_frame_free(&f);
+    }
+
+    std::string path_;
+    bool loop_, want_audio_;
+    AVFormatContext *fmt_ = nullptr;
+    AVCodecContext *vctx_ = nullptr, *actx_ = nullptr;
+    SwrContext *swr_ = nullptr;
+    int vidx_ = -1, aidx_ = -1, out_channels_ = 2;
+    SourceInfo info_;
+    PacketQ vpq_, apq_;
+    FrameQ vfq_;
+    std::thread demux_, vdec_, adec_;
+    std::atomic<bool> abort_{false};
+    int64_t frame_count_ = 0;
+    pl_tex tex_[4] = {};
+    std::unique_ptr<AudioSink> sink_;
+    std::mutex pause_m_;
+    std::condition_variable pause_cv_;
+    std::atomic<bool> paused_{false};
+};
+
+} // namespace
+
+std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, bool audio)
+{
+    return std::make_unique<FfmpegSource>(path, loop, audio);
+}
+
+} // namespace kestrel

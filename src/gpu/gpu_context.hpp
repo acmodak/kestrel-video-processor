@@ -23,7 +23,8 @@ public:
     bool create_instance(const std::vector<const char *> &extensions, bool debug = false);
     // Step 2: device. `surface` (optional) makes sure the chosen queue can present to it.
     bool create_device(VkSurfaceKHR surface = VK_NULL_HANDLE, bool allow_software = true,
-                       const std::string &device_name = {});
+                       const std::string &device_name = {},
+                       VkPhysicalDevice device = VK_NULL_HANDLE);
 
     pl_log log() const { return log_; }
     pl_vk_inst inst() const { return inst_; }
@@ -65,6 +66,9 @@ inline pl_tex_params tex_desc(int w, int h, pl_fmt fmt, bool renderable, bool st
     p.sampleable = bool(fmt->caps & PL_FMT_CAP_SAMPLEABLE);
     p.renderable = renderable;
     p.storable = storable;
+    // Needed for clearing borders (letterbox/pillarbox) and for copies.
+    p.blit_dst = bool(fmt->caps & PL_FMT_CAP_BLITTABLE);
+    p.blit_src = bool(fmt->caps & PL_FMT_CAP_BLITTABLE);
     p.host_writable = host_writable;
     p.host_readable = host_readable;
     return p;

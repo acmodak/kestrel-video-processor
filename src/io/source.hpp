@@ -42,6 +42,8 @@ public:
     // Playback clock in source seconds (audio-driven), or < 0 when there is none.
     virtual double clock() const { return -1; }
     virtual void set_paused(bool) {}
+    // Free GPU objects owned by the source (called before the GPU goes away).
+    virtual void release_gpu(pl_gpu) {}
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);

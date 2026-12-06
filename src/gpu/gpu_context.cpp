@@ -43,7 +43,8 @@ bool GpuContext::create_instance(const std::vector<const char *> &extensions, bo
     return true;
 }
 
-bool GpuContext::create_device(VkSurfaceKHR surface, bool allow_software, const std::string &name)
+bool GpuContext::create_device(VkSurfaceKHR surface, bool allow_software, const std::string &name,
+                               VkPhysicalDevice device)
 {
     if (!inst_ && !create_instance({}))
         return false;
@@ -51,6 +52,7 @@ bool GpuContext::create_device(VkSurfaceKHR surface, bool allow_software, const 
     vp.instance = inst_->instance;
     vp.get_proc_addr = inst_->get_proc_addr;
     vp.surface = surface;
+    vp.device = device;
     vp.device_name = name.empty() ? nullptr : name.c_str();
     vp.allow_software = allow_software;
     vk_ = pl_vulkan_create(log_, &vp);

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The engine: ties sources, analysis, interpolation, rendering and output together.
+//
+// Lanes (see docs/architecture.md):
+//   ingest   per source frame: decode/capture -> working format -> measurements
+//   analysis per frame pair, on a worker thread: motion estimation (+ future ML)
+//   present  per output refresh: cadence -> synthesis -> render -> warp -> present
+//
+// Algorithms only exchange data through FrameRecords. The present lane never
+// waits in real-time mode: anything not ready falls back and is counted.
+#pragma once
+
+#include "analysis/bars.hpp"
+#include "analysis/peak_tracker.hpp"
+#include "core/settings.hpp"
+#include "geometry/placement.hpp"
+#include "gpu/analyzer.hpp"
+#include "gpu/gpu_context.hpp"
+#include "gpu/pipeline.hpp"
+#include "gpu/synth.hpp"
+#include "interp/cadence.hpp"
+#include "interp/clock_sync.hpp"
+#include "interp/flow.hpp"
+#include "io/sink.hpp"
+#include "io/source.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+
+namespace kestrel {
+
+struct EngineOptions {
+    std::string config_path;
+    bool allow_software_gpu = true;
+    std::string gpu_name;
+};
+
+// Everything known about one source frame, filled in by the lanes over time.
+struct FrameRecord {
+    int64_t index = 0;
+    double pts = 0;
+    bool hdr = false;
+    WorkingFrame working;                 // ingest
+    FrameStats stats;                     // ingest
+    ActiveArea area;                      // ingest (bar detector, with hysteresis)
+    std::optional<ToneDecision> tone;     // look-ahead tracker (arrives later)
+    std::shared_ptr<FlowImage> flow_img;  // ingest, for the pair with the next frame
+    bool flow_requested = false;          // pair (this, next) sent to the worker
+    std::shared_ptr<FlowField> flow;      // analysis lane: motion to the next frame
+    GpuFlow gpu_flow;                     // uploaded on first use
+};
+
+// Debug switches (control: {"cmd":"bypass", ...}).
+struct Bypass {
+    bool tonemap = false, interp = false, warp = false, lut = false;
+};
+
+struct StageTimes {
+    double ingest = 0, analysis = 0, flow = 0, synth = 0, render = 0, present = 0, frame = 0;
+};
+
+class Engine {
+public:
+    explicit Engine(const Settings &s, EngineOptions o);
+    ~Engine();
+
+    bool init();
+    int run();          // until stop() or end of input
+    void stop() { stop_ = true; }
+
+    // Control interface (thread-safe).
+    nlohmann::json handle(const nlohmann::json &req);
+
+private:
+    // lanes
+    bool ingest_one(bool block);
+    void flow_worker();
+    bool present_one();
+
+    // helpers
+    void apply_settings_if_changed();
+    double now() const;
+    FrameRecord *find(int64_t idx);
+    void drop_before(int64_t idx);
+    void recycle(WorkingFrame &w);
+    WorkingFrame take_working();
+    bool open_source();
+    nlohmann::json status_json();
+    void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
+                     const char *fallback);
+    void do_tap(const std::string &stage, pl_tex tex, int w, int h);
+
+    Settings settings_;            // applied (render thread)
+    Settings pending_;             // latest from control
+    std::atomic<uint64_t> settings_version_{1};
+    uint64_t applied_version_ = 0;
+    std::mutex settings_m_;
+    EngineOptions opt_;
+
+    std::unique_ptr<GpuContext> ctx_;
+    std::unique_ptr<Pipeline> pipeline_;
+    std::unique_ptr<Analyzer> analyzer_;
+    std::unique_ptr<Synthesizer> synth_;
+    std::unique_ptr<OutputSink> sink_;
+    std::unique_ptr<VideoSource> source_;
+    SourceInfo src_info_;
+
+    PeakTracker tracker_;
+    BarDetector bars_;
+    ClockSync clock_;
+    double out_hz_ = 60;
+
+    std::deque<std::unique_ptr<FrameRecord>> recs_;
+    std::vector<WorkingFrame> pool_;
+    bool eof_ = false;
+    int64_t last_shown_ = -1;
+    WorkingFrame synth_out_;
+
+    // analysis lane
+    struct FlowJob {
+        int64_t index;
+        std::shared_ptr<FlowImage> a, b;
+    };
+    std::thread flow_thread_;
+    std::mutex flow_m_;
+    std::condition_variable flow_cv_;
+    std::deque<FlowJob> flow_jobs_;
+    std::map<int64_t, std::shared_ptr<FlowField>> flow_done_;
+    std::unique_ptr<FlowEstimator> flow_est_;
+    std::string flow_backend_;
+    std::atomic<double> flow_ms_{0};
+
+    // placement cache
+    Placement placement_;
+    ActiveArea placed_area_;
+    uint64_t placed_version_ = 0;
+    bool placed_ = false;
+
+    // debug / status
+    std::mutex status_m_;
+    Bypass bypass_;
+    StageTimes times_;
+    struct Counters {
+        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, dropped = 0,
+                scene_cuts = 0, render_errors = 0;
+    } counters_;
+    ToneDecision last_tone_;
+    ActiveArea last_area_;
+    FrameStats last_stats_;
+    CadenceStep last_step_;
+    FILE *trace_ = nullptr;
+    std::string tap_stage_, tap_path_;
+    std::atomic<bool> tap_pending_{false};
+    std::atomic<bool> frozen_{false};
+    std::atomic<int> step_requests_{0};
+
+    std::atomic<bool> stop_{false};
+    bool first_present_ = true;
+};
+
+} // namespace kestrel

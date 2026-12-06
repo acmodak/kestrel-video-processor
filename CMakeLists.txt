@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(kestrel VERSION 0.1.0 LANGUAGES CXX)
+project(kestrel VERSION 0.1.0 LANGUAGES C CXX)
 
 # Kestrel: a real-time HDR video processor for Linux x86 with an Nvidia GPU.
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -11,7 +11,6 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 
-option(KESTREL_WITH_GPU      "libplacebo/Vulkan render pipeline"            ON)
 option(KESTREL_WITH_FFMPEG   "File player source (FFmpeg decode)"          ON)
 option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK)" OFF)
@@ -37,6 +36,7 @@ add_library(kestrel_core STATIC
   src/geometry/placement.cpp
   src/geometry/warp_map.cpp
   src/interp/cadence.cpp
+  src/interp/clock_sync.cpp
   src/interp/flow_cpu.cpp
   src/interp/flow.cpp
   src/io/cube_lut.cpp
@@ -54,7 +54,8 @@ set(KESTREL_APP_SOURCES
 set(KESTREL_APP_LIBS kestrel_core)
 set(KESTREL_APP_DEFS)
 
-if(KESTREL_WITH_GPU)
+# The engine needs the GPU pipeline (libplacebo on Vulkan).
+if(TRUE)
   pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo>=6.338)
   pkg_check_modules(VULKAN  REQUIRED IMPORTED_TARGET vulkan)
   list(APPEND KESTREL_APP_SOURCES
@@ -71,7 +72,7 @@ endif()
 
 if(KESTREL_WITH_FFMPEG)
   pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
-  list(APPEND KESTREL_APP_SOURCES src/io/ffmpeg_source.cpp)
+  list(APPEND KESTREL_APP_SOURCES src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c)
   list(APPEND KESTREL_APP_LIBS PkgConfig::LIBAV)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_FFMPEG=1)
   if(KESTREL_WITH_ALSA)
@@ -122,6 +123,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_flow.cpp
     tests/test_cube.cpp
     tests/test_settings.cpp
+    tests/test_clock.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
   add_test(NAME kestrel_tests COMMAND kestrel_tests)
