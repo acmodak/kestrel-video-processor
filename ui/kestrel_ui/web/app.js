@@ -16,8 +16,8 @@ const TABS = [
     ["Detection", ["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.keep_subtitles"]],
     ["Non-linear stretch", ["aspect.nls_strength", "aspect.nls_center"]],
     ["Masks", ["aspect.mask_top", "aspect.mask_bottom", "aspect.mask_left", "aspect.mask_right"]],
-    ["Geometry", ["geometry.enabled", "geometry.barrel", "geometry.points"]],
   ]},
+  { id: "geometry", title: "Geometry", custom: renderGeometry },
   { id: "motion", title: "Motion", groups: [
     ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength"]],
     ["Motion estimation", ["interp.flow_backend", "interp.model_path", "interp.flow_width", "interp.confidence", "interp.scene_cut"]],
@@ -66,6 +66,10 @@ const LABELS = {
   "aspect.mask_top": ["Top"], "aspect.mask_bottom": ["Bottom"], "aspect.mask_left": ["Left"], "aspect.mask_right": ["Right"],
   "geometry.enabled": ["Geometry correction", "Keystone and lens distortion"],
   "geometry.barrel": ["Barrel / pincushion", "Negative values bow the edges inward"],
+  "geometry.barrel_k2": ["Corner distortion", "Second lens term: fixes the far corners once the edges are straight"],
+  "geometry.lens_center_y": ["Lens centre height", "Move the distortion centre up (−) or down (+) for a shifted lens"],
+  "geometry.curve_edge_height": ["Curved screen: edge height", "+ makes the picture taller at the sides"],
+  "geometry.curve_smile": ["Curved screen: bend", "+ bends horizontal lines down at the sides"],
   "geometry.points": ["8-point keystone", "Move corners and edge centres (fraction of the screen)"],
   "interp.enabled": ["Interpolation", "Create in-between frames for smooth motion"],
   "interp.mode": ["Method", "Flow: motion-compensated; blend: cross-fade; repeat: off"],
@@ -130,6 +134,7 @@ function patchFor(path, value) {
 
 const pending = new Map();
 function change(path, value) {
+  if (geo.G && path.startsWith("geometry.")) { geo.G[path.slice(9)] = value; drawGeo(); }
   clearTimeout(pending.get(path));
   pending.set(path, setTimeout(async () => {
     try {
@@ -219,6 +224,308 @@ function renderPanel() {
     paths.forEach((path) => g.append(control(path)));
     p.append(g);
   });
+}
+
+// ---- geometry editor --------------------------------------------------------------
+// Mirrors the engine's model (src/geometry/warp_map.cpp) so the mesh drawn here is
+// the shape the picture takes on the screen. Lens distortion is not drawn.
+
+const K8 = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+const K8_NAMES = ["Top left", "Top centre", "Top right", "Right centre", "Bottom right", "Bottom centre", "Bottom left", "Left centre"];
+const GRID_SIZES = [[0, 0], [3, 3], [5, 3], [5, 5], [9, 5], [9, 9], [17, 9], [17, 17]];
+const geo = { G: null, mode: "keystone", sel: -1, step: 1, magnify: 1, drag: null };
+
+function shape8(xi, eta) {
+  return K8.map(([px, py]) => {
+    const a = px * 2 - 1, b = py * 2 - 1;
+    if (a && b) return 0.25 * (1 + xi * a) * (1 + eta * b) * (xi * a + eta * b - 1);
+    if (!a) return 0.5 * (1 - xi * xi) * (1 + eta * b);
+    return 0.5 * (1 + xi * a) * (1 - eta * eta);
+  });
+}
+function catmull(p0, p1, p2, p3, t) {
+  const t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
+}
+function gridOff(G, x, y) {
+  const C = G.grid_cols, R = G.grid_rows, g = G.grid;
+  if (C < 2 || R < 2 || !g || g.length !== R) return [0, 0];
+  const gx = Math.min(Math.max(x, 0), 1) * (C - 1), gy = Math.min(Math.max(y, 0), 1) * (R - 1);
+  const ix = Math.min(Math.floor(gx), C - 2), iy = Math.min(Math.floor(gy), R - 2);
+  const fx = gx - ix, fy = gy - iy;
+  const raw = (i, j, c) => g[j][i][c];
+  const ex = (i, j, c) => (i < 0 ? 2 * raw(0, j, c) - raw(1, j, c) : i >= C ? 2 * raw(C - 1, j, c) - raw(C - 2, j, c) : raw(i, j, c));
+  const at = (i, j, c) => (j < 0 ? 2 * ex(i, 0, c) - ex(i, 1, c) : j >= R ? 2 * ex(i, R - 1, c) - ex(i, R - 2, c) : ex(i, j, c));
+  return [0, 1].map((c) => {
+    const rows = [0, 1, 2, 3].map((k) => { const j = iy - 1 + k; return catmull(at(ix - 1, j, c), at(ix, j, c), at(ix + 1, j, c), at(ix + 2, j, c), fx); });
+    return catmull(rows[0], rows[1], rows[2], rows[3], fy);
+  });
+}
+// Where picture position (x, y) lands on the screen.
+function geoForward(G, x, y, mag = 1) {
+  if (!G.enabled) return [x, y];
+  const N = shape8(x * 2 - 1, y * 2 - 1);
+  let dx = 0, dy = 0;
+  N.forEach((n, i) => { dx += n * G.points[i][0]; dy += n * G.points[i][1]; });
+  const [gx, gy] = gridOff(G, x, y);
+  const u = 2 * x - 1, v = 2 * y - 1;
+  dx += gx;
+  dy += gy + 0.5 * G.curve_edge_height * v * u * u + G.curve_smile * u * u;
+  return [x + dx * mag, y + dy * mag];
+}
+
+function outSize() {
+  const o = status && status.output;
+  if (o && o.width && o.height) return [o.width, o.height];
+  const d = settings.display || {};
+  return [d.width || 3840, d.height || 2160];
+}
+// Control points of the current mode: nominal position and the offset array they edit.
+function geoHandles() {
+  const G = geo.G;
+  if (geo.mode === "keystone") return K8.map((n, i) => ({ n, off: G.points[i], name: K8_NAMES[i], focus: i }));
+  if (geo.mode === "grid" && G.grid_cols >= 2) {
+    const out = [];
+    for (let j = 0; j < G.grid_rows; j++)
+      for (let i = 0; i < G.grid_cols; i++)
+        out.push({ n: [i / (G.grid_cols - 1), j / (G.grid_rows - 1)], off: G.grid[j][i], name: `Row ${j + 1}, column ${i + 1}`, focus: 100 + j * G.grid_cols + i });
+    return out;
+  }
+  return [];
+}
+function geoSend(paths) {
+  const G = geo.G, patch = { geometry: {} };
+  paths.forEach((k) => (patch.geometry[k] = G[k]));
+  clearTimeout(geoSend.h);
+  geoSend.pending = Object.assign(geoSend.pending || {}, patch.geometry);
+  geoSend.h = setTimeout(async () => {
+    const body = { geometry: geoSend.pending };
+    geoSend.pending = null;
+    try { settings = await api("settings", { method: "POST", body }); } catch (e) { toast(e.message); }
+  }, 60);
+}
+async function geoPatch(g) { // immediate, and take the engine's answer (e.g. a resampled grid)
+  try {
+    settings = await api("settings", { method: "POST", body: { geometry: g } });
+    geo.G = JSON.parse(JSON.stringify(settings.geometry));
+  } catch (e) { toast(e.message); }
+}
+// k: index (wraps around), or null to deselect.
+function geoSelect(k) {
+  const hs = geoHandles();
+  geo.sel = k === null || !hs.length ? -1 : ((k % hs.length) + hs.length) % hs.length;
+  geo.G.pattern_focus = geo.sel >= 0 ? hs[geo.sel].focus : -1;
+  geoSend(["pattern_focus"]);
+  drawGeo();
+}
+function geoNudge(dxPx, dyPx) {
+  const hs = geoHandles();
+  if (geo.sel < 0 || !hs[geo.sel]) return;
+  const [W, H] = outSize(), off = hs[geo.sel].off;
+  const lim = geo.mode === "grid" ? 0.1 : 0.25;
+  off[0] = Math.max(-lim, Math.min(lim, off[0] + dxPx / W));
+  off[1] = Math.max(-lim, Math.min(lim, off[1] + dyPx / H));
+  geoSend([geo.mode === "grid" ? "grid" : "points"]);
+  drawGeo();
+}
+
+const GEO_PAD = 0.07; // margin around the raster in the editor
+function geoXY(cv, p) {
+  const w = cv.width, h = cv.height, iw = w * (1 - 2 * GEO_PAD), ih = h * (1 - 2 * GEO_PAD);
+  return [w * GEO_PAD + p[0] * iw, h * GEO_PAD + p[1] * ih];
+}
+
+function drawGeo() {
+  const cv = $("geo-canvas");
+  if (!cv || !geo.G) return;
+  const ctx = cv.getContext("2d"), G = geo.G, mag = geo.magnify;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // The output raster (where the projector can draw).
+  const [x0, y0] = geoXY(cv, [0, 0]), [x1, y1] = geoXY(cv, [1, 1]);
+  ctx.fillStyle = "#05070a"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.setLineDash([5, 5]); ctx.strokeStyle = css("--ink3"); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
+  // The picture's shape: a 16 x 9 mesh pushed through the correction.
+  const line = (pts, color, w) => {
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath();
+    pts.forEach((p, i) => { const [x, y] = geoXY(cv, geoForward(G, p[0], p[1], mag)); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke(); ctx.lineWidth = 1;
+  };
+  const S = 48;
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16, edge = i === 0 || i === 16, mid = i === 8;
+    line(Array.from({ length: S + 1 }, (_, k) => [t, k / S]), edge || mid ? css("--ink2") : css("--line"), edge ? 2 : 1);
+  }
+  for (let j = 0; j <= 9; j++) {
+    const t = j / 9, edge = j === 0 || j === 9;
+    line(Array.from({ length: S + 1 }, (_, k) => [k / S, t]), edge ? css("--ink2") : css("--line"), edge ? 2 : 1);
+  }
+  line(Array.from({ length: S + 1 }, (_, k) => [k / S, 0.5]), css("--ink2"), 1);
+  // Handles.
+  geoHandles().forEach((h, i) => {
+    const [x, y] = geoXY(cv, geoForward(G, h.n[0], h.n[1], mag));
+    const sel = i === geo.sel;
+    ctx.fillStyle = sel ? css("--warn") : css("--accent");
+    ctx.beginPath(); ctx.arc(x, y, sel ? 8 : (geo.mode === "grid" ? 4.5 : 6.5), 0, Math.PI * 2); ctx.fill();
+    if (sel) { ctx.strokeStyle = css("--warn"); ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.stroke(); }
+  });
+  // Read-out.
+  const hs = geoHandles(), ro = $("geo-readout");
+  if (ro) {
+    const [W, H] = outSize();
+    if (geo.sel >= 0 && hs[geo.sel]) {
+      const h = hs[geo.sel];
+      ro.innerHTML = `<b>${h.name}</b> · ${(h.off[0] * W).toFixed(1)} px across, ${(h.off[1] * H).toFixed(1)} px down`;
+    } else ro.textContent = hs.length ? "Click a point to select it, then drag it or use the arrow keys." : "Choose a grid size to add fine-warp points.";
+  }
+}
+
+function geoPick(cv, ev) {
+  const r = cv.getBoundingClientRect(), sx = cv.width / r.width, sy = cv.height / r.height;
+  const mx = (ev.clientX - r.left) * sx, my = (ev.clientY - r.top) * sy;
+  let best = -1, bd = 18 * sx;
+  geoHandles().forEach((h, i) => {
+    const [x, y] = geoXY(cv, geoForward(geo.G, h.n[0], h.n[1], geo.magnify));
+    const d = Math.hypot(x - mx, y - my);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return { best, mx, my, sx };
+}
+
+function resetButton(label, fn) {
+  const b = document.createElement("button");
+  b.className = "btn ghost"; b.textContent = label;
+  b.onclick = () => {
+    if (b.dataset.armed) { delete b.dataset.armed; b.textContent = label; fn(); return; }
+    b.dataset.armed = "1"; b.textContent = "Click again to reset";
+    setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
+  };
+  return b;
+}
+
+function renderGeometry(p) {
+  geo.G = JSON.parse(JSON.stringify(settings.geometry || {}));
+  const G = geo.G;
+  if (!["keystone", "grid", "convergence"].includes(geo.mode)) geo.mode = "keystone";
+  geo.sel = -1;
+  const sizeIdx = Math.max(0, GRID_SIZES.findIndex(([c, r]) => c === G.grid_cols && r === G.grid_rows));
+  p.innerHTML = `
+    <div class="group"><h3>Correction</h3>
+      <div class="row"><div><span class="name">Geometry correction</span><span class="help">Everything on this page; off shows the picture unwarped</span></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="geo-on" ${G.enabled ? "checked" : ""}><span></span></label></div></div>
+      <div class="row"><div><span class="name">Pattern on the screen</span><span class="help">Drawn through the correction, in place of the picture</span></div>
+        <div class="ctl seg" id="geo-pattern">${["off", "grid", "points", "convergence"].map((m) => `<button data-v="${m}" aria-pressed="${G.pattern === m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}</div></div>
+    </div>
+    <div class="group"><h3>Points</h3>
+      <div class="seg wide" id="geo-mode">${[["keystone", "Keystone (8 points)"], ["grid", "Fine grid"], ["convergence", "Convergence"]].map(([m, t]) => `<button data-v="${m}" aria-pressed="${geo.mode === m}">${t}</button>`).join("")}</div>
+      <div id="geo-edit"></div>
+    </div>
+    <div class="group" id="geo-lens"><h3>Lens</h3></div>
+    <div class="group" id="geo-curve"><h3>Curved screen</h3></div>
+    <div class="group"><h3>Reset</h3><div class="ctl left" id="geo-resets"></div>
+      <p class="note">Nothing here is kept after a restart until you press Save (top right). Patterns are never saved.</p></div>`;
+
+  $("geo-on").onchange = (e) => { G.enabled = e.target.checked; geoSend(["enabled"]); drawGeo(); };
+  p.querySelectorAll("#geo-pattern button").forEach((b) => (b.onclick = () => {
+    G.pattern = b.dataset.v; geoSend(["pattern"]);
+    p.querySelectorAll("#geo-pattern button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  }));
+  p.querySelectorAll("#geo-mode button").forEach((b) => (b.onclick = () => {
+    geo.mode = b.dataset.v; geo.sel = -1; G.pattern_focus = -1; geoSend(["pattern_focus"]);
+    p.querySelectorAll("#geo-mode button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    renderGeoEdit(sizeIdx);
+  }));
+  ["geometry.barrel", "geometry.barrel_k2", "geometry.lens_center_y"].forEach((k) => $("geo-lens").append(control(k)));
+  ["geometry.curve_edge_height", "geometry.curve_smile"].forEach((k) => $("geo-curve").append(control(k)));
+  const rs = $("geo-resets");
+  rs.append(resetButton("Keystone", () => geoPatch({ points: K8.map(() => [0, 0]) }).then(() => renderGeometry(p))));
+  rs.append(resetButton("Fine grid", () => geoPatch({ grid: (G.grid || []).map((r) => r.map(() => [0, 0])) }).then(() => renderGeometry(p))));
+  rs.append(resetButton("Everything", () => geoPatch({ points: K8.map(() => [0, 0]), grid_cols: 0, grid_rows: 0, grid: [],
+    barrel: 0, barrel_k2: 0, lens_center_y: 0, curve_edge_height: 0, curve_smile: 0, red_x: 0, red_y: 0, blue_x: 0, blue_y: 0 }).then(() => renderGeometry(p))));
+  renderGeoEdit(sizeIdx);
+}
+
+function renderGeoEdit(sizeIdx) {
+  const box = $("geo-edit"), G = geo.G;
+  if (geo.mode === "convergence") {
+    const row = (k, name, help) => `<div class="row"><div><span class="name">${name}</span><span class="help">${help}</span></div><div class="ctl">
+        <button class="btn ghost" data-k="${k}" data-d="-0.25">−</button><input type="number" step="0.05" min="-4" max="4" value="${fmt(G[k])}" data-n="${k}"><button class="btn ghost" data-k="${k}" data-d="0.25">+</button></div></div>`;
+    box.innerHTML = `<p class="note">Shifts red and blue against green, in output pixels (quarter-pixel steps). Use the <b>convergence</b> pattern and stand close to the screen: adjust until the white lines show no coloured fringe.</p>
+      ${row("red_x", "Red across", "+ moves red to the right")}${row("red_y", "Red up / down", "+ moves red down")}
+      ${row("blue_x", "Blue across", "+ moves blue to the right")}${row("blue_y", "Blue up / down", "+ moves blue down")}
+      <p class="note">This is one shift for the whole picture. Panels that converge differently in the corners need the projector's own zone alignment.</p>`;
+    box.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = () => {
+      const k = b.dataset.k; G[k] = Math.max(-4, Math.min(4, Math.round((G[k] + +b.dataset.d) * 100) / 100));
+      box.querySelector(`input[data-n="${k}"]`).value = fmt(G[k]); geoSend([k]);
+    }));
+    box.querySelectorAll("input[data-n]").forEach((i) => (i.onchange = () => { G[i.dataset.n] = Math.max(-4, Math.min(4, +i.value)); geoSend([i.dataset.n]); }));
+    return;
+  }
+  box.innerHTML = `
+    ${geo.mode === "grid" ? `<div class="row"><div><span class="name">Grid points</span><span class="help">Columns × rows, spread over the whole screen. Changing the size keeps the shape.</span></div>
+      <div class="ctl"><select id="geo-size">${GRID_SIZES.map(([c, r], i) => `<option value="${i}" ${i === sizeIdx ? "selected" : ""}>${c ? `${c} × ${r}` : "Off"}</option>`).join("")}</select></div></div>` : ""}
+    <canvas id="geo-canvas" class="geo" width="960" height="560" tabindex="0" aria-label="Geometry editor: click a point, drag it or use the arrow keys"></canvas>
+    <div class="geo-bar"><span id="geo-readout" class="note"></span>
+      <label class="note">Step <select id="geo-step">${[0.25, 0.5, 1, 4, 16].map((s) => `<option ${s === geo.step ? "selected" : ""}>${s}</option>`).join("")}</select> px</label>
+      <label class="note">Magnify <select id="geo-mag">${[1, 2, 4, 8].map((s) => `<option ${s === geo.magnify ? "selected" : ""}>${s}</option>`).join("")}</select>×</label></div>
+    <div class="geo-pad">
+      <button class="btn ghost" data-n="prev" title="Previous point ( [ )">‹</button>
+      <button class="btn ghost" data-dx="-1" title="Left">←</button><button class="btn ghost" data-dy="-1" title="Up">↑</button>
+      <button class="btn ghost" data-dy="1" title="Down">↓</button><button class="btn ghost" data-dx="1" title="Right">→</button>
+      <button class="btn ghost" data-n="next" title="Next point ( ] )">›</button>
+      <button class="btn ghost" data-n="zero" title="Put this point back ( 0 )">Centre point</button>
+    </div>
+    <p class="note">Keys (with the editor focused): arrows move the point by one step, Shift × 4; <b>[</b> <b>]</b> or Tab pick the previous / next point; <b>0</b> puts it back; Esc deselects.</p>`;
+
+  const sizeSel = $("geo-size");
+  if (sizeSel) sizeSel.onchange = async () => {
+    const [c, r] = GRID_SIZES[+sizeSel.value];
+    await geoPatch({ grid_cols: c, grid_rows: r });
+    geo.sel = -1; renderGeoEdit(+sizeSel.value);
+  };
+  $("geo-step").onchange = (e) => (geo.step = +e.target.value);
+  $("geo-mag").onchange = (e) => { geo.magnify = +e.target.value; drawGeo(); };
+  const cv = $("geo-canvas");
+  box.querySelectorAll(".geo-pad button").forEach((b) => (b.onclick = () => {
+    if (b.dataset.n === "prev") return geoSelect(geo.sel < 0 ? -1 : geo.sel - 1);
+    if (b.dataset.n === "next") return geoSelect(geo.sel + 1);
+    if (b.dataset.n === "zero") return geoZero();
+    geoNudge((+b.dataset.dx || 0) * geo.step, (+b.dataset.dy || 0) * geo.step);
+  }));
+  cv.onpointerdown = (ev) => {
+    const { best, mx, my } = geoPick(cv, ev);
+    cv.focus();
+    if (best < 0) return;
+    if (best !== geo.sel) geoSelect(best);
+    geo.drag = { mx, my };
+    cv.setPointerCapture(ev.pointerId);
+  };
+  cv.onpointermove = (ev) => {
+    if (!geo.drag) return;
+    const r = cv.getBoundingClientRect(), sx = cv.width / r.width, sy = cv.height / r.height;
+    const mx = (ev.clientX - r.left) * sx, my = (ev.clientY - r.top) * sy;
+    const [W, H] = outSize(), iw = cv.width * (1 - 2 * GEO_PAD), ih = cv.height * (1 - 2 * GEO_PAD);
+    geoNudge((mx - geo.drag.mx) / iw / geo.magnify * W, (my - geo.drag.my) / ih / geo.magnify * H);
+    geo.drag = { mx, my };
+  };
+  cv.onpointerup = cv.onpointercancel = () => (geo.drag = null);
+  cv.onkeydown = (ev) => {
+    const m = ev.shiftKey ? 4 : 1, s = geo.step * m;
+    const k = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[ev.key];
+    if (k) { geoNudge(k[0], k[1]); ev.preventDefault(); return; }
+    if (ev.key === "]" || (ev.key === "Tab" && !ev.shiftKey)) { geoSelect(geo.sel + 1); ev.preventDefault(); }
+    else if (ev.key === "[" || (ev.key === "Tab" && ev.shiftKey)) { geoSelect(geo.sel < 0 ? -1 : geo.sel - 1); ev.preventDefault(); }
+    else if (ev.key === "0") geoZero();
+    else if (ev.key === "Escape") geoSelect(null);
+  };
+  drawGeo();
+}
+
+function geoZero() {
+  const hs = geoHandles();
+  if (geo.sel < 0 || !hs[geo.sel]) return;
+  hs[geo.sel].off[0] = 0; hs[geo.sel].off[1] = 0;
+  geoSend([geo.mode === "grid" ? "grid" : "points"]);
+  drawGeo();
 }
 
 // ---- profiles & debug -----------------------------------------------------------

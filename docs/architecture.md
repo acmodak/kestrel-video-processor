@@ -71,8 +71,21 @@ applies the selected curve, contrast recovery and gamut mapping.
 
 `compute_placement` (`src/geometry/placement.cpp`) splits the job in two: a linear
 crop → rectangle done by libplacebo's high-quality scalers, and a residual warp
-(NLS, keystone, barrel) applied by a bicubic shader to the already-scaled
-picture. When nothing needs warping, that pass is skipped.
+applied by a bicubic compute shader (`src/gpu/warp_pass.cpp`) to the
+already-scaled picture. When nothing needs warping, that pass is skipped.
+
+The warp is stored as a map from output position to picture position on a
+257 × 145 grid (`src/geometry/warp_map.cpp`), interpolated in the shader. Every
+user correction is expressed as a forward displacement ("this point of the
+picture moves here"): the 8-point keystone (serendipity shape functions), the
+fine grid (Catmull-Rom surface through the points) and the curved-screen terms
+are summed and the sum is inverted by fixed-point iteration. Lens distortion
+(k1, k2 around a movable centre) and NLS are then applied as inverse maps. The
+shader samples bicubically, averages 2 × 2 or 3 × 3 taps where the warp shrinks
+the picture, anti-aliases the picture's edges from the map's local scale, and
+for panel convergence samples red and blue at shifted positions. Alignment
+patterns are generated procedurally at the picture position, so they go
+through exactly the same warp as the film.
 
 ## Clocks
 

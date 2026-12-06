@@ -114,6 +114,16 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("input", patch)  # profiles never change the input
         self.assertEqual(self.req("/api/profiles/Film", "DELETE")[0], 200)
 
+    def test_profiles_keep_geometry_but_not_the_alignment_pattern(self):
+        self.req("/api/settings", "POST", {"geometry": {"barrel": 0.1, "pattern": "grid", "pattern_focus": 3}})
+        self.req("/api/profiles/Scope", "POST")
+        self.req("/api/profiles/Scope/load", "POST")
+        geo = self.engine.calls[-1]["patch"]["geometry"]
+        self.assertEqual(geo["barrel"], 0.1)
+        self.assertNotIn("pattern", geo)
+        self.assertNotIn("pattern_focus", geo)
+        self.req("/api/profiles/Scope", "DELETE")
+
     def test_bad_profile_name_rejected(self):
         self.assertEqual(self.req("/api/profiles/..%2Fetc", "POST")[0], 400)
 

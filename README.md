@@ -12,7 +12,10 @@ processed on the GPU and sent straight to the projector or TV.
 - **Picture shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
   stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
   the bars kept in view.
-- **Geometry:** 8-point keystone and barrel / pincushion correction.
+- **Geometry:** 8-point keystone, a fine warp grid (up to 17 × 17 points),
+  curved-screen and off-centre lens correction, red / blue panel convergence,
+  and alignment patterns drawn through the correction, with a visual editor in
+  the web UI.
 - **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
   reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
   built at full resolution on the GPU, with scene-cut and confidence fallbacks.
@@ -31,13 +34,13 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, keystone, cadence, clock lock | done, 34 unit tests |
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock | done, 46 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
 | Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
 | Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
-| Control socket, debug API, web UI (Python), profiles | done, 7 UI tests |
+| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 11 UI tests; guide in `docs/ui.md` |
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
@@ -65,7 +68,7 @@ build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
 cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 ```
 
-More: [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+More: [web UI guide](docs/ui.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
 [capture](docs/capture.md)

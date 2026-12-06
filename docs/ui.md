@@ -1,0 +1,582 @@
+# The web UI
+
+Kestrel is set up and adjusted from a web page served by the box itself. It
+works on a laptop, a tablet or a phone on the same network, and every change
+shows on the screen straight away.
+
+![The web UI](img/ui.png)
+
+Screenshots in this guide were taken on a software GPU playing the small test
+clip in `tests/data`, so the timings and dropped-frame counts in them are not
+what a real Nvidia GPU gives.
+
+**Contents:** [Opening the UI](#opening-the-ui) ·
+[How changes work](#how-changes-work) · [The page](#the-page) ·
+[Tone mapping](#tone-mapping) · [Picture shape](#picture-shape) ·
+[Geometry](#geometry) · [Motion](#motion) · [Display](#display) ·
+[Audio](#audio) · [Calibration](#calibration) · [Input](#input) ·
+[Profiles](#profiles) · [Debug](#debug) ·
+[Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
+[Troubleshooting](#troubleshooting)
+
+---
+
+## Opening the UI
+
+After `scripts/install.sh` the UI runs as the `kestrel-ui` service on port 8080:
+
+```
+http://<box>:8080/
+```
+
+The installer prints the address when it finishes. To run it by hand (for
+example against an engine you started yourself):
+
+```sh
+cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--socket` | `/run/kestrel/kestreld.sock` | The engine's control socket |
+| `--bind` | `0.0.0.0` | Address to listen on (`127.0.0.1` for this machine only) |
+| `--port` | `8080` | Port |
+| `--profiles` | `/var/lib/kestrel/profiles` | Where profiles are kept |
+
+The UI has **no password**. Anyone who can reach the port can change settings,
+switch inputs and write debug files into `/tmp`. Keep it on your home network
+and never forward the port from the internet. Use `--bind 127.0.0.1` together
+with an SSH tunnel if the box sits on a network you don't trust.
+
+The UI is a separate process from the engine. Restarting it, or closing every
+browser tab, never interrupts the picture.
+
+## How changes work
+
+- **Live.** Every control applies as you move it (after a short pause of about
+  a tenth of a second, so dragging a slider doesn't flood the engine). There is
+  no Apply button.
+- **Not kept until you save.** Changes last until the engine restarts. Press
+  **Save** (top right) to write the current settings to the engine's config
+  file (`/etc/kestrel/kestrel.json` on an installed box) so they come back after
+  a restart or power cut.
+- **Profiles** are named sets of picture settings you can switch between (see
+  [Profiles](#profiles)). Loading a profile is also a live change: press Save
+  afterwards if it should be what the box starts with.
+- **Checked by the engine.** Values outside a control's range are pulled back
+  into it, and the controls show what the engine actually uses.
+- **Several browsers at once** are fine. Each sees the live state; the last
+  change wins.
+
+## The page
+
+### Top bar
+
+| Item | What it is |
+|---|---|
+| **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
+| **Tabs** | The settings pages, described below. |
+| **Profile…** | Quick load of a saved profile. |
+| **Save** | Keep the current settings after a restart. |
+
+### Live strip
+
+The three cards under the top bar update four times a second.
+
+| Field | Meaning |
+|---|---|
+| **Source** | Height of the incoming picture, its frame rate, HDR or SDR, and "audio" when the source carries sound Kestrel plays. |
+| **Output** | Height and refresh rate sent to the display, and the signal type chosen under Display → Signal sent. |
+| **Frame peak** | Brightest part of the current frame, in nits (after the peak percentile is applied). |
+| **Fitted to** | The peak the tone curve is fitted to right now. It follows the frame peak with look-ahead and smoothing, so it changes slowly and before bright moments rather than after them. |
+| **Avg light** | Average brightness of the frame as a percentage of the PQ signal range. A jump in it is how scene cuts are found. |
+| **Scene cuts** | Cuts detected since the source started. |
+| **Shape** | Aspect ratio of the picture as detected from its black bars, and "subs" when subtitles were found inside a bar. |
+| **Interpolated** | Frames made by motion interpolation since the source started. |
+| **Late / dropped** | Late: frames where motion estimation was not ready in time, so a simpler in-between was shown. Dropped: frames the display path could not show at all. Both should stay at 0 on real hardware. |
+| **Clock** | What paces the output: `audio` (playing a file with sound), `wall` (a file without sound), `virtual` (writing to a file, as fast as possible) or `live` (a capture card; with the measured drift between the source's clock and the box's, in parts per million). |
+
+### Picture column (left)
+
+- **Picture**: a small live preview of the processed frame, tone mapped for an
+  ordinary screen so you can judge it on a phone. It shows the picture *before*
+  geometry correction; check geometry on the real screen.
+- **Waveform**: brightness of every column of the picture, bottom to top on a
+  PQ scale labelled in nits. The dashed orange line is the peak the tone curve
+  is fitted to. Anything above that line is being compressed.
+
+### Graphs (right)
+
+- **Tone curve**: how source brightness (across, in nits, log scale) maps to
+  display brightness (up). The dashed grey diagonal is "as mastered" (1:1); the
+  dashed orange vertical line is the fitted peak. Where the curve bends away
+  from the diagonal, highlights are being compressed to fit the display.
+- **Histogram**: how many pixels sit at each brightness in the source. Bars in
+  orange are brighter than the fitted peak.
+- **Peak over time**: the last 20 seconds. Grey: each frame's peak. Teal: the
+  fitted peak. Red bars: scene cuts. A teal line that rises *before* the grey
+  spikes is the look-ahead doing its job.
+
+---
+
+## Tone mapping
+
+![Tone mapping tab](img/ui/tab-tone.png)
+
+Fits HDR films (mastered for up to 4,000 or 10,000 nits) to what your display
+can really show. SDR sources are not tone mapped.
+
+### Curve
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Tone mapping | on / off | on | Off: HDR is clipped at the display's peak instead of fitted. Only useful for comparison. |
+| Curve shape | spline, bt2390, bt2446a, st2094_40, reinhard, mobius, hable, clip | spline | The shape of the roll-off. **Spline** is the general-purpose choice. **BT.2390** is the broadcast reference and slightly softer. **ST 2094-40** follows HDR10+ style behaviour. The others are mainly for comparison. |
+| Brightness | −2 to +2 stops | 0 | Treats the content as brighter (−) or dimmer (+) than measured. +0.5 brightens dark films on a dim projector; −0.5 gives more highlight detail. |
+| Contrast recovery | 0 to 2 | 0.3 | Brings back fine detail that compression flattens in highlights (clouds, skies). Too high looks sharpened. Turn it off if you see flickering blocks in bright areas (see `docs/debugging.md`). |
+| Knee | 0.5 to 2 | 1 | Where compression starts for the spline and BT.2390 curves. Lower keeps more mid-tone brightness and compresses highlights harder. |
+
+### Measuring
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Peak percentile | 90 to 100 | 99.99 | The brightest share of pixels ignored when measuring a frame, so a few specular glints don't dim the whole picture. 99.9 ignores more. |
+| Lowest peak | 50 to 1000 nits | 100 | Never fit a frame as if it were dimmer than this. Stops dark scenes being blown up. |
+| Highest peak | 400 to 10000 nits | 10000 | Treat anything brighter as this. 4000 keeps extreme highlights from pulling the whole curve down. |
+
+### Timing
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Look-ahead | 0 to 16 frames | 4 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it. Each frame adds one frame of delay. |
+| Smoothing | 1 to 500 frames | 20 | How slowly the curve relaxes after a bright moment. Higher is calmer but slower to recover in dark scenes. |
+| Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
+| Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
+
+**Tips.** Set Display → Display peak to your display's *measured* white first;
+everything here depends on it. Watch Peak over time while changing Smoothing:
+the teal line should follow scenes without visibly pumping.
+
+## Picture shape
+
+![Picture shape tab](img/ui/tab-shape.png)
+
+Where the picture goes on the screen: screen shape, zoom, black-bar detection,
+non-linear stretch and masks.
+
+### Screen
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Screen shape | 1.0 to 3.0 | 1.78 | The physical screen's aspect ratio: 1.78 for 16:9, 2.35 or 2.40 for a scope screen. |
+| Anamorphic lens | 1.0 to 2.0 | 1.0 | 1.0 without a lens. With an anamorphic lens, its stretch factor (commonly 1.25, 1.33 or 1.5). Kestrel then squeezes the picture so the lens stretches it back. |
+| Fit | fit, fill_height, fill_width, nls, crop_fill | fit | **fit**: whole picture, bars where shapes differ. **fill_height**: fill the screen's height (scope films on a scope screen). **fill_width**: fill the width. **nls**: fill the screen without cropping by stretching the sides more than the centre (see below). **crop_fill**: fill the screen, cropping whatever doesn't fit. |
+| Vertical position | center, top, bottom | center | For a scope picture on a 16:9 screen (constant image width): move it to the top or bottom of the screen. |
+
+### Detection
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). |
+| Bar threshold | 0.005 to 0.2 (PQ) | 0.04 | Rows darker than this count as bar. Raise it if dark film grain at the edges is mistaken for picture. |
+| Hold before shrinking | 1 to 240 frames | 12 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
+| Keep subtitles in view | on / off | on | When subtitles sit in the lower bar of a scope film, shrink the picture just enough to keep them on the screen. |
+
+### Non-linear stretch
+
+Used with Fit = nls. A 16:9 picture on a scope screen is stretched to the full
+width, with most of the stretch pushed to the sides where it is less noticed.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| NLS strength | 0 to 1 | 0.5 | 0: even stretch across the picture. 1: the centre is not stretched at all and the sides take everything. |
+| Protected centre | 0 to 1 | 0.6 | Width of the centre kept (almost) unstretched, as a fraction of the picture. |
+
+### Masks
+
+Black masks over the edges of the output (top, bottom, left, right), each 0 to
+0.45 of the output size. Use them to hide light spilling onto the screen frame
+or a soft picture edge.
+
+## Geometry
+
+![Geometry tab](img/ui/geometry-keystone.png)
+
+Geometry correction reshapes the picture so it lands square on the screen:
+keystone, lens distortion, curved screens, fine local corrections and panel
+convergence. It works on the picture after scaling and tone mapping, with
+sharp (bicubic) resampling, smooth anti-aliased edges, and extra samples
+wherever the correction shrinks the picture so fine detail does not shimmer.
+
+> **Fix it optically first.** Every pixel of digital correction is resampled,
+> and pulling corners in means the picture uses fewer of the display's pixels.
+> Use the projector's lens shift, zoom and physical placement to get as close
+> as you can, keep the projector's own keystone **off**, then use Kestrel for
+> what is left. Small corrections are invisible; large ones cost sharpness.
+
+### Correction
+
+| Control | What it does |
+|---|---|
+| Geometry correction | Switches everything on this page on or off at once (the pattern still shows when off, unwarped). Handy for a before/after comparison. |
+| Pattern on the screen | Replaces the picture with an alignment pattern drawn *through* the correction, so the pattern shows exactly where the picture will go. **Off**: the picture. **Grid**: a crosshatch with a border, centre cross and a circle (which must look round). **Points**: a dimmer grid with every control point marked, and the one selected in the editor highlighted in yellow. **Convergence**: a 1-pixel white crosshatch for colour alignment. |
+
+The patterns are a live aid only. They are never saved with Save or in a
+profile, so the box can never start up showing one. If one is left on, the
+**Back / Stop** key on the remote clears it (the next press stops playback as
+usual). Patterns also show while nothing is playing, so you can align the
+projector before starting a film.
+
+![Points pattern as projected](img/ui/pattern-points.png)
+
+*The Points pattern as sent to the projector: corners pulled in by keystone,
+the centre grid point moved, and that point selected (yellow).*
+
+### The editor
+
+The editor shows the output (dashed outline: everything the projector can
+light) and the shape the picture takes inside it, as a mesh. Lens distortion
+is not drawn in the editor; check it with the pattern on the screen.
+
+Choose what the points are with the three buttons above it:
+
+- **Keystone (8 points)**: the four corners and four edge centres. Moving one
+  bends the whole picture smoothly. Use this first.
+- **Fine grid**: a grid of points spread evenly over the whole screen for local
+  corrections the 8 points can't make (a wavy screen, a lens with uneven
+  distortion, a curved screen that isn't a perfect cylinder).
+- **Convergence**: red and blue alignment (see below).
+
+To move a point:
+
+1. **Click** it. It turns orange in the editor and, with the Points pattern on,
+   gets a yellow ring on the real screen so you know which one you have.
+2. **Drag** it, or use the **arrow buttons** / **arrow keys**. The read-out
+   under the editor shows its offset in output pixels.
+
+| Key (editor focused) | Action |
+|---|---|
+| ← → ↑ ↓ | Move the selected point one step |
+| Shift + arrow | Move four steps |
+| `]` or Tab | Next point |
+| `[` or Shift + Tab | Previous point |
+| `0` | Put the selected point back where it started |
+| Esc | Deselect |
+
+| Setting under the editor | Meaning |
+|---|---|
+| **Step** | How far one arrow press moves a point, in output pixels (0.25, 0.5, 1, 4 or 16). Use 4 or 16 to get close, then 1 or less to finish. |
+| **Magnify** | Draws the offsets 2, 4 or 8 times larger in the editor so small corrections are visible. It changes only the drawing, not the correction. |
+| **‹ ›** | Previous / next point. |
+| **Centre point** | Put the selected point back (same as `0`). |
+
+Keystone points move up to a quarter of the screen in any direction; fine-grid
+points up to a tenth.
+
+### Fine grid
+
+![Fine grid](img/ui/geometry-grid.png)
+
+Pick a size under **Grid points**: 3 × 3, 5 × 3, 5 × 5, 9 × 5, 9 × 9, 17 × 9 or
+17 × 17 (columns × rows). The points are spread evenly over the whole output,
+corners included, and the surface between them is a smooth spline that passes
+exactly through every point, so moving one point bends only its neighbourhood.
+
+Changing the size keeps the shape: the corrections already made are carried
+over to the new points. A sensible order is to start at 5 × 5 for the broad
+shape, then go up to 9 × 9 or 17 × 9 only where a local wobble remains. Choosing
+**Off** removes the grid and its corrections.
+
+The grid adds to keystone and curved-screen correction rather than replacing
+them.
+
+### Lens
+
+For projector lenses that bow straight lines.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Barrel / pincushion | −0.5 to 0.5 | 0 | Straightens lines that bow. Positive bows the edges of the picture outward, which corrects a lens that bows them inward (pincushion); negative bows them inward, correcting barrel distortion. |
+| Corner distortion | −0.5 to 0.5 | 0 | A second, higher-order term that acts mostly in the far corners. Set Barrel first so the edge centres are straight, then use this if the corners still bend. |
+| Lens centre height | −0.5 to 0.5 | 0 | Where the distortion is centred, as a fraction of the height from the middle (− up, + down). A projector using lens shift sees the picture through the top or bottom of its lens, so the distortion centre is off the picture's middle. If correcting the top edge makes the bottom edge worse, move this. |
+
+### Curved screen
+
+For a cylindrical (horizontally curved) screen. The sides of the screen are
+closer to the projector, so the picture there comes out shorter, and if the
+projector is above or below the middle, horizontal lines bend.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Curved screen: edge height | −0.15 to 0.15 | 0 | Makes the picture taller (+) or shorter (−) at the sides, growing towards the edges. Set it so the top and bottom edges of the Grid pattern follow the screen's top and bottom. |
+| Curved screen: bend | −0.15 to 0.15 | 0 | Bends horizontal lines down (+) or up (−) at the sides: a "smile" or "frown". |
+
+The centre column of the picture is never moved by either. If the screen's
+curve isn't quite regular, finish with the fine grid.
+
+![Grid pattern with curved-screen correction](img/ui/pattern-grid.png)
+
+### Convergence
+
+![Convergence](img/ui/geometry-convergence.png)
+
+Three-panel projectors (LCD, LCoS) can show the red, green and blue images
+slightly misaligned, which gives white text coloured edges. Kestrel can shift
+red and blue against green by fractions of a pixel.
+
+| Control | Range | Step | What it does |
+|---|---|---|---|
+| Red across / Red up / down | −4 to 4 px | 0.25 | + moves red right / down |
+| Blue across / Blue up / down | −4 to 4 px | 0.25 | + moves blue right / down |
+
+Turn on the **Convergence** pattern and stand close to the screen. Adjust until
+the white lines show no red or blue fringe on either side.
+
+![Convergence pattern, magnified](img/ui/pattern-convergence-zoom.png)
+
+*The convergence pattern magnified, with red 1.5 px right and blue 1 px up:
+the fringes you are trying to remove.*
+
+The shift is the same over the whole picture. If your projector converges
+differently in different corners, use its own zone (panel) alignment instead
+or as well. Sub-pixel shifts slightly soften each colour, so use the smallest
+values that remove the fringe.
+
+### Reset
+
+**Keystone**, **Fine grid** and **Everything** put that part back to no
+correction. Each needs a second click within three seconds to confirm.
+"Everything" resets every geometry setting, including lens, curved screen,
+convergence and the grid size.
+
+### Suggested order
+
+1. Projector: lens shift, zoom, focus; its own keystone and warping off.
+2. Picture shape tab: set Screen shape, lens and Fit.
+3. Geometry on, pattern **Grid**.
+4. **Keystone**: move the four corners onto the screen's corners, then the
+   edge centres to straighten the edges.
+5. **Lens**: if edges still bow evenly, Barrel; then Lens centre height; then
+   Corner distortion.
+6. **Curved screen** if you have one.
+7. **Fine grid** for whatever is left, pattern **Points**.
+8. **Convergence** with the Convergence pattern, close to the screen.
+9. Pattern **Off**, check with a film, then **Save**. Save a profile too if you
+   use more than one screen shape (for example a lens memory for scope).
+
+### Cost
+
+When no geometry, NLS or mask is in use, the warp pass is skipped entirely.
+When it runs it is one compute pass over the output (a few tenths of a
+millisecond at 4K on a mid-range Nvidia GPU, by estimate); convergence makes
+it three samples per pixel, and areas the correction shrinks by more than a
+quarter take four to nine.
+
+## Motion
+
+![Motion tab](img/ui/tab-motion.png)
+
+Motion interpolation makes in-between frames so 24 fps films move smoothly at
+120 Hz. See `docs/interpolation.md` for how it works and its limits.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Interpolation | on / off | off | Make in-between frames. |
+| Method | repeat, blend, flow | flow | **flow**: motion-compensated (the real thing). **blend**: cross-fade between frames, for comparison. **repeat**: show each frame several times, as without interpolation. |
+| Output rate | 0 to 240 Hz | 120 | The display rate to aim for. The nearest exact multiple of the source rate is used (24 → 120, 25 → 100). 0: use the display's refresh. |
+| Smoothness | 0 to 1 | 1 | 1: full motion. Lower values keep the in-between frames nearer the real ones, keeping some of the film's cadence. |
+| Motion estimator | cpu, tensorrt, nvof | cpu | **cpu**: works on any machine, lowest quality. **tensorrt**: RIFE on the GPU, the quality target (needs a model, see `docs/build.md`). **nvof**: not built yet; falls back to cpu. |
+| Model / engine file | path | (empty) | ONNX model or TensorRT engine for the tensorrt estimator. |
+| Estimation width | 128 to 3840 px | 480 | Motion is measured on a copy of the picture this wide. Wider is more accurate and slower. |
+| Confidence | 0 to 1 | 0.5 | Where the forward and backward motion disagree by more than this allows, those pixels fall back to the nearest real frame (fewer artefacts, a little less smoothness). |
+| Scene cut | 0.5 to 50 % PQ | 6 | Never make in-between frames across a jump this large in average light. |
+
+If Late in the live strip climbs, motion estimation is too slow for the frame
+rate: lower Estimation width or the Output rate.
+
+## Display
+
+![Display tab](img/ui/tab-display.png)
+
+What the display is and what is sent to it. Set these first: tone mapping,
+gamut and timing all depend on them.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Signal sent | sdr_bt709, sdr_bt2020, hdr10 | sdr_bt2020 | **sdr_bt2020**: SDR gamma with the wide BT.2020 gamut, the usual choice for a projector calibrated to it. **sdr_bt709**: plain SDR for displays without wide gamut. **hdr10**: send HDR10 and let the display finish the tone mapping (Kestrel still fits the content to Display peak). |
+| Display peak | 20 to 10000 nits | 100 | The display's measured white. On a projector this is typically 50–200 nits depending on screen size and lamp. |
+| Display black | 0 to 5 nits | 0.005 | The display's measured black. Lets the curve keep shadow detail above the display's floor. |
+| Gamma (SDR) | bt1886, 2.2, 2.4 | bt1886 | The display's calibrated gamma for SDR outputs. |
+| Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
+| Width / Height | 640–7680 / 360–4320 | 3840 × 2160 | Output resolution. |
+| Refresh | 0 to 240 Hz | 0 | 0: chosen from the source (and from Motion → Output rate). Otherwise a fixed rate. |
+| Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
+| Downscaler | mitchell, hermite, lanczos, ewa_lanczos, bicubic, bilinear | mitchell | Filter for shrinking. |
+| Anti-ringing | 0 to 1 | 0.6 | Suppresses halos next to sharp edges caused by the sharper filters. |
+| Deband | on / off | on | Smooths banding in skies and gradients from compressed sources. |
+
+## Audio
+
+![Audio tab](img/ui/tab-audio.png)
+
+For files played on the box. Capture sources send their audio straight to the
+receiver (see `docs/capture.md`).
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Audio device | ALSA name | default | The HDMI output, e.g. `hdmi:CARD=NVidia,DEV=0`. `aplay -L` on the box lists the names. |
+| Bitstream | on / off | on | Send Dolby Digital, DD+, TrueHD (Atmos), DTS and DTS-HD MA untouched for the receiver to decode. Off: decode to PCM on the box. |
+| Lip sync | −500 to 500 ms | 0 | Positive delays the sound. Use it to match the display's and receiver's own delays. |
+
+## Calibration
+
+![Calibration tab](img/ui/tab-cal.png)
+
+| Control | Default | What it does |
+|---|---|---|
+| Use 3D LUT | off | Apply a calibration 3D LUT to the output. |
+| LUT file (.cube) | (empty) | Path on the box to a `.cube` LUT made for the output signal you send (for example with DisplayCAL). |
+
+Applied after tone mapping and before geometry, in the output's own encoding.
+
+## Input
+
+![Input tab](img/ui/tab-input.png)
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Source | testpattern, file, decklink, idle | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. |
+| File | path | (empty) | The file to play, as a path on the box. |
+| Loop file | on / off | off | Start the file again at its end. |
+| Hardware decoding | auto, cuda, vaapi, vulkan, no | auto | **auto** tries the Nvidia decoder and falls back to the CPU. |
+| DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
+
+Changing the source or file switches straight away. Input settings belong to
+the box and are never part of a profile.
+
+## Profiles
+
+![Profiles tab](img/ui/tab-profiles.png)
+
+A profile is a named set of picture settings: tone mapping, picture shape,
+geometry, motion, display, scaling, audio and calibration. Typical uses: Film
+vs Daytime TV, or one profile per lens memory on a scope screen.
+
+- **Save as profile**: type a name (letters, digits, spaces, `_ - .`, up to 64
+  characters) and press the button. Saving under an existing name replaces it.
+- **Load** (here or from the **Profile…** menu at the top): applies it live.
+- **Delete**: removes it.
+
+Profiles never contain the input, output or server settings, nor an alignment
+pattern. They are JSON files in `/var/lib/kestrel/profiles`, one per profile,
+so they can be copied between boxes or edited by hand.
+
+## Debug
+
+![Debug tab](img/ui/tab-debug.png)
+
+For finding out where something goes wrong. More in `docs/debugging.md`.
+
+| Section | What it does |
+|---|---|
+| **Bypass a stage** | Switch off tone mapping, interpolation, geometry / NLS or the 3D LUT without losing their settings. Turn the switch off to bring the stage back. Bypasses are not saved. |
+| **Freeze & step** | Freeze holds the current frame on the screen; Step advances one frame while frozen. |
+| **Frame trace** | Writes one line of JSON per output frame (which source frames, interpolation position, whether motion was used, peak, fitted peak, stage timings) to the path on the box. Stop ends it. |
+| **Save a frame (PFM)** | Saves the next frame at one stage as a floating-point image in `/tmp` on the box: **working** (decoded, in BT.2020 / PQ), **flow** (motion vectors), **synth** (an interpolated frame), **final** (what is sent to the display, only for outputs that can be read back). |
+| **Timings** | Milliseconds per frame for each stage. On real hardware the per-frame total must stay under one refresh (8.3 ms at 120 Hz). |
+
+---
+
+## Remote and keyboard
+
+These work on Kestrel's own output window (keyboard, or a remote through HDMI
+CEC that sends key presses), not in the web UI.
+
+| Key | Action |
+|---|---|
+| Space, P, Enter, Play/Pause | Pause / play |
+| → / Forward | Forward 10 s |
+| ← / Rewind | Back 10 s |
+| ↑, Page Up, Next | Forward 60 s |
+| ↓, Page Down, Previous | Back 60 s |
+| Esc, Backspace, X, Q, Stop, Back | Stop. If an alignment pattern is showing, the first press clears it instead. |
+
+## REST API
+
+The web page uses a small JSON API that you can call yourself, for example
+from home automation. Every response is JSON; errors come back as
+`{"error": "..."}` with status 400 (bad request), 404, or 503 (engine not
+answering).
+
+| Method and path | Does |
+|---|---|
+| `GET /api/status` | Live state: source, output, counters, tone, aspect, clock, timings, bypasses, histogram |
+| `GET /api/scopes` | Tone curve, waveform and the preview image (PNG data URL) |
+| `GET /api/settings` | All current settings |
+| `POST /api/settings` | Change settings: body is a partial settings object, merged in. Returns the full settings as applied |
+| `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |
+| `POST /api/save` | Keep the current settings after a restart |
+| `GET /api/profiles` | List profile names |
+| `POST /api/profiles/<name>` | Save the current settings as a profile |
+| `POST /api/profiles/<name>/load` | Load a profile |
+| `DELETE /api/profiles/<name>` | Delete a profile |
+| `POST /api/debug/<cmd>` | `bypass`, `trace`, `tap`, `freeze` or `step`; body holds the arguments as in `docs/debugging.md` |
+
+Examples:
+
+```sh
+B=http://box:8080/api
+
+# Brighter tone mapping and a scope screen
+curl -s -X POST $B/settings -H 'Content-Type: application/json' \
+     -d '{"tonemap":{"brightness":0.5},"aspect":{"screen_aspect":2.4,"mode":"fill_height"}}'
+
+# Show the grid pattern, then clear it
+curl -s -X POST $B/settings -d '{"geometry":{"pattern":"grid"}}' >/dev/null
+curl -s -X POST $B/settings -d '{"geometry":{"pattern":"off"}}' >/dev/null
+
+# Switch to a profile when the room lights go on
+curl -s -X POST $B/profiles/Daytime/load >/dev/null
+```
+
+### Geometry settings in JSON
+
+```json
+"geometry": {
+  "enabled": true,
+  "points": [[0.01, 0.0], [0, 0], [-0.01, 0.0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]],
+  "barrel": 0.0, "barrel_k2": 0.0, "lens_center_y": 0.0,
+  "curve_edge_height": 0.0, "curve_smile": 0.0,
+  "grid_cols": 5, "grid_rows": 5,
+  "grid": [[[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]], "... 5 rows of 5 [dx, dy] pairs ..."],
+  "red_x": 0.0, "red_y": 0.0, "blue_x": 0.0, "blue_y": 0.0,
+  "pattern": "off", "pattern_focus": -1
+}
+```
+
+- `points`: keystone offsets `[dx, dy]` as fractions of the output width and
+  height, in the order top-left, top, top-right, right, bottom-right, bottom,
+  bottom-left, left. Each between −0.25 and 0.25.
+- `grid`: rows of `[dx, dy]` (fractions, −0.1 to 0.1), `grid_rows` rows of
+  `grid_cols` points, top row first. `grid_cols` / `grid_rows` are 0 (off) or 3
+  to 17. Send only new `grid_cols` / `grid_rows` and the engine resamples the
+  existing grid to the new size.
+- `red_*`, `blue_*`: output pixels, −4 to 4.
+- `pattern`: `off`, `grid`, `points` or `convergence`. `pattern_focus`: the
+  highlighted point, 0–7 for keystone points, 100 + *k* for grid point *k*
+  (row × columns + column), −1 for none.
+- A positive `dx` / `dy` moves that part of the picture right / down on the
+  screen.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Red dot, controls missing | The engine isn't running or the UI uses the wrong socket. `systemctl status kestreld`, and check `--socket`. |
+| A control shows "–" | The engine doesn't offer that setting (an older engine with a newer UI). Update both together with `scripts/install.sh`. |
+| Changes are gone after a restart | Press **Save** after adjusting. |
+| A grid stays over the film | An alignment pattern was left on: Geometry → Pattern **Off**, or press Back / Stop on the remote. |
+| Picture soft after geometry correction | Large corrections resample a lot. Correct optically first (lens shift, zoom, placement) and keep digital corrections small. |
+| Geometry looks fine in the UI preview but wrong on the screen | The preview shows the picture before geometry correction. Judge geometry on the screen with a pattern. |
+| Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Output rate, or check Debug → Timings for the slow stage. |
+| Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |

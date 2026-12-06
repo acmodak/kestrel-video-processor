@@ -28,6 +28,9 @@ class Profiles:
     def save(self, name, settings):
         # Input/output/server choices belong to the box, not to a picture profile.
         data = {k: v for k, v in settings.items() if k not in ("input", "output", "server", "log_level")}
+        # Alignment patterns are a live aid, never part of a profile.
+        if isinstance(data.get("geometry"), dict):
+            data["geometry"] = {k: v for k, v in data["geometry"].items() if k not in ("pattern", "pattern_focus")}
         path = self._path(name)
         tmp = path + ".tmp"
         with open(tmp, "w") as f:

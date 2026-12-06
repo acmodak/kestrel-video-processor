@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 #include <string>
+#include <vector>
 
 namespace kestrel {
 
@@ -52,7 +53,27 @@ struct GeometrySettings {
     // 8-point keystone: corner and edge-midpoint offsets in output fractions.
     // Order: TL, T, TR, R, BR, B, BL, L. Each is {dx, dy}.
     float points[8][2] = {};
+    // Lens distortion around a centre that can sit above or below the middle
+    // (projectors with lens shift): r' = r (1 + barrel r^2 + barrel_k2 r^4).
     float barrel = 0.0f;                 // radial k1 (negative = pincushion)
+    float barrel_k2 = 0.0f;              // radial k2 (corrects the far corners)
+    float lens_center_y = 0.0f;          // distortion centre, fraction of height from the middle (+ down)
+    // Curved (cylindrical) screen.
+    float curve_edge_height = 0.0f;      // + makes the picture taller at the sides, - shorter
+    float curve_smile = 0.0f;            // + bends horizontal lines down at the sides
+    // Fine warp: a cols x rows grid of control points spread evenly over the
+    // whole output, each moved by {dx, dy} (output fractions), interpolated
+    // smoothly between points. 0 x 0 = off.
+    int grid_cols = 0, grid_rows = 0;    // 3..17 each when on
+    std::vector<float> grid;             // rows * cols * 2, row-major
+    // Panel convergence: shift of red and blue against green, in output pixels.
+    float red_x = 0, red_y = 0, blue_x = 0, blue_y = 0;
+    // Alignment pattern drawn through the warp, replacing the picture:
+    // off | grid | points | convergence.
+    std::string pattern = "off";
+    int pattern_focus = -1;              // highlighted point: 0..7 keystone, 100 + k grid point k
+
+    bool any_correction() const;         // something besides the pattern changes the picture
 };
 
 struct ScalingSettings {
@@ -135,5 +156,8 @@ bool save_settings(const std::string &path, const Settings &s, std::string *err 
 
 // Ranges and choices for every field, for clients that draw their own UI.
 nlohmann::json settings_schema();
+
+// Resample a cols x rows grid of {dx, dy} offsets to ncols x nrows (bilinear).
+std::vector<float> resample_grid(const std::vector<float> &g, int cols, int rows, int ncols, int nrows);
 
 } // namespace kestrel

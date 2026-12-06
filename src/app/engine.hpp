@@ -177,6 +177,10 @@ private:
     void handle_actions();
     void fit_target_color(pl_frame &target);
     void show_black();
+    // Alignment pattern with no picture (idle or stopped). Redrawn when the
+    // settings change; returns false when no pattern is selected.
+    bool show_pattern_if_due();
+    uint64_t pattern_shown_version_ = 0;
     InputSettings open_input_;     // the input currently open
     void restart_source();
 };

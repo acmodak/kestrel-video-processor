@@ -34,18 +34,87 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, disp
                                                 max_frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
 
+bool GeometrySettings::any_correction() const
+{
+    if (!enabled)
+        return false;
+    for (auto &p : points)
+        if (p[0] != 0 || p[1] != 0)
+            return true;
+    for (float f : grid)
+        if (f != 0)
+            return true;
+    return barrel != 0 || barrel_k2 != 0 || curve_edge_height != 0 || curve_smile != 0 ||
+           red_x != 0 || red_y != 0 || blue_x != 0 || blue_y != 0;
+}
+
+// Resample a grid of offsets (rows x cols x 2) to a new size with bilinear
+// interpolation, so changing the grid density keeps the shape already set.
+std::vector<float> resample_grid(const std::vector<float> &g, int cols, int rows, int ncols, int nrows)
+{
+    std::vector<float> out(size_t(ncols) * nrows * 2, 0.0f);
+    if (cols < 2 || rows < 2 || g.size() != size_t(cols) * rows * 2 || ncols < 2 || nrows < 2)
+        return out;
+    for (int j = 0; j < nrows; j++)
+        for (int i = 0; i < ncols; i++) {
+            float x = float(i) / (ncols - 1) * (cols - 1), y = float(j) / (nrows - 1) * (rows - 1);
+            int x0 = std::min(int(x), cols - 2), y0 = std::min(int(y), rows - 2);
+            float fx = x - x0, fy = y - y0;
+            for (int c = 0; c < 2; c++) {
+                auto at = [&](int xx, int yy) { return g[(size_t(yy) * cols + xx) * 2 + c]; };
+                float top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx;
+                float bot = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx;
+                out[(size_t(j) * ncols + i) * 2 + c] = top * (1 - fy) + bot * fy;
+            }
+        }
+    return out;
+}
+
 static void to_json(json &j, const GeometrySettings &g)
 {
     json pts = json::array();
     for (auto &p : g.points)
         pts.push_back({p[0], p[1]});
-    j = json{{"enabled", g.enabled}, {"points", pts}, {"barrel", g.barrel}};
+    json grid = json::array();
+    for (int r = 0; r < g.grid_rows; r++) {
+        json row = json::array();
+        for (int c = 0; c < g.grid_cols; c++) {
+            size_t k = (size_t(r) * g.grid_cols + c) * 2;
+            row.push_back({k + 1 < g.grid.size() ? g.grid[k] : 0.0f,
+                           k + 1 < g.grid.size() ? g.grid[k + 1] : 0.0f});
+        }
+        grid.push_back(row);
+    }
+    j = json{{"enabled", g.enabled},
+             {"points", pts},
+             {"barrel", g.barrel},
+             {"barrel_k2", g.barrel_k2},
+             {"lens_center_y", g.lens_center_y},
+             {"curve_edge_height", g.curve_edge_height},
+             {"curve_smile", g.curve_smile},
+             {"grid_cols", g.grid_cols},
+             {"grid_rows", g.grid_rows},
+             {"grid", grid},
+             {"red_x", g.red_x}, {"red_y", g.red_y},
+             {"blue_x", g.blue_x}, {"blue_y", g.blue_y},
+             {"pattern", g.pattern},
+             {"pattern_focus", g.pattern_focus}};
 }
 
 static void from_json(const json &j, GeometrySettings &g)
 {
     g.enabled = j.value("enabled", g.enabled);
     g.barrel = j.value("barrel", g.barrel);
+    g.barrel_k2 = j.value("barrel_k2", g.barrel_k2);
+    g.lens_center_y = j.value("lens_center_y", g.lens_center_y);
+    g.curve_edge_height = j.value("curve_edge_height", g.curve_edge_height);
+    g.curve_smile = j.value("curve_smile", g.curve_smile);
+    g.red_x = j.value("red_x", g.red_x);
+    g.red_y = j.value("red_y", g.red_y);
+    g.blue_x = j.value("blue_x", g.blue_x);
+    g.blue_y = j.value("blue_y", g.blue_y);
+    g.pattern = j.value("pattern", g.pattern);
+    g.pattern_focus = j.value("pattern_focus", g.pattern_focus);
     if (j.contains("points") && j["points"].is_array()) {
         const auto &pts = j["points"];
         for (size_t i = 0; i < 8 && i < pts.size(); i++) {
@@ -55,6 +124,32 @@ static void from_json(const json &j, GeometrySettings &g)
             }
         }
     }
+    // The grid is stored as rows of [dx, dy] pairs. If its own size differs from
+    // grid_cols x grid_rows (the user changed the density), it is resampled.
+    int want_c = j.value("grid_cols", g.grid_cols), want_r = j.value("grid_rows", g.grid_rows);
+    int have_c = g.grid_cols, have_r = g.grid_rows;
+    std::vector<float> have = g.grid;
+    if (j.contains("grid") && j["grid"].is_array()) {
+        const auto &rows = j["grid"];
+        have_r = int(rows.size());
+        have_c = have_r && rows[0].is_array() ? int(rows[0].size()) : 0;
+        have.assign(size_t(have_c) * have_r * 2, 0.0f);
+        for (int r = 0; r < have_r; r++) {
+            if (!rows[r].is_array())
+                continue;
+            for (int c = 0; c < have_c && c < int(rows[r].size()); c++) {
+                const auto &pt = rows[r][c];
+                if (pt.is_array() && pt.size() == 2 && pt[0].is_number() && pt[1].is_number()) {
+                    have[(size_t(r) * have_c + c) * 2] = pt[0].get<float>();
+                    have[(size_t(r) * have_c + c) * 2 + 1] = pt[1].get<float>();
+                }
+            }
+        }
+    }
+    g.grid_cols = want_c;
+    g.grid_rows = want_r;
+    g.grid = (have_c == want_c && have_r == want_r) ? have
+                                                    : resample_grid(have, have_c, have_r, want_c, want_r);
 }
 
 void to_json(json &j, const Settings &s)
@@ -126,6 +221,14 @@ const std::vector<Range<float>> &float_ranges()
         {"aspect.mask_right", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_right; }},
         {"aspect.detect_threshold", 0.005f, 0.2f, [](Settings &s) { return &s.aspect.detect_threshold; }},
         {"geometry.barrel", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel; }},
+        {"geometry.barrel_k2", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel_k2; }},
+        {"geometry.lens_center_y", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.lens_center_y; }},
+        {"geometry.curve_edge_height", -0.15f, 0.15f, [](Settings &s) { return &s.geometry.curve_edge_height; }},
+        {"geometry.curve_smile", -0.15f, 0.15f, [](Settings &s) { return &s.geometry.curve_smile; }},
+        {"geometry.red_x", -4, 4, [](Settings &s) { return &s.geometry.red_x; }},
+        {"geometry.red_y", -4, 4, [](Settings &s) { return &s.geometry.red_y; }},
+        {"geometry.blue_x", -4, 4, [](Settings &s) { return &s.geometry.blue_x; }},
+        {"geometry.blue_y", -4, 4, [](Settings &s) { return &s.geometry.blue_y; }},
         {"scaling.antiringing", 0, 1, [](Settings &s) { return &s.scaling.antiringing; }},
         {"interp.target_hz", 0, 240, [](Settings &s) { return &s.interp.target_hz; }},
         {"interp.strength", 0, 1, [](Settings &s) { return &s.interp.strength; }},
@@ -146,6 +249,8 @@ const std::vector<Range<int>> &int_ranges()
         {"interp.flow_width", 128, 3840, [](Settings &s) { return &s.interp.flow_width; }},
         {"server.port", 1, 65535, [](Settings &s) { return &s.server.port; }},
         {"output.max_frames", 0, 1 << 30, [](Settings &s) { return &s.output.max_frames; }},
+        {"input.decklink_device", 0, 15, [](Settings &s) { return &s.input.decklink_device; }},
+        {"geometry.pattern_focus", -1, 100 + 17 * 17 - 1, [](Settings &s) { return &s.geometry.pattern_focus; }},
     };
     return r;
 }
@@ -170,6 +275,7 @@ const std::vector<Choice> &choices()
         {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
+        {"geometry.pattern", {"off", "grid", "points", "convergence"}, [](Settings &s) { return &s.geometry.pattern; }},
     };
     return c;
 }
@@ -199,6 +305,23 @@ std::vector<std::string> Settings::sanitize()
     for (auto &p : geometry.points)
         for (float &f : p)
             f = std::isfinite(f) ? std::clamp(f, -0.25f, 0.25f) : 0.0f;
+    {
+        auto &g = geometry;
+        // Grid density: 0 x 0 (off) or 3..17 on each axis.
+        bool off = g.grid_cols <= 0 || g.grid_rows <= 0;
+        int c = off ? 0 : std::clamp(g.grid_cols, 3, 17), r = off ? 0 : std::clamp(g.grid_rows, 3, 17);
+        if (c != g.grid_cols || r != g.grid_rows || g.grid.size() != size_t(c) * r * 2) {
+            if (g.grid.size() == size_t(g.grid_cols) * g.grid_rows * 2 && !off)
+                g.grid = resample_grid(g.grid, g.grid_cols, g.grid_rows, c, r);
+            else
+                g.grid.assign(size_t(c) * r * 2, 0.0f);
+            g.grid_cols = c;
+            g.grid_rows = r;
+            changed.emplace_back("geometry.grid");
+        }
+        for (float &f : g.grid)
+            f = std::isfinite(f) ? std::clamp(f, -0.1f, 0.1f) : 0.0f;
+    }
     if (tonemap.scene_high < tonemap.scene_low)
         std::swap(tonemap.scene_high, tonemap.scene_low);
     if (tonemap.max_peak_nits < tonemap.min_peak_nits)
@@ -242,7 +365,11 @@ bool save_settings(const std::string &path, const Settings &s, std::string *err)
             if (err) *err = "cannot write " + tmp;
             return false;
         }
-        f << json(s).dump(2) << "\n";
+        // Alignment patterns are a live aid only: never start up with one.
+        Settings keep = s;
+        keep.geometry.pattern = "off";
+        keep.geometry.pattern_focus = -1;
+        f << json(keep).dump(2) << "\n";
         if (!f.good()) {
             if (err) *err = "write failed";
             return false;
@@ -272,6 +399,9 @@ json settings_schema()
                           "audio.device"})
         out[s] = {{"type", "string"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
+    out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
+    out["geometry.grid_rows"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
+    out["geometry.grid"] = {{"type", "grid"}, {"min", -0.1}, {"max", 0.1}};
     return out;
 }
 

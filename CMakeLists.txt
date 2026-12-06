@@ -133,6 +133,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_bars.cpp
     tests/test_cadence.cpp
     tests/test_placement.cpp
+    tests/test_geometry.cpp
     tests/test_flow.cpp
     tests/test_cube.cpp
     tests/test_settings.cpp

@@ -76,3 +76,18 @@ table.timings td:last-child { text-align: right; }
   .grid { grid-template-columns: 1fr; }
   .strip { grid-template-columns: 1fr; }
 }
+
+/* geometry editor */
+.seg { display: inline-flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg.wide { display: flex; margin-bottom: 10px; }
+.seg.wide button { flex: 1; }
+.seg button { background: none; border: 0; color: var(--ink2); padding: 6px 10px; border-radius: 6px; cursor: pointer; font: inherit; }
+.seg button[aria-pressed="true"] { background: var(--accent2); color: var(--ink); }
+canvas.geo { background: var(--panel2); cursor: crosshair; touch-action: none; outline: none; margin-top: 8px; }
+canvas.geo:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.geo-bar { display: flex; gap: 12px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.geo-bar #geo-readout { flex: 1; min-width: 200px; }
+.geo-bar select { padding: 3px 6px; }
+.geo-pad { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.geo-pad .btn { min-width: 40px; }
+.ctl.left { justify-content: flex-start; flex-wrap: wrap; }

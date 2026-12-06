@@ -205,12 +205,8 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     add_mask({0, 0, a.mask_left * ow, oh});
     add_mask({ow - a.mask_right * ow, 0, ow, oh});
 
-    bool geo = g.enabled && (g.barrel != 0.0f || [&] {
-        for (auto &pt : g.points)
-            if (pt[0] != 0 || pt[1] != 0) return true;
-        return false;
-    }());
-    p.needs_warp = p.nls.enabled || geo;
+    // The alignment pattern is drawn by the warp pass, so it needs one too.
+    p.needs_warp = p.nls.enabled || g.any_correction() || g.pattern != "off";
     return p;
 }
 

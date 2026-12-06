@@ -42,10 +42,16 @@ public:
     static std::vector<float> sample_curve(const Settings &s, float target_peak_nits,
                                            const std::vector<float> &in_nits);
 
+    // Draw only the geometry alignment pattern (no picture), e.g. while idle.
+    bool render_pattern(const Placement &p, const pl_frame &target);
+
     // Rebuild the warp map (call when placement or geometry changes).
     void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);
 
 private:
+    pl_frame inter_frame(const pl_frame &target_in) const;
+    bool warp_to_target(const pl_frame &target_in, const Placement &p);
+
     GpuContext &ctx_;
     Settings s_;
     bool configured_ = false;
