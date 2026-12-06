@@ -42,6 +42,11 @@ public:
     static std::vector<float> sample_curve(const Settings &s, float target_peak_nits,
                                            const std::vector<float> &in_nits);
 
+    // Calibration patch: fg inside rect (x, y, w, h fractions), bg elsewhere,
+    // as code values of the output signal (0..1), nothing else applied.
+    bool render_patch(const pl_frame &target, const float fg[3], const float bg[3], const float rect[4],
+                      bool apply_lut);
+
     // Draw only the geometry alignment pattern (no picture), e.g. while idle.
     bool render_pattern(const Placement &p, const pl_frame &target);
 
@@ -66,7 +71,7 @@ private:
     pl_custom_lut *lut_ = nullptr;
     std::string lut_path_;
     std::unique_ptr<WarpPass> warp_;
-    pl_tex inter_ = nullptr, final_ = nullptr;
+    pl_tex inter_ = nullptr, final_ = nullptr, patch_tex_ = nullptr;
 };
 
 } // namespace kestrel

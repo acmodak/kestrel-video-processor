@@ -97,7 +97,14 @@ struct InterpSettings {
 
 struct CalibrationSettings {
     bool enabled = false;
-    std::string lut3d_path;              // .cube
+    std::string lut3d_path;              // .cube for SDR outputs (and HDR10 when lut3d_path_hdr is empty)
+    std::string lut3d_path_hdr;          // .cube for the HDR10 output
+    // Network pattern generator for calibration software (Calman, ColourSpace,
+    // HCFR, DisplayCAL): "resolve" connects to the software, which sends patches.
+    std::string generator = "off";       // off | resolve
+    std::string generator_host;          // the computer running the calibration software
+    int generator_port = 20002;
+    bool lut_on_patterns = false;        // apply the 3D LUT to patches (to check a calibration)
 };
 
 struct InputSettings {

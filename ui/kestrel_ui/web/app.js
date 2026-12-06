@@ -33,9 +33,7 @@ const TABS = [
     ["Language", ["audio.languages"]],
   ]},
   { id: "subs", title: "Subtitles", custom: renderSubtitles },
-  { id: "cal", title: "Calibration", groups: [
-    ["3D LUT", ["calibration.enabled", "calibration.lut3d_path"]],
-  ]},
+  { id: "cal", title: "Calibration", custom: renderCalibration },
   { id: "input", title: "Input", groups: [
     ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
     ["Latency", ["input.game_mode"]],
@@ -93,7 +91,13 @@ const LABELS = {
   "display.refresh_hz": ["Refresh", "0 picks it from the source"],
   "scaling.upscaler": ["Upscaler"], "scaling.downscaler": ["Downscaler"],
   "scaling.antiringing": ["Anti-ringing"], "scaling.deband": ["Deband"],
-  "calibration.enabled": ["Use 3D LUT"], "calibration.lut3d_path": ["LUT file (.cube)"],
+  "calibration.enabled": ["Use 3D LUT", "Correct the output with the calibration LUT below"],
+  "calibration.lut3d_path": ["LUT for SDR", "Also used for HDR10 when that has none"],
+  "calibration.lut3d_path_hdr": ["LUT for HDR10", "Used when Display → Signal sent is hdr10"],
+  "calibration.generator": ["Pattern generator", "resolve: Calman, ColourSpace, HCFR and DisplayCAL send patches over the network"],
+  "calibration.generator_host": ["Calibration computer", "IP address of the computer running the calibration software"],
+  "calibration.generator_port": ["Port", "20002 unless the software says otherwise"],
+  "calibration.lut_on_patterns": ["Apply the LUT to patches", "Off to measure and make a LUT; on to check one"],
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
   "input.loop": ["Loop file"],
   "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then falls back to the CPU"],
@@ -566,6 +570,62 @@ function geoZero() {
   drawGeo();
 }
 
+// ---- calibration -------------------------------------------------------------------
+
+async function renderCalibration(p) {
+  let luts = { dir: "", luts: [] };
+  try { luts = await api("luts"); } catch (e) { /* older server */ }
+  const c = settings.calibration || {};
+  const opt = (v, label, sel) => `<option value="${v.replace(/"/g, "&quot;")}" ${sel ? "selected" : ""}>${label}</option>`;
+  const lutSelect = (key, emptyLabel) => {
+    const cur = c[key] || "";
+    const known = luts.luts.some((l) => l.path === cur);
+    return `<select data-lut="${key}">${opt("", emptyLabel, !cur)}${luts.luts.map((l) => opt(l.path, `${l.name}${l.points ? " (" + l.points + "³)" : ""}`, l.path === cur)).join("")}${cur && !known ? opt(cur, cur, true) : ""}</select>`;
+  };
+  p.innerHTML = `<div class="group"><h3>3D LUT</h3></div>`;
+  const g = p.querySelector(".group");
+  g.append(control("calibration.enabled"));
+  g.insertAdjacentHTML("beforeend", `
+    <div class="row"><div><span class="name">LUT for SDR</span><span class="help">Also used for HDR10 when that has none</span></div><div class="ctl">${lutSelect("lut3d_path", "None")}</div></div>
+    <div class="row"><div><span class="name">LUT for HDR10</span><span class="help">Used when Display → Signal sent is hdr10</span></div><div class="ctl">${lutSelect("lut3d_path_hdr", "Same as SDR")}</div></div>
+    <div class="row"><div><span class="name">Add a LUT</span><span class="help">A 3D .cube from Calman, ColourSpace, DisplayCAL…</span></div>
+      <div class="ctl"><input type="file" id="lut-file" accept=".cube"><button class="btn" id="lut-up">Upload</button></div></div>
+    <div class="list" id="lut-list">${luts.luts.length ? luts.luts.map((l) => `<div class="item"><span>${l.name} <small class="note">${l.points ? l.points + "³ · " : ""}${(l.bytes / 1e6).toFixed(1)} MB</small></span><button class="btn ghost" data-del="${encodeURIComponent(l.name)}">Delete</button></div>`).join("") : `<p class="note">No LUTs on the box yet.</p>`}</div>`);
+  g.querySelectorAll("[data-lut]").forEach((s) => (s.onchange = () => change("calibration." + s.dataset.lut, s.value)));
+  $("lut-up").onclick = async () => {
+    const f = $("lut-file").files[0];
+    if (!f) return toast("Choose a .cube file first");
+    try {
+      const r = await fetch("/api/luts/" + encodeURIComponent(f.name), { method: "POST", body: f });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      toast(`Added ${j.name} (${j.points}³)`);
+      renderPanel();
+    } catch (e) { toast(e.message); }
+  };
+  g.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => {
+    try { await api("luts/" + b.dataset.del, { method: "DELETE" }); renderPanel(); } catch (e) { toast(e.message); }
+  }));
+
+  const gen = document.createElement("div");
+  gen.className = "group";
+  gen.innerHTML = `<h3>Pattern generator</h3>`;
+  ["calibration.generator", "calibration.generator_host", "calibration.generator_port", "calibration.lut_on_patterns"].forEach((k) => gen.append(control(k)));
+  gen.insertAdjacentHTML("beforeend", `<div class="row"><span class="name">Status</span><div class="ctl"><span id="gen-state" class="note"></span></div></div>
+    <p class="note">While the generator is on, the film pauses and the screen shows only the patches the software sends, exactly as sent (no tone mapping, scaling, geometry or subtitles). It is never saved as on: after a restart the box plays films again. See docs/calibration.md for each program's set-up.</p>`);
+  p.append(gen);
+  updateGenState();
+}
+
+function updateGenState() {
+  const el = $("gen-state");
+  if (!el || !status || !status.calibration) return;
+  const c = status.calibration;
+  if (c.generator === "off") { el.textContent = "Off"; return; }
+  const pt = c.patch ? ` · last patch ${c.patch.rgb.join(", ")} (${c.patch.bits}-bit), ${Math.round(c.patch.window[2] * c.patch.window[3] * 100)}% window` : "";
+  el.textContent = c.connected ? `Connected · ${c.patches} patches${pt}` : (c.error || "Connecting…");
+}
+
 // ---- projector ----------------------------------------------------------------------
 
 function renderProjector(p) {
@@ -731,6 +791,7 @@ async function pollStatus() {
     $("k-clock").textContent = status.clock.mode + (status.clock.mode === "live" ? ` ${status.clock.drift_ppm.toFixed(0)} ppm` : "");
     history.push({ t: performance.now() / 1000, peak: tn.frame_peak_nits, target: tn.target_peak_nits, cut: tn.scene_cut });
     while (history.length && history[history.length - 1].t - history[0].t > 20) history.shift();
+    if (tab === "cal") updateGenState();
     if (tab === "subs" && JSON.stringify(status.tracks || {}) !== tracksSig && !document.activeElement.closest("#panel select, #panel input")) renderPanel();
     drawHist(status.histogram, tn.target_peak_nits);
     drawHistory();

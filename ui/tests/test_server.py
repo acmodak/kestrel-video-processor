@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from kestrel_ui.engine_client import EngineClient  # noqa: E402
 from kestrel_ui.png import encode_rgb  # noqa: E402
+from kestrel_ui.luts import Luts  # noqa: E402
 from kestrel_ui.profiles import Profiles  # noqa: E402
 from kestrel_ui.server import Api, make_handler  # noqa: E402
 
@@ -78,7 +79,8 @@ class ServerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         sock = os.path.join(self.tmp.name, "k.sock")
         self.engine = FakeEngine(sock)
-        api = Api(EngineClient(sock), Profiles(os.path.join(self.tmp.name, "profiles")))
+        api = Api(EngineClient(sock), Profiles(os.path.join(self.tmp.name, "profiles")),
+                  Luts(os.path.join(self.tmp.name, "luts")))
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(api))
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -135,6 +137,35 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.engine.calls[-1]["memory"], 3)
         self.assertEqual(self.req("/api/projector", "POST", {"memory": 42})[0], 400)
         self.assertEqual(self.req("/api/projector", "POST", {"memory": "1"})[0], 400)
+
+    def raw(self, path, data, method="POST"):
+        r = urllib.request.Request(self.base + path, data=data, method=method)
+        try:
+            with urllib.request.urlopen(r) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_lut_upload_list_delete(self):
+        lines = ["# made by a test", "TITLE \"identity\"", "LUT_3D_SIZE 2"]
+        for b in (0, 1):
+            for g in (0, 1):
+                for r in (0, 1):
+                    lines.append(f"{r}.0 {g}.0 {b}.0")
+        code, out = self.raw("/api/luts/Projector%20SDR", "\n".join(lines).encode())
+        self.assertEqual(code, 200)
+        self.assertEqual(out["name"], "Projector SDR.cube")
+        self.assertEqual(out["points"], 2)
+        code, out = self.req("/api/luts")
+        self.assertEqual([l["name"] for l in out["luts"]], ["Projector SDR.cube"])
+        self.assertTrue(out["luts"][0]["path"].endswith("/Projector SDR.cube"))
+        self.assertEqual(self.req("/api/luts/Projector%20SDR.cube", "DELETE")[0], 200)
+        self.assertEqual(self.req("/api/luts")[1]["luts"], [])
+
+    def test_lut_upload_rejects_bad_files_and_names(self):
+        self.assertEqual(self.raw("/api/luts/x", b"LUT_3D_SIZE 2\n0 0 0\n")[0], 400)   # too few entries
+        self.assertEqual(self.raw("/api/luts/x", b"LUT_1D_SIZE 4\n0 0 0\n")[0], 400)   # 1D
+        self.assertEqual(self.raw("/api/luts/..%2Fevil", b"LUT_3D_SIZE 2\n")[0], 400)
 
     def test_remote_keys_whitelisted(self):
         self.assertEqual(self.req("/api/key/menu", "POST")[0], 200)

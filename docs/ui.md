@@ -544,12 +544,36 @@ and Off; **A** cycles the audio tracks.
 
 ![Calibration tab](img/ui/tab-cal.png)
 
+Calibration software (Calman, ColourSpace, HCFR, DisplayCAL) measures the
+display through Kestrel and makes a 3D LUT that corrects it. The full
+procedure, per program, is in [calibration.md](calibration.md).
+
+### 3D LUT
+
 | Control | Default | What it does |
 |---|---|---|
-| Use 3D LUT | off | Apply a calibration 3D LUT to the output. |
-| LUT file (.cube) | (empty) | Path on the box to a `.cube` LUT made for the output signal you send (for example with DisplayCAL). |
+| Use 3D LUT | off | Correct the output with the LUT chosen below. |
+| LUT for SDR | none | The LUT used for SDR signals, and for HDR10 when that has none of its own. |
+| LUT for HDR10 | same as SDR | The LUT used when Display → Signal sent is `hdr10`. A LUT is made for one kind of signal, so SDR and HDR10 each need their own. |
+| Add a LUT | | Upload a 3D `.cube` file (up to 64 MB, 2 to 256 points). It is checked first: a 1D LUT, or a file with the wrong number of entries, is refused. |
 
-Applied after tone mapping and before geometry, in the output's own encoding.
+The list shows the LUTs on the box (`/var/lib/kestrel/luts`), with their size,
+and a Delete button for each. The LUT is applied to the output signal after
+tone mapping and before geometry correction and subtitles.
+
+### Pattern generator
+
+| Control | Default | What it does |
+|---|---|---|
+| Pattern generator | off | `resolve`: connect to calibration software waiting for a "Resolve" pattern generator and show its patches. |
+| Calibration computer | (empty) | IP address of the computer running the software. |
+| Port | 20002 | The software's port for the Resolve protocol. |
+| Apply the LUT to patches | off | Off to measure the display as it is (making a LUT); on to measure through the LUT (checking it). |
+| Status | | *Connected*, the number of patches received and the last one (code values, bit depth, window size), or why it cannot connect. |
+
+While the generator is on, the film pauses and the screen shows only the
+patches, exactly as sent: no tone mapping, scaling, geometry, subtitles or
+menu. Turning it off carries on with the film. It is never saved as on.
 
 ## Input
 
@@ -685,11 +709,15 @@ answering).
 | `DELETE /api/profiles/<name>` | Delete a profile |
 | `POST /api/debug/<cmd>` | `bypass`, `trace`, `tap`, `freeze` or `step`; body holds the arguments as in `docs/debugging.md` |
 | `POST /api/projector` | `{"memory": n}` recalls lens memory n now (1–10); `{"memory": 0}` only reports the last result |
+| `GET /api/luts` | Calibration LUTs on the box: name, path, points, size |
+| `POST /api/luts/<name>` | Upload a `.cube` (the file is the request body, up to 64 MB) |
+| `DELETE /api/luts/<name>` | Delete a LUT |
 | `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks
 with `id`, `lang`, `codec`, `forced`, `sdh`, `external`, `channels`, and the
-current ones), `game_mode` (true while it is in effect), `menu_open` and
+current ones), `game_mode` (true while it is in effect), `menu_open`,
+`calibration` (generator state, connection, patches received, last patch) and
 `projector` (last memory recalled and the last error).
 
 Examples:
@@ -759,5 +787,7 @@ curl -s -X POST $B/projector -d '{"memory":2}'
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
 | No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |
 | Subtitle file not found | It must sit in the film's folder and start with the film's file name: `Film.mkv` → `Film.en.srt`. |
+| Pattern generator stays "Connecting…" | Start the software's Resolve pattern generator first, check the IP address, and allow incoming TCP 20002 in that computer's firewall. |
+| Measured levels look shifted | Set the software to full-range (PC level) patches; Kestrel converts to the output's levels itself. |
 | Menu doesn't appear | It shows only while a film plays. With the direct display output, use the web UI's Remote (Input tab) or the API: that output has no keyboard. |
 | Lens doesn't move | Projector tab → press a test button and read the line under it. Network control must be on in the projector's menu; JVC accepts one controller at a time. In "film" mode the lens never moves back to a narrower memory during a film, by design. |
