@@ -13,6 +13,8 @@
 #include "analysis/bars.hpp"
 #include "analysis/peak_tracker.hpp"
 #include "control/projector.hpp"
+#include "osd/menu.hpp"
+#include "osd/osd_render.hpp"
 #include "core/settings.hpp"
 #include "geometry/placement.hpp"
 #include "gpu/analyzer.hpp"
@@ -169,6 +171,15 @@ private:
     bool reopen_ = false;          // input settings changed: switch source
     double resume_at_ = -1;
     ProjectorClient projector_;    // lens memories
+    Menu menu_;                    // on-screen menu (present lane only)
+    OsdRenderer osd_;
+    uint64_t osd_drawn_rev_ = 0, osd_drawn_settings_ = 0;
+    double osd_drawn_at_ = 0, osd_last_key_ = 0;
+    bool osd_shown_ = false;
+    std::mutex keys_m_;
+    std::vector<std::string> injected_keys_; // from the control socket
+    void update_osd();
+    void do_action(const std::string &a);
     LensFollower lens_;        // after a reopen (new audio track): continue here
     bool game_active_ = false;     // low-latency mode in effect
     SubtitleSettings applied_subs_;

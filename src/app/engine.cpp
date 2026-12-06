@@ -709,6 +709,7 @@ bool Engine::present_one()
     }
 
     update_subtitles(t);
+    update_osd();
     // Lens memory for the film's shape (sent on another thread).
     if (realtime && settings_.projector.type != "none")
         if (int mem = lens_.update(settings_.projector, placement_.content_aspect, now()))
@@ -802,8 +803,14 @@ void Engine::restart_source()
     applied_audio_ = settings_.audio;
     refresh_tracks_json();
     settings_version_++; // re-evaluate game mode for the new source
-    if (!source_)
-        return; // idle
+    if (!source_) {
+        // Idle: nothing is drawn any more, so the menu goes too. (A loop or a
+        // new audio track reopens the same film and keeps it open.)
+        menu_.close();
+        pipeline_->set_osd({});
+        osd_shown_ = false;
+        return;
+    }
     if (resume_at_ > 0 && source_->can_seek()) {
         seek_to_ = resume_at_;
         seek_req_ = true;
@@ -849,43 +856,127 @@ void Engine::fit_target_color(pl_frame &target)
 // Keys / remote from the output window.
 void Engine::handle_actions()
 {
-    for (const std::string &a : sink_->take_actions()) {
-        if (a == "pause") {
-            pause_req_ = !pause_req_.load();
-        } else if (a.rfind("seek:", 0) == 0) {
-            seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
-            seek_req_ = true;
-        } else if ((a == "subs:next" || a == "audio:next") && source_) {
-            // Cycle through the tracks; subtitles go round through "off".
-            TrackList tl = source_->tracks();
-            const bool subs = a == "subs:next";
-            std::vector<int> ids;
-            if (subs)
-                ids.push_back(-2);
-            for (const auto &t : subs ? tl.subtitles : tl.audio)
-                ids.push_back(t.id);
-            int cur = subs ? (tl.subtitle_current < 0 ? -2 : tl.subtitle_current) : tl.audio_current;
-            auto it = std::find(ids.begin(), ids.end(), cur);
-            if (ids.size() > 1) {
-                int next = it == ids.end() || it + 1 == ids.end() ? ids.front() : *(it + 1);
+    std::vector<std::string> acts = sink_->take_actions();
+    {
+        std::lock_guard<std::mutex> lk(keys_m_);
+        for (auto &k : injected_keys_)
+            acts.push_back("key:" + k);
+        injected_keys_.clear();
+    }
+    for (const std::string &a : acts)
+        do_action(a);
+}
+
+void Engine::do_action(const std::string &a)
+{
+    KLOGD("engine", "action %s", a.c_str());
+    if (a.rfind("key:", 0) == 0) {
+        const std::string k = a.substr(4);
+        // The menu takes the key when it is open (or being opened during playback).
+        if (source_ || menu_.open()) {
+            json patch;
+            json cur;
+            {
                 std::lock_guard<std::mutex> lk(settings_m_);
-                (subs ? pending_.subtitles.track : pending_.audio.track) = next;
-                settings_version_++;
+                cur = pending_;
             }
-        } else if (a == "stop") {
-            // Back / Stop first clears an alignment pattern left on the
-            // screen; only the next press stops playback.
+            json st;
+            {
+                std::lock_guard<std::mutex> lk(status_m_);
+                st = {{"tracks", tracks_json_}};
+            }
+            if (menu_.key(k, cur, settings_schema(), st, &patch)) {
+                osd_last_key_ = now();
+                if (!patch.is_null()) {
+                    std::lock_guard<std::mutex> lk(settings_m_);
+                    pending_ = merge_settings(pending_, patch);
+                    settings_version_++;
+                }
+                return;
+            }
+        }
+        static const std::map<std::string, std::string> playback = {
+            {"left", "seek:-10"}, {"right", "seek:+10"}, {"up", "seek:+60"}, {"down", "seek:-60"},
+            {"ok", "pause"},      {"back", "stop"}};
+        auto it = playback.find(k);
+        if (it != playback.end())
+            do_action(it->second);
+        return;
+    }
+    if (a == "pause") {
+        pause_req_ = !pause_req_.load();
+    } else if (a.rfind("seek:", 0) == 0) {
+        seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
+        seek_req_ = true;
+    } else if ((a == "subs:next" || a == "audio:next") && source_) {
+        // Cycle through the tracks; subtitles go round through "off".
+        TrackList tl = source_->tracks();
+        const bool subs = a == "subs:next";
+        std::vector<int> ids;
+        if (subs)
+            ids.push_back(-2);
+        for (const auto &t : subs ? tl.subtitles : tl.audio)
+            ids.push_back(t.id);
+        int cur = subs ? (tl.subtitle_current < 0 ? -2 : tl.subtitle_current) : tl.audio_current;
+        auto it = std::find(ids.begin(), ids.end(), cur);
+        if (ids.size() > 1) {
+            int next = it == ids.end() || it + 1 == ids.end() ? ids.front() : *(it + 1);
             std::lock_guard<std::mutex> lk(settings_m_);
-            if (pending_.geometry.pattern != "off") {
-                pending_.geometry.pattern = "off";
-                pending_.geometry.pattern_focus = -1;
-            } else {
-                pending_.input.source = "idle";
-            }
+            (subs ? pending_.subtitles.track : pending_.audio.track) = next;
             settings_version_++;
         }
-        KLOGD("engine", "action %s", a.c_str());
+    } else if (a == "stop") {
+        // Back / Stop first clears an alignment pattern left on the screen;
+        // only the next press stops playback.
+        std::lock_guard<std::mutex> lk(settings_m_);
+        if (pending_.geometry.pattern != "off") {
+            pending_.geometry.pattern = "off";
+            pending_.geometry.pattern_focus = -1;
+        } else {
+            pending_.input.source = "idle";
+        }
+        settings_version_++;
     }
+}
+
+// Redraw the menu when it changed, the settings changed, or (information page)
+// twice a second; close it after 30 s without a key.
+void Engine::update_osd()
+{
+    const double t = now();
+    if (menu_.open() && t - osd_last_key_ > 30.0)
+        menu_.close();
+    if (!menu_.open()) {
+        if (osd_shown_) {
+            pipeline_->set_osd({});
+            osd_shown_ = false;
+        }
+        return;
+    }
+    if (osd_shown_ && menu_.revision() == osd_drawn_rev_ && settings_version_.load() == osd_drawn_settings_ &&
+        t - osd_drawn_at_ < 0.5)
+        return;
+    json cur;
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        cur = pending_;
+    }
+    json st = status_json();
+    MenuView v = menu_.view(cur, settings_schema(), st);
+    const DisplayMode m = sink_->mode();
+    RectF area = placement_.screen;
+    const auto &as = settings_.aspect;
+    area.x0 = std::max({area.x0, 0.0f, as.mask_left * m.width});
+    area.x1 = std::min({area.x1, float(m.width), m.width - as.mask_right * m.width});
+    area.y0 = std::max({area.y0, 0.0f, as.mask_top * m.height});
+    area.y1 = std::min({area.y1, float(m.height), m.height - as.mask_bottom * m.height});
+    if (area.empty())
+        area = {0, 0, float(m.width), float(m.height)};
+    pipeline_->set_osd(osd_.render(v, area, std::max(settings_.aspect.anamorphic_factor, 1.0f)));
+    osd_shown_ = true;
+    osd_drawn_rev_ = menu_.revision();
+    osd_drawn_settings_ = settings_version_.load();
+    osd_drawn_at_ = t;
 }
 
 void Engine::show_black()
@@ -1102,6 +1193,7 @@ json Engine::status_json()
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},
         {"game_mode", game_active_},
+        {"menu_open", menu_.open()},
         {"projector", {{"memory", projector_.last_sent()}, {"error", projector_.last_error()}}},
         {"tracks", tracks_json_},
         {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
@@ -1215,6 +1307,17 @@ json Engine::handle(const json &req)
     if (cmd == "timings") {
         auto s = status_json();
         return {{"ok", true}, {"timings_ms", s["timings_ms"]}, {"counters", s["counters"]}};
+    }
+    if (cmd == "key") {
+        // Remote keys from outside (web page, CEC bridge, home automation):
+        // menu, info, up, down, left, right, ok, back.
+        static const std::vector<std::string> ok = {"menu", "info", "up", "down", "left", "right", "ok", "back"};
+        std::string k = req.value("name", "");
+        if (std::find(ok.begin(), ok.end(), k) == ok.end())
+            return {{"ok", false}, {"error", "unknown key"}};
+        std::lock_guard<std::mutex> lk(keys_m_);
+        injected_keys_.push_back(k);
+        return {{"ok", true}};
     }
     if (cmd == "projector") {
         // Recall a lens memory now (setting up / testing), or just report.

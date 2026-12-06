@@ -100,6 +100,17 @@ output (PQ or SDR gamma, at the chosen brightness, BT.709 → output primaries).
 So subtitles never affect the measured brightness, and they follow geometry
 correction.
 
+## On-screen menu
+
+`src/osd/menu.cpp` is pure logic: pages of items bound to settings paths; each
+key returns a settings patch, applied like a web UI change. `OsdRenderer`
+writes the page as a small ASS script and draws it with libass into an RGBA
+image, placed inside the visible screen. The present lane redraws it only when
+the menu, the settings or (information page) the status change, and the warp
+pass composites it in output pixels after geometry and masks. Keys come from
+the output window, or from the control socket (`key`) for outputs without a
+keyboard.
+
 ## Projector control
 
 `src/control/projector.cpp` speaks JVC's LAN protocol (Installation Mode Load)

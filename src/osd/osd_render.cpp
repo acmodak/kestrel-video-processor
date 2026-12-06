@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "osd/osd_render.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#ifdef KESTREL_WITH_LIBASS
+#include <ass/ass.h>
+#endif
+
+namespace kestrel {
+
+// Colours as ASS &HBBGGRR&, matching the web UI.
+static const char *kPanel = "&H1C1713&", *kRow = "&H666F2A&", *kInk = "&HEEE9E6&", *kInk2 = "&HAEA39A&",
+                  *kAccent = "&HB0C34F&";
+
+static std::string clean(const std::string &s)
+{
+    std::string o;
+    for (char c : s) {
+        if (c == '{') o += '(';
+        else if (c == '}') o += ')';
+        else if (c == '\\') o += '/';
+        else if (c == '\n' || c == '\r') o += ' ';
+        else o += c;
+    }
+    return o;
+}
+
+std::string OsdRenderer::script(const MenuView &v, int W, int H)
+{
+    // Layout in a 1080-line coordinate space as wide as the area.
+    const int pw = 820, row = 58, pad = 34, title_h = 92, hint_h = 64;
+    const int rows = std::max<int>(1, int(v.lines.size()));
+    const int ph = title_h + rows * row + hint_h;
+    const int x0 = std::max(40, W / 24), y0 = std::max(20, (H - ph) / 2);
+    char b[512];
+    std::string s;
+    s = "[Script Info]\nScriptType: v4.00+\nPlayResX: " + std::to_string(W) + "\nPlayResY: " + std::to_string(H) +
+        "\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+        "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+        "MarginL, MarginR, MarginV, Encoding\n"
+        "Style: Default,DejaVu Sans,36,&H00EEE9E6,&H00EEE9E6,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+    auto ev = [&](int layer, const std::string &text) {
+        s += "Dialogue: " + std::to_string(layer) + ",0:00:00.00,0:01:00.00,Default,,0,0,0,," + text + "\n";
+    };
+    auto box = [&](int x, int y, int w, int h, const char *col, const char *alpha) {
+        snprintf(b, sizeof b, "{\\an7\\pos(%d,%d)\\bord0\\shad0\\1c%s\\1a%s\\p1}m 0 0 l %d 0 %d %d 0 %d{\\p0}", x, y, col,
+                 alpha, w, w, h, h);
+        return std::string(b);
+    };
+    ev(0, box(x0, y0, pw, ph, kPanel, "&H06&"));
+    ev(1, box(x0, y0 + title_h - 4, pw, 3, kAccent, "&H00&"));
+    snprintf(b, sizeof b, "{\\an4\\pos(%d,%d)\\fs46\\b1\\1c%s}", x0 + pad, y0 + title_h / 2, kInk);
+    ev(2, b + clean(v.title));
+    for (int i = 0; i < int(v.lines.size()); i++) {
+        const MenuLine &l = v.lines[size_t(i)];
+        const int y = y0 + title_h + i * row;
+        if (l.selected)
+            ev(1, box(x0 + 10, y + 4, pw - 20, row - 8, kRow, "&H00&"));
+        snprintf(b, sizeof b, "{\\an4\\pos(%d,%d)\\fs%d\\1c%s}", x0 + pad, y + row / 2, l.info ? 30 : 36,
+                 l.info ? kInk2 : kInk);
+        ev(2, b + clean(l.label));
+        std::string val = l.link ? "›" : clean(l.value);
+        if (!val.empty()) {
+            snprintf(b, sizeof b, "{\\an6\\pos(%d,%d)\\fs%d\\1c%s}", x0 + pw - pad, y + row / 2, l.info ? 30 : 34,
+                     l.selected || l.info ? kInk : kAccent);
+            ev(2, b + val);
+        }
+    }
+    snprintf(b, sizeof b, "{\\an4\\pos(%d,%d)\\fs26\\1c%s}", x0 + pad, y0 + title_h + rows * row + hint_h / 2, kInk2);
+    ev(2, b + clean(v.hint));
+    return s;
+}
+
+#ifdef KESTREL_WITH_LIBASS
+struct OsdRenderer::Impl {
+    ASS_Library *lib = nullptr;
+    ASS_Renderer *ren = nullptr;
+    ~Impl()
+    {
+        if (ren) ass_renderer_done(ren);
+        if (lib) ass_library_done(lib);
+    }
+};
+#else
+struct OsdRenderer::Impl {};
+#endif
+
+OsdRenderer::OsdRenderer() : d_(std::make_unique<Impl>()) {}
+OsdRenderer::~OsdRenderer() = default;
+
+bool OsdRenderer::available() const
+{
+#ifdef KESTREL_WITH_LIBASS
+    return true;
+#else
+    return false;
+#endif
+}
+
+SubImage OsdRenderer::render(const MenuView &v, const RectF &area, float pa)
+{
+    SubImage out;
+#ifdef KESTREL_WITH_LIBASS
+    if (area.empty())
+        return out;
+    if (!d_->lib) {
+        d_->lib = ass_library_init();
+        d_->ren = d_->lib ? ass_renderer_init(d_->lib) : nullptr;
+        if (!d_->ren)
+            return out;
+        ass_set_fonts(d_->ren, nullptr, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, nullptr, 1);
+    }
+    pa = std::max(pa, 0.1f);
+    const int fw = std::max(1, int(std::lround(area.w() * pa))), fh = std::max(1, int(std::lround(area.h())));
+    const int H = 1080, W = std::max(1, int(std::lround(1080.0 * fw / fh)));
+    std::string sc = script(v, W, H);
+    ASS_Track *t = ass_read_memory(d_->lib, sc.data(), sc.size(), nullptr);
+    if (!t)
+        return out;
+    ass_set_frame_size(d_->ren, fw, fh);
+    ass_set_storage_size(d_->ren, fw, fh);
+    ass_set_pixel_aspect(d_->ren, 1.0);
+    int change = 0;
+    std::vector<SubImage> parts;
+    for (ASS_Image *img = ass_render_frame(d_->ren, t, 0, &change); img; img = img->next) {
+        if (img->w <= 0 || img->h <= 0)
+            continue;
+        SubImage p;
+        p.x = int(std::lround(area.x0 + img->dst_x / pa));
+        p.y = int(std::lround(area.y0)) + img->dst_y;
+        p.w = img->w;
+        p.h = img->h;
+        p.rgba.resize(size_t(p.w) * p.h * 4);
+        const uint8_t r = img->color >> 24, g = (img->color >> 16) & 255, bl = (img->color >> 8) & 255;
+        const int op = 255 - int(img->color & 255);
+        for (int y = 0; y < p.h; y++)
+            for (int x = 0; x < p.w; x++) {
+                uint8_t *o = &p.rgba[(size_t(y) * p.w + x) * 4];
+                o[0] = r; o[1] = g; o[2] = bl;
+                o[3] = uint8_t(img->bitmap[y * img->stride + x] * op / 255);
+            }
+        if (pa != 1.0f) {
+            SubBitmapRect rr{0, 0, p.w, p.h, std::move(p.rgba)};
+            p.w = std::max(1, int(std::lround(rr.w / pa)));
+            resample_rgba(rr, p.w, p.h, p.rgba);
+        }
+        parts.push_back(std::move(p));
+    }
+    ass_free_track(t);
+    out = compose(parts);
+#else
+    (void)v; (void)area; (void)pa;
+#endif
+    return out;
+}
+
+} // namespace kestrel

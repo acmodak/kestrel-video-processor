@@ -44,6 +44,8 @@ add_library(kestrel_core STATIC
   src/subs/tracks.cpp
   src/subs/subtitles.cpp
   src/control/projector.cpp
+  src/osd/menu.cpp
+  src/osd/osd_render.cpp
 )
 target_include_directories(kestrel_core PUBLIC src)
 target_link_libraries(kestrel_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
@@ -149,6 +151,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_geometry.cpp
     tests/test_subtitles.cpp
     tests/test_projector.cpp
+    tests/test_menu.cpp
     tests/test_flow.cpp
     tests/test_cube.cpp
     tests/test_settings.cpp

@@ -129,7 +129,7 @@ std::vector<float> Pipeline::sample_curve(const Settings &s, float target, const
 
 bool Pipeline::needs_post(const Placement &p) const
 {
-    return p.needs_warp || p.num_masks > 0 || warp_->has_subtitles();
+    return p.needs_warp || p.num_masks > 0 || warp_->has_subtitles() || warp_->has_osd();
 }
 
 void Pipeline::update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h)
@@ -167,7 +167,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
     params.dither_params = &pl_dither_default_params;
 
-    const bool post = p.needs_warp || p.num_masks > 0 || warp_->has_subtitles();
+    const bool post = needs_post(p);
     pl_frame target = target_in;
     target.crop = {p.dst.x0, p.dst.y0, p.dst.x1, p.dst.y1};
     if (lut_) {
@@ -216,6 +216,7 @@ bool Pipeline::render_pattern(const Placement &p, const pl_frame &target_in)
 }
 
 void Pipeline::set_subtitles(const SubImage &img) { warp_->set_subtitles(img); }
+void Pipeline::set_osd(const SubImage &img) { warp_->set_osd(img); }
 
 bool Pipeline::warp_to_target(const pl_frame &target_in, const Placement &p)
 {
@@ -228,6 +229,8 @@ bool Pipeline::warp_to_target(const pl_frame &target_in, const Placement &p)
         sc.gamma = cs.transfer == PL_COLOR_TRC_GAMMA22 || cs.transfer == PL_COLOR_TRC_SRGB ? 2.2f : 2.4f;
         float nits = s_.subtitles.nits;
         sc.scale = sc.pq ? nits / 10000.0f : std::min(nits / std::max(s_.display.peak_nits, 1.0f), 1.0f);
+        const float osd_nits = 100.0f; // readable, never glaring
+        sc.osd_scale = sc.pq ? osd_nits / 10000.0f : std::min(osd_nits / std::max(s_.display.peak_nits, 1.0f), 1.0f);
         pl_matrix3x3 m = pl_get_color_mapping_matrix(pl_raw_primaries_get(PL_COLOR_PRIM_BT_709),
                                                      pl_raw_primaries_get(cs.primaries ? cs.primaries
                                                                                        : PL_COLOR_PRIM_BT_709),

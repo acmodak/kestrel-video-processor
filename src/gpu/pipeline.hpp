@@ -47,6 +47,7 @@ public:
 
     // Subtitle image for the frames that follow (empty: none).
     void set_subtitles(const SubImage &img);
+    void set_osd(const SubImage &img);
     bool needs_post(const Placement &p) const;
 
     // Rebuild the warp map (call when placement or geometry changes).

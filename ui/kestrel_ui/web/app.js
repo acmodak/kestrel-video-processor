@@ -39,7 +39,7 @@ const TABS = [
   { id: "input", title: "Input", groups: [
     ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
     ["Latency", ["input.game_mode"]],
-  ]},
+  ], extra: renderRemote },
   { id: "profiles", title: "Profiles", custom: renderProfiles },
   { id: "debug", title: "Debug", custom: renderDebug },
 ];
@@ -245,6 +245,23 @@ function renderPanel() {
     paths.forEach((path) => g.append(control(path)));
     p.append(g);
   });
+  if (t.extra) t.extra(p);
+}
+
+// A remote for the on-screen menu (also the way to reach it with the direct
+// display output, which has no keyboard of its own).
+function renderRemote(p) {
+  const b = (k, label, cls = "") => `<button class="btn ghost ${cls}" data-key="${k}">${label}</button>`;
+  p.insertAdjacentHTML("beforeend", `<div class="group"><h3>Remote</h3>
+    <div class="remote">
+      <div>${b("menu", "Menu")}${b("info", "Info")}</div>
+      <div>${b("up", "↑")}</div>
+      <div>${b("left", "←")}${b("ok", "OK", "ok")}${b("right", "→")}</div>
+      <div>${b("down", "↓")}</div>
+      <div>${b("back", "Back")}</div>
+    </div>
+    <p class="note">Works the on-screen menu on the projector while a film plays. With the menu closed, the arrows seek, OK pauses and Back stops, as on a real remote.</p></div>`);
+  p.querySelectorAll("[data-key]").forEach((x) => (x.onclick = () => api("key/" + x.dataset.key, { method: "POST" }).catch((e) => toast(e.message))));
 }
 
 // ---- geometry editor --------------------------------------------------------------

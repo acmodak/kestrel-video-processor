@@ -13,6 +13,7 @@
     DELETE /api/profiles/<name>
     POST /api/debug/<cmd>       bypass | trace | tap | freeze | step  (JSON body = arguments)
     POST /api/projector         {"memory": n}: recall lens memory n now (testing the set-up)
+    POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
 
 Standard library only, so it runs on a minimal system.
 """
@@ -30,6 +31,7 @@ from .profiles import Profiles
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
+KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
 class Api:
@@ -83,6 +85,11 @@ class Api:
             if len(parts) == 2 and method == "DELETE":
                 self.profiles.delete(parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "key" and len(parts) == 2 and method == "POST":
+            if parts[1] not in KEYS:
+                return 400, {"error": "unknown key"}
+            self._engine("key", name=parts[1])
+            return 200, {"sent": parts[1]}
         if head == "projector" and method == "POST":
             mem = body.get("memory", 0) if isinstance(body, dict) else 0
             if not isinstance(mem, int) or not 0 <= mem <= 10:

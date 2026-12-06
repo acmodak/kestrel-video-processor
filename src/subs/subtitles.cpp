@@ -25,7 +25,7 @@ bool SubLayout::operator==(const SubLayout &o) const
 
 // Bilinear resample of a straight-alpha RGBA image (premultiplied while
 // filtering, so transparent pixels don't darken the edges).
-static void resample(const SubBitmapRect &r, int nw, int nh, std::vector<uint8_t> &out)
+void resample_rgba(const SubBitmapRect &r, int nw, int nh, std::vector<uint8_t> &out)
 {
     out.assign(size_t(nw) * nh * 4, 0);
     if (r.w <= 0 || r.h <= 0)
@@ -110,7 +110,7 @@ std::vector<SubImage> place_bitmaps(const std::vector<SubBitmapRect> &rects, int
         im.y = int(std::lround(p.y0 + dy));
         im.w = std::max(1, int(std::lround(p.x1 - p.x0)));
         im.h = std::max(1, int(std::lround(p.y1 - p.y0)));
-        resample(*p.r, im.w, im.h, im.rgba);
+        resample_rgba(*p.r, im.w, im.h, im.rgba);
         out.push_back(std::move(im));
     }
     return out;
@@ -370,7 +370,7 @@ bool SubtitleRenderer::render(double t, const SubLayout &L, SubImage *out)
             int nx = int(std::lround(L.area.x0 + img->dst_x / pa));
             p.w = std::max(1, int(std::lround(r.w / pa)));
             p.x = nx;
-            resample(r, p.w, p.h, p.rgba);
+            resample_rgba(r, p.w, p.h, p.rgba);
         }
         parts.push_back(std::move(p));
     }

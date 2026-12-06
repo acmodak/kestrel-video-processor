@@ -30,25 +30,28 @@ WarpPass::~WarpPass()
 {
     pl_tex_destroy(ctx_.gpu(), &map_);
     pl_tex_destroy(ctx_.gpu(), &sub_);
+    pl_tex_destroy(ctx_.gpu(), &osd_);
 }
 
-void WarpPass::set_subtitles(const SubImage &img)
+bool WarpPass::upload_overlay(pl_tex *t, const SubImage &img, float rect[4])
 {
-    sub_on_ = false;
     if (img.empty())
-        return;
+        return false;
     pl_fmt f = pl_find_named_fmt(ctx_.gpu(), "rgba8");
-    if (!f || !tex_ensure(ctx_.gpu(), &sub_, tex_desc(img.w, img.h, f, false, false, true)) ||
-        !tex_upload(ctx_.gpu(), sub_, img.rgba.data())) {
-        KLOGE("warp", "cannot upload subtitles");
-        return;
+    if (!f || !tex_ensure(ctx_.gpu(), t, tex_desc(img.w, img.h, f, false, false, true)) ||
+        !tex_upload(ctx_.gpu(), *t, img.rgba.data())) {
+        KLOGE("warp", "cannot upload an overlay");
+        return false;
     }
-    sub_rect_[0] = float(img.x);
-    sub_rect_[1] = float(img.y);
-    sub_rect_[2] = float(img.x + img.w);
-    sub_rect_[3] = float(img.y + img.h);
-    sub_on_ = true;
+    rect[0] = float(img.x);
+    rect[1] = float(img.y);
+    rect[2] = float(img.x + img.w);
+    rect[3] = float(img.y + img.h);
+    return true;
 }
+
+void WarpPass::set_subtitles(const SubImage &img) { sub_on_ = upload_overlay(&sub_, img, sub_rect_); }
+void WarpPass::set_osd(const SubImage &img) { osd_on_ = upload_overlay(&osd_, img, osd_rect_); }
 
 void WarpPass::set_map(const WarpMap &m, const WarpParams &wp)
 {
@@ -172,16 +175,21 @@ vec3 pq_oetf(vec3 l) {
     vec3 y = pow(max(l, 0.0), vec3(m1));
     return pow((c1 + c2 * y) / (1.0 + c3 * y), vec3(m2));
 }
+vec3 encode_overlay(vec4 s, float scale) {
+    vec3 lin = sub_mat * pow(s.rgb, vec3(2.2)) * scale;
+    return sub_pq != 0 ? pq_oetf(lin) : pow(clamp(lin, 0.0, 1.0), vec3(1.0 / sub_gamma));
+}
 vec3 over_subs(vec2 P, vec3 c) {
     if (sub_on == 0 || !in_rect(P, sub_rect))
         return c;
-    vec2 uv = (P - sub_rect.xy) / (sub_rect.zw - sub_rect.xy);
-    vec4 s = texture(sub_tex, uv);
-    if (s.a <= 0.0)
+    vec4 s = texture(sub_tex, (P - sub_rect.xy) / (sub_rect.zw - sub_rect.xy));
+    return s.a > 0.0 ? mix(c, encode_overlay(s, sub_scale), s.a) : c;
+}
+vec3 over_osd(vec2 P, vec3 c) {
+    if (osd_on == 0 || !in_rect(P, osd_rect))
         return c;
-    vec3 lin = sub_mat * pow(s.rgb, vec3(2.2)) * sub_scale;
-    vec3 enc = sub_pq != 0 ? pq_oetf(lin) : pow(clamp(lin, 0.0, 1.0), vec3(1.0 / sub_gamma));
-    return mix(c, enc, s.a);
+    vec4 s = texture(osd_tex, (P - osd_rect.xy) / (osd_rect.zw - osd_rect.xy));
+    return s.a > 0.0 ? mix(c, encode_overlay(s, osd_scale), s.a) : c;
 }
 
 // Picture (or pattern) at output position o, with edge coverage.
@@ -234,6 +242,7 @@ static const char *kWarpBody = R"(
     color = vec4(c, 1.0);
     if (in_rect(opx, mask0) || in_rect(opx, mask1) || in_rect(opx, mask2) || in_rect(opx, mask3))
         color.rgb = vec3(0.0);
+    color.rgb = over_osd(opx, color.rgb); // the menu sits on top of everything
 )";
 
 bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
@@ -252,20 +261,26 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     }
     int conv_on = (wp_.red_px[0] != 0 || wp_.red_px[1] != 0 || wp_.blue_px[0] != 0 || wp_.blue_px[1] != 0);
 
-    pl_shader_desc descs[3] = {};
+    pl_shader_desc descs[4] = {};
     descs[0].desc = {.name = "src_tex", .type = PL_DESC_SAMPLED_TEX};
     descs[0].binding = {.object = src, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
     descs[1].desc = {.name = "warp_map", .type = PL_DESC_SAMPLED_TEX};
     descs[1].binding = {.object = map_, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
-    // Subtitle texture (a 1x1 stand-in when there are none).
-    if (!sub_) {
+    // Overlay textures (1x1 stand-ins when there are none).
+    for (pl_tex *t : {&sub_, &osd_}) {
+        if (*t)
+            continue;
         pl_fmt f = pl_find_named_fmt(ctx_.gpu(), "rgba8");
         static const uint8_t zero[4] = {0, 0, 0, 0};
-        if (f && tex_ensure(ctx_.gpu(), &sub_, tex_desc(1, 1, f, false, false, true)))
-            tex_upload(ctx_.gpu(), sub_, zero);
+        if (f && tex_ensure(ctx_.gpu(), t, tex_desc(1, 1, f, false, false, true)))
+            tex_upload(ctx_.gpu(), *t, zero);
     }
+    descs[3].desc = {.name = "osd_tex", .type = PL_DESC_SAMPLED_TEX};
+    descs[3].binding = {.object = osd_, .address_mode = PL_TEX_ADDRESS_CLAMP,
+                        .sample_mode = PL_TEX_SAMPLE_LINEAR};
+    int osd_on = osd_on_;
     descs[2].desc = {.name = "sub_tex", .type = PL_DESC_SAMPLED_TEX};
     descs[2].binding = {.object = sub_, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_LINEAR};
@@ -298,6 +313,9 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         {.var = pl_var_float("sub_scale"), .data = &subc_.scale},
         {.var = pl_var_float("sub_gamma"), .data = &subc_.gamma},
         {.var = pl_var_mat3("sub_mat"), .data = mat},
+        {.var = pl_var_int("osd_on"), .data = &osd_on},
+        {.var = pl_var_vec4("osd_rect"), .data = osd_rect_},
+        {.var = pl_var_float("osd_scale"), .data = &subc_.osd_scale},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -308,7 +326,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     cs.input = PL_SHADER_SIG_NONE;
     cs.output = PL_SHADER_SIG_COLOR;
     cs.descriptors = descs;
-    cs.num_descriptors = 3;
+    cs.num_descriptors = 4;
     cs.variables = vars;
     cs.num_variables = int(sizeof(vars) / sizeof(vars[0]));
     cs.compute = true;
