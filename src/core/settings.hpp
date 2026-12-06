@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// All user settings. Serialised as JSON (config file, web API, profiles).
+#pragma once
+
+#include <nlohmann/json.hpp>
+#include <string>
+
+namespace kestrel {
+
+struct DisplaySettings {
+    float peak_nits = 100.0f;          // measured white of the display
+    float black_nits = 0.005f;         // measured black
+    std::string output = "sdr_bt2020"; // sdr_bt709 | sdr_bt2020 | hdr10
+    std::string gamma = "bt1886";      // bt1886 | 2.2 | 2.4 (SDR outputs)
+    std::string primaries = "bt2020";  // gamut the display is calibrated to: bt709 | p3 | bt2020
+    int width = 3840;
+    int height = 2160;
+    float refresh_hz = 0.0f;           // 0: chosen from the source (see interp.target_hz)
+};
+
+struct ToneMapSettings {
+    bool enabled = true;
+    std::string curve = "spline";      // spline | bt2390 | bt2446a | st2094_40 | reinhard | mobius | hable | clip
+    float percentile = 99.99f;         // histogram percentile used as the frame peak
+    float min_peak_nits = 100.0f;      // never treat a frame as dimmer than this
+    float max_peak_nits = 10000.0f;    // cap (e.g. 4000 to ignore specular extremes)
+    float smoothing_frames = 20.0f;    // IIR time constant of the peak follower
+    float scene_low = 1.0f;            // scene change: blend toward the frame from here (% PQ)...
+    float scene_high = 3.0f;           // ...fully at this difference
+    int lookahead_frames = 4;          // frames held back so the curve knows what comes next
+    float contrast_recovery = 0.30f;   // libplacebo contrast recovery (0 off)
+    float knee_offset = 1.0f;          // spline knee (libplacebo tone constant)
+    float brightness = 0.0f;           // exposure offset in stops applied to the target peak
+};
+
+struct AspectSettings {
+    bool auto_detect = true;
+    float screen_aspect = 16.0f / 9.0f;  // physical screen shape (2.35, 2.40 for scope)
+    std::string mode = "fit";            // fit | fill_height | fill_width | nls | crop_fill
+    float nls_strength = 0.5f;           // 0..1 share of the expansion done non-linearly
+    float nls_center = 0.6f;             // protected (linear) centre width fraction
+    float anamorphic_factor = 1.0f;      // horizontal squeeze for an A-lens (1.33, 1.25, 1.5)
+    std::string vertical_anchor = "center"; // center | top | bottom (CIW shift)
+    float mask_top = 0, mask_bottom = 0, mask_left = 0, mask_right = 0; // fractions of output
+    float detect_threshold = 0.04f;      // bar luma threshold (PQ)
+    int detect_hold_frames = 12;         // a new shape must persist this long
+    bool keep_subtitles = true;          // move subtitles in the bars into the visible picture
+};
+
+struct GeometrySettings {
+    bool enabled = false;
+    // 8-point keystone: corner and edge-midpoint offsets in output fractions.
+    // Order: TL, T, TR, R, BR, B, BL, L. Each is {dx, dy}.
+    float points[8][2] = {};
+    float barrel = 0.0f;                 // radial k1 (negative = pincushion)
+};
+
+struct ScalingSettings {
+    std::string upscaler = "ewa_lanczossharp";
+    std::string downscaler = "mitchell";
+    float antiringing = 0.6f;
+    bool deband = true;
+};
+
+struct InterpSettings {
+    bool enabled = false;
+    std::string mode = "flow";           // repeat | blend | flow
+    std::string flow_backend = "cpu";    // cpu | tensorrt | nvof
+    std::string model_path;              // ONNX model for tensorrt
+    int flow_width = 480;                // resolution motion is estimated at
+    float target_hz = 120.0f;            // output rate when interpolating (0: display refresh)
+    float strength = 1.0f;               // 1: full motion; lower keeps frames nearer the originals
+    float confidence = 0.5f;             // below this, pixels fall back to the nearest frame
+    float scene_cut = 6.0f;              // % PQ average jump treated as a cut (no blending)
+};
+
+struct CalibrationSettings {
+    bool enabled = false;
+    std::string lut3d_path;              // .cube
+};
+
+struct InputSettings {
+    std::string source = "testpattern";  // testpattern | file | decklink | idle
+    std::string path;                    // file to play
+    int decklink_device = 0;
+    bool loop = false;
+    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | no
+};
+
+struct AudioSettings {
+    std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
+    bool passthrough = true;             // send DD / DD+ / DTS / TrueHD / DTS-HD as bitstream
+    float delay_ms = 0;                  // lip sync: positive delays the sound
+};
+
+struct OutputSettings {
+    std::string sink = "display";        // display | y4m | null
+    std::string path;                    // y4m output path
+    int display_index = 0;
+    int max_frames = 0;                  // stop after this many output frames (0: never)
+};
+
+struct ServerSettings {
+    bool enabled = true;
+    std::string bind = "0.0.0.0";
+    int port = 8080;
+};
+
+struct Settings {
+    DisplaySettings display;
+    ToneMapSettings tonemap;
+    AspectSettings aspect;
+    GeometrySettings geometry;
+    ScalingSettings scaling;
+    InterpSettings interp;
+    CalibrationSettings calibration;
+    InputSettings input;
+    AudioSettings audio;
+    OutputSettings output;
+    ServerSettings server;
+    std::string log_level = "info";
+
+    // Clamp every value into its valid range. Returns the names of fields changed.
+    std::vector<std::string> sanitize();
+};
+
+void to_json(nlohmann::json &j, const Settings &s);
+void from_json(const nlohmann::json &j, Settings &s);
+
+// Merge a partial JSON object (e.g. from the web UI) into settings.
+Settings merge_settings(const Settings &base, const nlohmann::json &patch);
+
+bool load_settings(const std::string &path, Settings &out, std::string *err = nullptr);
+bool save_settings(const std::string &path, const Settings &s, std::string *err = nullptr);
+
+// Ranges and choices for every field, for clients that draw their own UI.
+nlohmann::json settings_schema();
+
+} // namespace kestrel

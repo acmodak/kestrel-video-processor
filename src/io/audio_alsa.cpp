@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ALSA PCM output (multichannel LPCM, e.g. 7.1 to an AV receiver over HDMI).
+//
+// Bitstream passthrough (TrueHD/Atmos, DTS-HD as IEC 61937) is a later step; for
+// now lossless tracks are decoded to PCM, which keeps every channel but not the
+// Atmos objects.
+#include "core/log.hpp"
+#include "io/audio.hpp"
+
+#include <alsa/asoundlib.h>
+
+#include <atomic>
+#include <mutex>
+
+namespace kestrel {
+
+namespace {
+
+void quiet_alsa(const char *, int, const char *, int, const char *, ...) {}
+
+class AlsaSink final : public AudioSink {
+public:
+    explicit AlsaSink(std::string dev) : dev_(std::move(dev)) {}
+    ~AlsaSink() override
+    {
+        if (pcm_) {
+            snd_pcm_drop(pcm_);
+            snd_pcm_close(pcm_);
+        }
+    }
+
+    bool open(int rate, int channels, bool bitstream) override
+    {
+        // ALSA prints configuration noise to stderr on systems without a card; we log ourselves.
+        snd_lib_error_set_handler(quiet_alsa);
+        // Bitstreams need the IEC 958 "non-audio" flag on HDMI / S/PDIF devices.
+        std::string dev = dev_;
+        if (bitstream && (dev.rfind("hdmi", 0) == 0 || dev.rfind("iec958", 0) == 0))
+            dev += (dev.find(':') == std::string::npos ? ":" : ",") + std::string("AES0=6");
+        int err = snd_pcm_open(&pcm_, dev.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
+        if (err < 0) {
+            KLOGW("audio", "cannot open ALSA device '%s': %s", dev_.c_str(), snd_strerror(err));
+            pcm_ = nullptr;
+            return false;
+        }
+        err = snd_pcm_set_params(pcm_, bitstream ? SND_PCM_FORMAT_S16_LE : SND_PCM_FORMAT_S32_LE,
+                                 SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate, bitstream ? 0 : 1,
+                                 100000 /* 100 ms */);
+        if (err < 0) {
+            KLOGW("audio", "ALSA %d Hz x %d: %s", rate, channels, snd_strerror(err));
+            snd_pcm_close(pcm_);
+            pcm_ = nullptr;
+            return false;
+        }
+        rate_ = rate;
+        channels_ = channels;
+        frame_bytes_ = channels * (bitstream ? 2 : 4);
+        KLOGI("audio", "ALSA '%s': %d Hz, %d channels%s", dev.c_str(), rate, channels,
+              bitstream ? ", bitstream" : "");
+        return true;
+    }
+
+    bool write(const void *samples, int frames, double pts) override
+    {
+        if (!pcm_)
+            return false;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (!started_) {
+                base_pts_ = pts;
+                written_ = 0;
+                started_ = true;
+            } else if (std::abs(pts - (base_pts_ + double(written_) / rate_)) > 0.2) {
+                // Discontinuity: re-anchor.
+                base_pts_ = pts - double(written_) / rate_;
+            }
+        }
+        const uint8_t *pcm = static_cast<const uint8_t *>(samples);
+        while (frames > 0) {
+            snd_pcm_sframes_t n = snd_pcm_writei(pcm_, pcm, frames);
+            if (n < 0) {
+                n = snd_pcm_recover(pcm_, int(n), 1);
+                if (n < 0) {
+                    KLOGW("audio", "write failed: %s", snd_strerror(int(n)));
+                    return false;
+                }
+                continue;
+            }
+            pcm += size_t(n) * frame_bytes_;
+            frames -= int(n);
+            std::lock_guard<std::mutex> lk(m_);
+            written_ += n;
+        }
+        return true;
+    }
+
+    double clock() const override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!pcm_ || !started_)
+            return -1;
+        snd_pcm_sframes_t delay = 0;
+        if (snd_pcm_delay(pcm_, &delay) < 0)
+            delay = 0;
+        return base_pts_ + double(written_ - delay) / rate_;
+    }
+
+    void pause(bool on) override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!pcm_)
+            return;
+        // Hardware pause keeps the buffered audio (and so the clock) in place.
+        if (snd_pcm_pause(pcm_, on ? 1 : 0) < 0 && on) {
+            snd_pcm_drop(pcm_);
+            snd_pcm_prepare(pcm_);
+            started_ = false;
+        }
+    }
+
+    void drop() override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (pcm_) {
+            snd_pcm_drop(pcm_);
+            snd_pcm_prepare(pcm_);
+        }
+        started_ = false;
+    }
+
+private:
+    std::string dev_;
+    snd_pcm_t *pcm_ = nullptr;
+    int rate_ = 48000, channels_ = 2, frame_bytes_ = 8;
+    mutable std::mutex m_;
+    bool started_ = false;
+    double base_pts_ = 0;
+    int64_t written_ = 0;
+};
+
+} // namespace
+
+std::unique_ptr<AudioSink> make_alsa_sink(const std::string &device)
+{
+    return std::make_unique<AlsaSink>(device.empty() ? "default" : device);
+}
+
+} // namespace kestrel

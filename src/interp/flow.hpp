@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Motion (optical flow) between two frames, estimated at reduced resolution.
+//
+// The synthesis shader only needs two dense fields:
+//   fwd: for each pixel of A, its motion to B (pixels at flow resolution)
+//   bwd: for each pixel of B, its motion to A
+// Any estimator that fills these (CPU reference, RIFE via TensorRT, Nvidia's
+// optical-flow engine) plugs into the same synthesis.
+#pragma once
+
+#include "core/settings.hpp"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace kestrel {
+
+// Small image used for motion estimation: PQ-encoded, `channels` 1 (luma) or 3 (RGB), planar.
+struct FlowImage {
+    int width = 0, height = 0, channels = 1;
+    std::vector<float> data; // channels * width * height
+    float *plane(int c) { return data.data() + size_t(c) * width * height; }
+    const float *plane(int c) const { return data.data() + size_t(c) * width * height; }
+};
+
+struct FlowField {
+    int width = 0, height = 0;
+    std::vector<float> fwd; // interleaved (dx, dy), A -> B
+    std::vector<float> bwd; // interleaved (dx, dy), B -> A
+    bool valid() const { return width > 0 && fwd.size() == size_t(width) * height * 2; }
+};
+
+class FlowEstimator {
+public:
+    virtual ~FlowEstimator() = default;
+    virtual const char *name() const = 0;
+    virtual int wanted_channels() const { return 1; }
+    virtual bool estimate(const FlowImage &a, const FlowImage &b, FlowField &out) = 0;
+};
+
+std::unique_ptr<FlowEstimator> make_cpu_flow();
+#ifdef KESTREL_WITH_TENSORRT
+std::unique_ptr<FlowEstimator> make_tensorrt_flow(const std::string &engine_path, int width,
+                                                  int height);
+#endif
+
+// Chooses the backend from settings, falling back to the CPU estimator.
+std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int width, int height);
+
+// Luma (or first channel) of an RGB flow image.
+FlowImage to_luma(const FlowImage &rgb);
+
+} // namespace kestrel

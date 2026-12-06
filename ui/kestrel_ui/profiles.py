@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Profiles: named sets of settings, stored as JSON files."""
+
+import json
+import os
+import re
+
+_NAME = re.compile(r"^[A-Za-z0-9 _\-.]{1,64}$")
+
+
+class Profiles:
+    def __init__(self, directory):
+        self.dir = directory
+        os.makedirs(self.dir, exist_ok=True)
+
+    def _path(self, name):
+        if not _NAME.match(name) or name.startswith("."):
+            raise ValueError("profile names may use letters, digits, space, _ - . (max 64)")
+        return os.path.join(self.dir, name + ".json")
+
+    def list(self):
+        out = []
+        for f in sorted(os.listdir(self.dir)):
+            if f.endswith(".json"):
+                out.append(f[:-5])
+        return out
+
+    def save(self, name, settings):
+        # Input/output/server choices belong to the box, not to a picture profile.
+        data = {k: v for k, v in settings.items() if k not in ("input", "output", "server", "log_level")}
+        path = self._path(name)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+
+    def load(self, name):
+        with open(self._path(name)) as f:
+            return json.load(f)
+
+    def delete(self, name):
+        os.remove(self._path(name))

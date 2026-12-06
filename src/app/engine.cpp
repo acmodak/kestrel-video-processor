@@ -1,0 +1,1103 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "app/engine.hpp"
+
+#include "core/color.hpp"
+#include "core/log.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace kestrel {
+
+using json = nlohmann::json;
+using clk = std::chrono::steady_clock;
+
+namespace {
+
+double ms_since(clk::time_point t0)
+{
+    return std::chrono::duration<double, std::milli>(clk::now() - t0).count();
+}
+
+// Exponential average for timings.
+void avg(double &acc, double v) { acc = acc == 0 ? v : acc * 0.9 + v * 0.1; }
+
+const char *clock_name(ClockMode m)
+{
+    switch (m) {
+    case ClockMode::Virtual: return "virtual";
+    case ClockMode::Audio: return "audio";
+    case ClockMode::Wall: return "wall";
+    case ClockMode::Live: return "live";
+    }
+    return "?";
+}
+
+InterpMode interp_mode(const InterpSettings &s)
+{
+    if (!s.enabled) return InterpMode::Repeat;
+    if (s.mode == "blend") return InterpMode::Blend;
+    if (s.mode == "flow") return InterpMode::Flow;
+    return InterpMode::Repeat;
+}
+
+// Portable float map (PFM): lossless, opens in most image tools, keeps HDR values.
+bool write_pfm(const std::string &path, int w, int h, const std::vector<float> &rgb3)
+{
+    FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fprintf(f, "PF\n%d %d\n-1.0\n", w, h);
+    for (int y = h - 1; y >= 0; y--) // PFM rows run bottom to top
+        std::fwrite(&rgb3[size_t(y) * w * 3], sizeof(float), size_t(w) * 3, f);
+    std::fclose(f);
+    return true;
+}
+
+} // namespace
+
+Engine::Engine(const Settings &s, EngineOptions o) : settings_(s), pending_(s), opt_(std::move(o)) {}
+
+Engine::~Engine()
+{
+    {
+        std::lock_guard<std::mutex> lk(flow_m_);
+        stop_ = true;
+        flow_cv_.notify_all();
+    }
+    if (flow_thread_.joinable())
+        flow_thread_.join();
+    if (trace_)
+        std::fclose(trace_);
+    if (ctx_ && ctx_->gpu()) {
+        pl_gpu gpu = ctx_->gpu();
+        pl_gpu_finish(gpu);
+        for (auto &r : recs_) {
+            pl_tex_destroy(gpu, &r->working.tex);
+            r->gpu_flow.destroy(gpu);
+        }
+        for (auto &w : pool_)
+            pl_tex_destroy(gpu, &w.tex);
+        pl_tex_destroy(gpu, &synth_out_.tex);
+        if (source_)
+            source_->release_gpu(gpu);
+    }
+    recs_.clear();
+    source_.reset();
+    sink_.reset();
+    synth_.reset();
+    analyzer_.reset();
+    pipeline_.reset();
+}
+
+double Engine::now() const
+{
+    static const auto t0 = clk::now();
+    return std::chrono::duration<double>(clk::now() - t0).count();
+}
+
+// ---- setup ---------------------------------------------------------------------
+
+bool Engine::open_source()
+{
+    const auto &in = settings_.input;
+    const bool realtime = settings_.output.sink == "display" || settings_.output.sink == "window" ||
+                          settings_.output.sink == "null-paced";
+    if (in.source == "file") {
+#ifdef KESTREL_WITH_FFMPEG
+        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec);
+#else
+        KLOGE("engine", "built without FFmpeg: no file playback");
+        return false;
+#endif
+    } else if (in.source == "idle") {
+        source_.reset();
+        src_info_ = {};
+        src_info_.description = "idle";
+        open_input_ = in;
+        return true;
+    } else if (in.source == "decklink") {
+#ifdef KESTREL_WITH_DECKLINK
+        source_ = make_decklink_source(in.decklink_device);
+#else
+        KLOGE("engine", "built without the DeckLink SDK: no capture");
+        return false;
+#endif
+    } else {
+        source_ = make_testpattern_source(1920, 1080, 24000.0 / 1001.0, 0);
+    }
+    if (!source_ || !source_->open())
+        return false;
+    src_info_ = source_->info();
+    open_input_ = in;
+    if (realtime && src_info_.has_audio)
+        source_->set_paused(true); // start audio with the first picture
+    return true;
+}
+
+bool Engine::init()
+{
+    set_log_level(settings_.log_level == "debug"  ? LogLevel::Debug
+                  : settings_.log_level == "warn" ? LogLevel::Warn
+                  : settings_.log_level == "error" ? LogLevel::Error
+                                                   : LogLevel::Info);
+    ctx_ = std::make_unique<GpuContext>();
+    const auto &out = settings_.output;
+    DisplayMode want{settings_.display.width, settings_.display.height,
+                     settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz : 60.0};
+
+    if (out.sink == "display") {
+        if (!ctx_->create_instance(display_instance_extensions()))
+            return false;
+        auto d = prepare_display(*ctx_, out.display_index, want);
+        if (!d)
+            return false;
+        if (!ctx_->create_device(display_surface(d.get()), opt_.allow_software_gpu, opt_.gpu_name,
+                                 display_device(d.get())))
+            return false;
+        if (!finish_display(d.get()))
+            return false;
+        sink_ = std::move(d);
+    } else if (out.sink == "window") {
+#ifdef KESTREL_WITH_X11
+        if (!ctx_->create_instance(window_instance_extensions()))
+            return false;
+        auto w = prepare_window(*ctx_);
+        if (!w || !ctx_->create_device(window_surface(w.get()), opt_.allow_software_gpu, opt_.gpu_name))
+            return false;
+        if (!finish_window(w.get()))
+            return false;
+        sink_ = std::move(w);
+#else
+        KLOGE("engine", "built without X11: no window output");
+        return false;
+#endif
+    } else {
+        if (!ctx_->create_instance({}) || !ctx_->create_device(VK_NULL_HANDLE, opt_.allow_software_gpu,
+                                                               opt_.gpu_name))
+            return false;
+    }
+
+    pipeline_ = std::make_unique<Pipeline>(*ctx_);
+    analyzer_ = std::make_unique<Analyzer>(*ctx_);
+    synth_ = std::make_unique<Synthesizer>(*ctx_);
+
+    if (!open_source()) {
+        if (out.sink != "display" && out.sink != "window" && out.sink != "null-paced")
+            return false;
+        KLOGW("engine", "input not available; starting with the test pattern");
+        settings_.input.source = pending_.input.source = "testpattern";
+        if (!open_source())
+            return false;
+    }
+
+    // Output rate: the source rate, or an exact multiple near the interpolation target.
+    const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+    double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
+                    : settings_.interp.enabled       ? settings_.interp.target_hz
+                                                     : 0.0;
+    if (sink_) {
+        std::vector<double> rates;
+        for (auto &m : sink_->modes())
+            if (m.width == want.width && m.height == want.height)
+                rates.push_back(m.refresh);
+        double hz = choose_refresh(fps, target, rates);
+        sink_->set_mode({want.width, want.height, hz});
+        out_hz_ = sink_->mode().refresh;
+    } else {
+        out_hz_ = target > 0 ? fps * std::max(1.0, std::round(target / fps)) : fps;
+        DisplayMode m{want.width, want.height, out_hz_};
+        sink_ = out.sink == "y4m" ? make_y4m_sink(*ctx_, out.path, m)
+                                  : make_null_sink(*ctx_, m, out.sink == "null-paced");
+    }
+    KLOGI("engine", "source %.3f fps -> output %.3f Hz (%s)", fps, out_hz_, sink_->name());
+
+    applied_version_ = 0; // force apply
+    apply_settings_if_changed();
+
+    flow_thread_ = std::thread([this] { flow_worker(); });
+    return true;
+}
+
+void Engine::apply_settings_if_changed()
+{
+    uint64_t v = settings_version_.load();
+    if (v == applied_version_)
+        return;
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        settings_ = pending_;
+        // Debug bypasses act on an effective copy.
+        if (bypass_.tonemap) settings_.tonemap.enabled = false;
+        if (bypass_.lut) settings_.calibration.enabled = false;
+        if (bypass_.interp) settings_.interp.enabled = false;
+        if (bypass_.warp) {
+            settings_.geometry.enabled = false;
+            if (settings_.aspect.mode == "nls") settings_.aspect.mode = "fit";
+        }
+    }
+    applied_version_ = v;
+    {
+        const auto &a = settings_.input, &b = open_input_;
+        if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device))
+            reopen_ = true;
+    }
+    pipeline_->configure(settings_);
+    sink_->set_color(pipeline_->output_color());
+
+    const auto &t = settings_.tonemap;
+    PeakTrackerParams pp;
+    pp.percentile = t.percentile;
+    pp.min_peak_nits = t.min_peak_nits;
+    pp.max_peak_nits = t.max_peak_nits;
+    pp.smoothing_frames = t.smoothing_frames;
+    pp.scene_low = t.scene_low;
+    pp.scene_high = t.scene_high;
+    pp.lookahead = t.lookahead_frames;
+    pp.brightness_stops = t.brightness;
+    tracker_.set_params(pp);
+
+    BarDetectorParams bp;
+    bp.threshold_pq = settings_.aspect.detect_threshold;
+    bp.hold_frames = settings_.aspect.detect_hold_frames;
+    bars_.set_params(bp);
+
+    {
+        std::lock_guard<std::mutex> lk(flow_m_);
+        if (flow_backend_ != settings_.interp.flow_backend + settings_.interp.model_path) {
+            flow_backend_ = settings_.interp.flow_backend + settings_.interp.model_path;
+            flow_est_.reset(); // the worker recreates it
+        }
+    }
+    placed_ = false; // recompute placement
+}
+
+// ---- ingest lane ---------------------------------------------------------------
+
+WorkingFrame Engine::take_working()
+{
+    if (pool_.empty())
+        return {};
+    WorkingFrame w = pool_.back();
+    pool_.pop_back();
+    return w;
+}
+
+void Engine::recycle(WorkingFrame &w)
+{
+    if (w.tex && pool_.size() < 8)
+        pool_.push_back(w);
+    else
+        pl_tex_destroy(ctx_->gpu(), &w.tex);
+    w = {};
+}
+
+FrameRecord *Engine::find(int64_t idx)
+{
+    for (auto &r : recs_)
+        if (r->index == idx)
+            return r.get();
+    return nullptr;
+}
+
+bool Engine::ingest_one(bool block)
+{
+    if (eof_)
+        return false;
+    auto t0 = clk::now();
+    bool eof = false;
+    auto frame = source_->read(block ? 100 : 0, &eof);
+    if (!frame) {
+        if (eof) {
+            eof_ = true;
+            while (auto d = tracker_.flush())
+                if (FrameRecord *r = find(int64_t(d->index)))
+                    r->tone = *d;
+        }
+        return false;
+    }
+
+    auto rec = std::make_unique<FrameRecord>();
+    rec->index = frame->index;
+    rec->pts = frame->pts;
+    rec->hdr = frame->hdr;
+    pl_frame pf{};
+    if (!frame->map(ctx_->gpu(), &pf)) {
+        KLOGW("engine", "cannot map frame %lld", (long long)rec->index);
+        counters_.dropped++;
+        return true;
+    }
+    rec->working = take_working();
+    bool ok = pipeline_->make_working(pf, rec->working);
+    frame->unmap(ctx_->gpu(), &pf);
+    frame.reset();
+    if (!ok) {
+        counters_.render_errors++;
+        recycle(rec->working);
+        return true;
+    }
+    if (settings_.input.source == "decklink")
+        clock_.observe_arrival(rec->pts, now());
+    double t_ingest = ms_since(t0);
+
+    // Measurements.
+    auto t1 = clk::now();
+    const int aw = 384, ah = std::max(2, int(std::lround(384.0 * rec->working.height / rec->working.width)));
+    AnalysisImage img;
+    if (analyzer_->measure_image(rec->working, aw, ah, img)) {
+        rec->stats = measure_frame(img);
+        rec->stats.index = uint64_t(rec->index);
+    }
+    rec->area = settings_.aspect.auto_detect ? bars_.update(rec->stats) : ActiveArea{};
+    if (auto d = tracker_.push(rec->stats)) {
+        if (d->index == uint64_t(rec->index))
+            rec->tone = *d;
+        else if (FrameRecord *r = find(int64_t(d->index)))
+            r->tone = *d;
+    }
+
+    // Small copy for motion estimation; pair it with the previous frame.
+    if (settings_.interp.enabled && settings_.interp.mode == "flow") {
+        const int fw = settings_.interp.flow_width & ~1;
+        const int fh = std::max(16, int(std::lround(double(fw) * rec->working.height / rec->working.width)) & ~1);
+        auto fi = std::make_shared<FlowImage>();
+        if (analyzer_->flow_image(rec->working, fw, fh, *fi)) {
+            rec->flow_img = fi;
+            if (!recs_.empty()) {
+                FrameRecord *prev = recs_.back().get();
+                if (prev->flow_img && !prev->flow_requested && prev->index + 1 == rec->index) {
+                    std::lock_guard<std::mutex> lk(flow_m_);
+                    flow_jobs_.push_back({prev->index, prev->flow_img, fi});
+                    prev->flow_requested = true;
+                    prev->flow_img.reset();
+                    flow_cv_.notify_one();
+                }
+            }
+        }
+    }
+    double t_analysis = ms_since(t1);
+
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        counters_.ingested++;
+        avg(times_.ingest, t_ingest);
+        avg(times_.analysis, t_analysis);
+        last_stats_ = rec->stats;
+        last_img_ = img;
+    }
+    recs_.push_back(std::move(rec));
+    return true;
+}
+
+// ---- analysis lane ---------------------------------------------------------------
+
+void Engine::flow_worker()
+{
+    for (;;) {
+        FlowJob job;
+        {
+            std::unique_lock<std::mutex> lk(flow_m_);
+            flow_cv_.wait(lk, [&] { return stop_ || !flow_jobs_.empty(); });
+            if (stop_)
+                return;
+            job = flow_jobs_.front();
+            flow_jobs_.pop_front();
+            if (!flow_est_) {
+                InterpSettings is;
+                {
+                    std::lock_guard<std::mutex> sl(settings_m_);
+                    is = pending_.interp;
+                }
+                flow_est_ = make_flow_estimator(is, job.a->width, job.a->height);
+                KLOGI("flow", "motion estimator: %s", flow_est_->name());
+            }
+        }
+        auto t0 = clk::now();
+        auto field = std::make_shared<FlowField>();
+        bool ok = flow_est_->estimate(*job.a, *job.b, *field);
+        double ms = ms_since(t0);
+        std::lock_guard<std::mutex> lk(flow_m_);
+        flow_done_[job.index] = ok ? field : nullptr;
+        flow_ms_ = flow_ms_ == 0 ? ms : flow_ms_ * 0.9 + ms * 0.1;
+        flow_cv_.notify_all();
+    }
+}
+
+// ---- present lane ----------------------------------------------------------------
+
+void Engine::drop_before(int64_t idx)
+{
+    while (!recs_.empty() && recs_.front()->index < idx) {
+        auto &r = recs_.front();
+        recycle(r->working);
+        r->gpu_flow.destroy(ctx_->gpu());
+        recs_.pop_front();
+    }
+    std::lock_guard<std::mutex> lk(flow_m_);
+    for (auto it = flow_done_.begin(); it != flow_done_.end();)
+        it = it->first < idx ? flow_done_.erase(it) : std::next(it);
+}
+
+bool Engine::present_one()
+{
+    auto t_frame = clk::now();
+    apply_settings_if_changed();
+    const bool realtime = sink_->realtime();
+    const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+
+    auto newest_decided = [&]() -> const FrameRecord * {
+        for (auto it = recs_.rbegin(); it != recs_.rend(); ++it)
+            if ((*it)->tone)
+                return it->get();
+        return nullptr;
+    };
+
+    // Start: fill the look-ahead before the first picture.
+    if (first_present_) {
+        while (!newest_decided() && !eof_ && !stop_)
+            ingest_one(true);
+        const FrameRecord *f = nullptr;
+        for (auto &r : recs_)
+            if (r->tone) { f = r.get(); break; }
+        if (!f) {
+            KLOGD("engine", "start: no decided frame (eof=%d stop=%d recs=%zu)", int(eof_), int(stop_.load()), recs_.size());
+            return false;
+        }
+        ClockMode mode = !realtime                                  ? ClockMode::Virtual
+                         : settings_.input.source == "decklink"     ? ClockMode::Live
+                         : src_info_.has_audio                      ? ClockMode::Audio
+                                                                    : ClockMode::Wall;
+        double latency = (settings_.tonemap.lookahead_frames + 2) / fps;
+        clock_.reset(mode, f->pts, now(), out_hz_, latency);
+        KLOGI("engine", "clock: %s", clock_name(mode));
+    }
+
+    double t = clock_.source_time(now(), source_->clock());
+    static double frozen_t = 0;
+    if (frozen_) {
+        if (step_requests_ > 0) {
+            step_requests_--;
+            frozen_t += 1.0 / out_hz_;
+        }
+        t = frozen_t;
+    } else {
+        frozen_t = t;
+    }
+
+    // Keep decided frames ahead of the clock.
+    const double need = t + 1.5 / fps;
+    for (int i = 0; !eof_ && !stop_; i++) {
+        const FrameRecord *nd = newest_decided();
+        if (nd && nd->pts >= need)
+            break;
+        if (realtime && i >= 4)
+            break; // don't stall the refresh; count it below if we fell behind
+        if (!ingest_one(!realtime || !nd) && !realtime && !eof_)
+            continue;
+    }
+
+    std::vector<double> times;
+    std::vector<int64_t> idx;
+    for (auto &r : recs_)
+        if (r->tone) {
+            times.push_back(r->pts);
+            idx.push_back(r->index);
+        }
+    if (times.empty())
+        return !eof_;
+    if (eof_ && t > times.back() + 1.0 / fps && !frozen_)
+        return false; // played everything
+
+    CadenceParams cp;
+    cp.mode = interp_mode(settings_.interp);
+    cp.strength = settings_.interp.strength;
+    CadenceStep step = plan_step(t, times, idx, cp);
+    FrameRecord *A = find(step.a), *B = find(step.b);
+    if (!A)
+        return !eof_;
+    if (step.a > last_shown_ + 1 && last_shown_ >= 0 && !step.synthesize())
+        counters_.dropped += step.a - last_shown_ - 1;
+
+    // Interpolate?
+    const char *fallback = nullptr;
+    bool synth = step.synthesize() && B && B != A;
+    if (synth && B->tone && B->tone->scene_cut) {
+        synth = false;
+        fallback = "scene-cut";
+    }
+    bool flow_used = false;
+    if (synth && cp.mode == InterpMode::Flow) {
+        if (!A->flow) {
+            std::unique_lock<std::mutex> lk(flow_m_);
+            auto ready = [&] { return flow_done_.count(A->index) > 0; };
+            if (!realtime)
+                flow_cv_.wait_for(lk, std::chrono::seconds(30), [&] { return ready() || stop_.load(); });
+            if (ready())
+                A->flow = flow_done_[A->index];
+        }
+        if (A->flow && A->flow->valid()) {
+            if (!A->gpu_flow.fwd)
+                upload_flow(*ctx_, *A->flow, A->gpu_flow);
+            flow_used = A->gpu_flow.fwd != nullptr;
+        }
+        if (!flow_used) {
+            synth = false;
+            fallback = "flow-late";
+            counters_.flow_late++;
+        }
+    }
+
+    const FrameRecord *nearest = (step.t < 0.5f || !B) ? A : B;
+    const WorkingFrame *show = &nearest->working;
+    ToneDecision tone = nearest->tone ? *nearest->tone : ToneDecision{};
+    double t_synth = 0;
+    if (synth) {
+        auto t0 = clk::now();
+        SynthParams sp;
+        sp.t = step.t;
+        sp.confidence = settings_.interp.confidence;
+        sp.use_flow = cp.mode == InterpMode::Flow;
+        if (synth_->run(A->working, B->working, flow_used ? &A->gpu_flow : nullptr, sp, synth_out_)) {
+            show = &synth_out_;
+            if (A->tone && B->tone) {
+                tone.target_peak_nits = A->tone->target_peak_nits +
+                                        (B->tone->target_peak_nits - A->tone->target_peak_nits) * step.t;
+                tone.frame_peak_nits = A->tone->frame_peak_nits;
+            }
+            counters_.synthesized++;
+        } else {
+            counters_.render_errors++;
+        }
+        t_synth = ms_since(t0);
+    }
+
+    // Placement (only recomputed when the picture shape or settings change).
+    if (!placed_ || !(nearest->area == placed_area_) || placed_version_ != applied_version_) {
+        PlacementInput pin;
+        pin.src_w = show->width;
+        pin.src_h = show->height;
+        pin.out_w = sink_->mode().width;
+        pin.out_h = sink_->mode().height;
+        pin.active = nearest->area;
+        placement_ = compute_placement(pin, settings_.aspect, settings_.geometry);
+        if (placement_.needs_warp || placement_.num_masks > 0)
+            pipeline_->update_warp(placement_, settings_.geometry, pin.out_w, pin.out_h);
+        placed_area_ = nearest->area;
+        placed_version_ = applied_version_;
+        placed_ = true;
+    }
+
+    // Debug taps of intermediate stages.
+    if (tap_pending_) {
+        if (tap_stage_ == "working")
+            do_tap("working", nearest->working.tex, nearest->working.width, nearest->working.height);
+        else if (tap_stage_ == "synth" && synth)
+            do_tap("synth", synth_out_.tex, synth_out_.width, synth_out_.height);
+        else if (tap_stage_ == "flow" && A->flow && A->flow->valid()) {
+            const FlowField &f = *A->flow;
+            std::vector<float> rgb(size_t(f.width) * f.height * 3, 0.0f);
+            for (size_t i = 0; i < size_t(f.width) * f.height; i++) {
+                rgb[i * 3] = f.fwd[i * 2];
+                rgb[i * 3 + 1] = f.fwd[i * 2 + 1];
+                rgb[i * 3 + 2] = std::hypot(f.fwd[i * 2] + f.bwd[i * 2], f.fwd[i * 2 + 1] + f.bwd[i * 2 + 1]);
+            }
+            bool ok = write_pfm(tap_path_, f.width, f.height, rgb);
+            KLOGI("debug", "tap flow -> %s (%s; R,G = motion px, B = inconsistency)", tap_path_.c_str(),
+                  ok ? "ok" : "failed");
+            tap_pending_ = false;
+        }
+    }
+
+    // Render and present.
+    auto t_r = clk::now();
+    pl_frame target{};
+    bool ok = sink_->begin(&target);
+    if (ok && sink_->realtime())
+        fit_target_color(target);
+    ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
+    double t_render = ms_since(t_r);
+    if (ok && tap_pending_ && tap_stage_ == "final") {
+        if (target.planes[0].texture->params.host_readable || target.planes[0].texture->params.sampleable)
+            do_tap("final", target.planes[0].texture, target.planes[0].texture->params.w,
+                   target.planes[0].texture->params.h);
+    }
+    auto t_p = clk::now();
+    ok = ok && sink_->present();
+    double t_present = ms_since(t_p);
+    if (!ok)
+        counters_.render_errors++;
+
+    if (first_present_) {
+        first_present_ = false;
+        source_->set_paused(false);
+    }
+    if (!frozen_)
+        clock_.advance_frame();
+    if (!step.synthesize() || !synth)
+        last_shown_ = nearest->index;
+    else
+        last_shown_ = A->index;
+
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        counters_.presented++;
+        if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_step_.a)
+            counters_.scene_cuts++;
+        avg(times_.synth, t_synth);
+        avg(times_.render, t_render);
+        avg(times_.present, t_present);
+        avg(times_.frame, ms_since(t_frame));
+        times_.flow = flow_ms_;
+        last_tone_ = tone;
+        position_ = nearest->pts;
+        last_area_ = nearest->area;
+        last_step_ = step;
+    }
+    if (trace_)
+        trace_frame(step, tone, synth, flow_used, fallback);
+
+    drop_before(A->index);
+    if (settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
+        return false;
+    return true;
+}
+
+void Engine::restart_source()
+{
+    pl_gpu gpu = ctx_->gpu();
+    pl_gpu_finish(gpu);
+    while (!recs_.empty()) {
+        recycle(recs_.front()->working);
+        recs_.front()->gpu_flow.destroy(gpu);
+        recs_.pop_front();
+    }
+    {
+        std::lock_guard<std::mutex> lk(flow_m_);
+        flow_jobs_.clear();
+        flow_done_.clear();
+    }
+    if (source_)
+        source_->release_gpu(gpu);
+    source_.reset();
+    tracker_.reset();
+    bars_.reset();
+    eof_ = false;
+    first_present_ = true;
+    last_shown_ = -1;
+    reopen_ = false;
+    if (!open_source()) {
+        KLOGE("engine", "cannot open the new input; waiting for another");
+        source_.reset();
+        return;
+    }
+    if (!source_)
+        return; // idle
+    // Follow the new source's frame rate.
+    const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+    double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
+                    : settings_.interp.enabled       ? settings_.interp.target_hz
+                                                     : 0.0;
+    if (sink_->realtime()) {
+        std::vector<double> rates;
+        const DisplayMode cur = sink_->mode();
+        for (auto &m : sink_->modes())
+            if (m.width == cur.width && m.height == cur.height)
+                rates.push_back(m.refresh);
+        sink_->set_mode({cur.width, cur.height, choose_refresh(fps, target, rates)});
+        out_hz_ = sink_->mode().refresh;
+    }
+    KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(), fps, out_hz_);
+}
+
+// A screen's swapchain reports a generic colour space (usually sRGB). What goes
+// down the cable must follow the user's display settings instead: gamma,
+// primaries and the measured peak. HDR10 needs an HDR-capable swapchain.
+void Engine::fit_target_color(pl_frame &target)
+{
+    const pl_color_space want = pipeline_->output_color();
+    const bool want_hdr = want.transfer == PL_COLOR_TRC_PQ;
+    const bool have_hdr = target.color.transfer == PL_COLOR_TRC_PQ;
+    if (want_hdr && !have_hdr) {
+        static bool warned = false;
+        if (!warned)
+            KLOGW("engine", "the display path did not accept HDR10; sending SDR BT.2020 instead");
+        warned = true;
+        target.color = want;
+        target.color.transfer = PL_COLOR_TRC_BT_1886;
+        return;
+    }
+    target.color = want;
+}
+
+// Keys / remote from the output window.
+void Engine::handle_actions()
+{
+    for (const std::string &a : sink_->take_actions()) {
+        if (a == "pause") {
+            pause_req_ = !pause_req_.load();
+        } else if (a.rfind("seek:", 0) == 0) {
+            seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
+            seek_req_ = true;
+        } else if (a == "stop") {
+            std::lock_guard<std::mutex> lk(settings_m_);
+            pending_.input.source = "idle";
+            settings_version_++;
+        }
+        KLOGD("engine", "action %s", a.c_str());
+    }
+}
+
+void Engine::show_black()
+{
+    pl_frame target{};
+    if (sink_->begin(&target)) {
+        pl_frame_clear_rgba(ctx_->gpu(), &target, (const float[4]){0, 0, 0, 1});
+        sink_->present();
+    }
+}
+
+void Engine::apply_transport()
+{
+    // Pause / resume.
+    bool want = pause_req_.load();
+    if (want != paused_.load()) {
+        paused_ = want;
+        frozen_ = want;
+        source_->set_paused(want);
+        if (want)
+            clock_.pause(now());
+        else
+            clock_.resume(now());
+        KLOGI("engine", "%s", want ? "paused" : "playing");
+    }
+    // Seek: drop everything in flight and start again at the target.
+    if (seek_req_.exchange(false) && source_->can_seek()) {
+        double to = seek_to_.load();
+        KLOGI("engine", "seek to %.2f s", to);
+        pl_gpu gpu = ctx_->gpu();
+        pl_gpu_finish(gpu);
+        while (!recs_.empty()) {
+            recycle(recs_.front()->working);
+            recs_.front()->gpu_flow.destroy(gpu);
+            recs_.pop_front();
+        }
+        {
+            std::lock_guard<std::mutex> lk(flow_m_);
+            flow_jobs_.clear();
+            flow_done_.clear();
+        }
+        source_->seek(to);
+        tracker_.reset();
+        eof_ = false;
+        ended_ = false;
+        first_present_ = true;
+        last_shown_ = -1;
+        position_ = to;
+    }
+}
+
+int Engine::run()
+{
+    while (!stop_) {
+        apply_settings_if_changed();
+        if (reopen_ || (!source_ && settings_.input.source != "idle")) {
+            restart_source();
+            ended_ = false;
+            idle_shown_ = false;
+            if (source_)
+                sink_->set_active(true);
+        }
+        handle_actions();
+        if (!source_) {
+            // Idle: black screen (a window hides, so Kodi is visible), wait for an input.
+            if (!idle_shown_ && sink_->realtime()) {
+                show_black();
+                sink_->set_active(false);
+            }
+            idle_shown_ = true;
+            if (!sink_->realtime())
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
+        }
+        apply_transport();
+        if (present_one())
+            continue;
+        if (!sink_->realtime() || (settings_.output.max_frames > 0 &&
+                                   counters_.presented >= settings_.output.max_frames))
+            break; // file outputs: done
+        // On a display the box keeps running: loop the file, or wait for a new input.
+        if (settings_.input.loop && settings_.input.source == "file") {
+            reopen_ = true;
+        } else {
+            KLOGI("engine", "end of input; waiting for a new one");
+            ended_ = true;
+            while (!stop_ && !reopen_ && !seek_req_) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                handle_actions();
+                apply_settings_if_changed();
+            }
+            ended_ = false;
+        }
+    }
+    pl_gpu_finish(ctx_->gpu());
+    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld dropped",
+          (long long)counters_.presented, (long long)counters_.synthesized,
+          (long long)counters_.flow_late, (long long)counters_.dropped);
+    return counters_.render_errors > 0 ? 2 : 0;
+}
+
+// ---- debug ----------------------------------------------------------------------
+
+void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
+{
+    // Copy into a host-readable float texture without any conversion.
+    pl_tex rb = ctx_->create_tex(w, h, ctx_->fmt_readback(), false, true, false);
+    bool ok = false;
+    if (rb) {
+        WorkingFrame src{tex, w, h};
+        pl_frame a = working_pl_frame(src), b = working_pl_frame({rb, w, h});
+        a.color = b.color = pl_color_space{PL_COLOR_PRIM_BT_2020, PL_COLOR_TRC_PQ};
+        pl_render_params rp = pl_render_default_params;
+        rp.dither_params = nullptr;
+        rp.deband_params = nullptr;
+        std::vector<float> rgba(size_t(w) * h * 4);
+        if (pl_render_image(ctx_->renderer(), &a, &b, &rp) && tex_download(ctx_->gpu(), rb, rgba.data())) {
+            std::vector<float> rgb(size_t(w) * h * 3);
+            for (size_t i = 0; i < size_t(w) * h; i++)
+                for (int c = 0; c < 3; c++)
+                    rgb[i * 3 + c] = rgba[i * 4 + c];
+            ok = write_pfm(tap_path_, w, h, rgb);
+        }
+        pl_tex_destroy(ctx_->gpu(), &rb);
+    }
+    KLOGI("debug", "tap %s (%dx%d) -> %s: %s", stage.c_str(), w, h, tap_path_.c_str(), ok ? "ok" : "failed");
+    tap_pending_ = false;
+}
+
+void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
+                         const char *fallback)
+{
+    json j = {{"out", counters_.presented},
+              {"time", now()},
+              {"a", st.a},
+              {"b", st.b},
+              {"t", st.t},
+              {"synth", synth},
+              {"flow", flow_used},
+              {"peak", d.frame_peak_nits},
+              {"target", d.target_peak_nits},
+              {"cut", d.scene_cut},
+              {"ms", {{"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
+                      {"frame", times_.frame}, {"flow", times_.flow}}}};
+    if (fallback)
+        j["fallback"] = fallback;
+    std::fprintf(trace_, "%s\n", j.dump().c_str());
+}
+
+json Engine::status_json()
+{
+    std::lock_guard<std::mutex> lk(status_m_);
+    const auto m = sink_ ? sink_->mode() : DisplayMode{};
+    auto cs = clock_.status();
+    json hist = json::array();
+    for (auto v : last_stats_.hist)
+        hist.push_back(v);
+    return {
+        {"source", {{"description", src_info_.description}, {"width", src_info_.width},
+                    {"height", src_info_.height}, {"fps", src_info_.fps}, {"hdr", src_info_.hdr},
+                    {"audio", src_info_.has_audio}, {"live", src_info_.live}}},
+        {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
+                    {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
+        {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
+        {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
+                      {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
+                      {"dropped", counters_.dropped}, {"scene_cuts", counters_.scene_cuts},
+                      {"render_errors", counters_.render_errors}}},
+        {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
+                  {"target_peak_nits", last_tone_.target_peak_nits},
+                  {"avg_pq", last_tone_.avg_pq}, {"scene_cut", last_tone_.scene_cut}}},
+        {"aspect", {{"top", last_area_.top}, {"bottom", last_area_.bottom}, {"left", last_area_.left},
+                    {"right", last_area_.right},
+                    {"ratio", last_area_.aspect(src_info_.height ? float(src_info_.width) / src_info_.height : 1.78f)},
+                    {"subtitles", last_area_.has_subtitles}}},
+        {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
+        {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
+                        {"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
+                        {"frame", times_.frame}}},
+        {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
+                    {"lut", bypass_.lut}}},
+        {"frozen", frozen_.load()},
+        {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
+                      {"position", position_.load()},
+                      {"duration", source_ ? source_->duration() : 0.0},
+                      {"can_seek", source_ && source_->can_seek()},
+                      {"path", source_ && open_input_.source == "file" ? open_input_.path : std::string()}}},
+        {"histogram", hist},
+    };
+}
+
+// Data for the UI's graphs: tone curve, waveform and a small preview picture.
+json Engine::scopes_json(int pw)
+{
+    AnalysisImage img;
+    ToneDecision tone;
+    Settings s;
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        img = last_img_;
+        tone = last_tone_;
+    }
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        s = settings_;
+    }
+    json out = {{"ok", true}};
+
+    // Tone curve: 64 log-spaced points from 0.01 nits to 10000 nits.
+    std::vector<float> xs;
+    for (int i = 0; i < 64; i++)
+        xs.push_back(0.01f * std::pow(1e6f, i / 63.0f));
+    float target = tone.target_peak_nits > 0 ? tone.target_peak_nits : 1000.0f;
+    auto ys = Pipeline::sample_curve(s, target, xs);
+    out["curve"] = {{"in_nits", xs}, {"out_nits", ys}, {"target_peak_nits", target},
+                    {"display_peak_nits", s.display.peak_nits}};
+
+    if (img.width <= 0)
+        return out;
+
+    // Waveform: per column, how many pixels sit at each PQ level (max of R,G,B).
+    const int WC = 128, WL = 64;
+    std::vector<uint32_t> wf(size_t(WC) * WL, 0);
+    for (int y = 0; y < img.height; y++)
+        for (int x = 0; x < img.width; x++) {
+            const float *p = img.px(x, y);
+            float m = std::clamp(std::max({p[0], p[1], p[2]}), 0.0f, 1.0f);
+            int c = x * WC / img.width, l = std::min(int(m * WL), WL - 1);
+            wf[size_t(l) * WC + c]++;
+        }
+    uint32_t mx = 1;
+    for (auto v : wf) mx = std::max(mx, v);
+    std::vector<int> wf8(wf.size());
+    for (size_t i = 0; i < wf.size(); i++)
+        wf8[i] = wf[i] ? std::max(1, int(std::lround(255.0 * std::sqrt(double(wf[i]) / mx)))) : 0;
+    out["waveform"] = {{"columns", WC}, {"levels", WL}, {"pq", true}, {"data", wf8}};
+
+    // Preview: PQ -> nits -> a simple display rendering for the browser (sRGB).
+    const int ph = std::max(2, pw * img.height / img.width);
+    std::vector<int> rgb(size_t(pw) * ph * 3);
+    const float white = std::max(tone.target_peak_nits, 100.0f);
+    for (int y = 0; y < ph; y++)
+        for (int x = 0; x < pw; x++) {
+            const float *p = img.px(x * img.width / pw, y * img.height / ph);
+            float lin[3];
+            for (int c = 0; c < 3; c++) {
+                float n = nits_from_pq(p[c]) / white;
+                lin[c] = n / (1.0f + n) * 2.0f; // soft roll-off, white near 1
+            }
+            // BT.2020 -> BT.709 primaries.
+            float r = 1.6605f * lin[0] - 0.5876f * lin[1] - 0.0728f * lin[2];
+            float g = -0.1246f * lin[0] + 1.1329f * lin[1] - 0.0083f * lin[2];
+            float b = -0.0182f * lin[0] - 0.1006f * lin[1] + 1.1187f * lin[2];
+            float v[3] = {r, g, b};
+            for (int c = 0; c < 3; c++)
+                rgb[(size_t(y) * pw + x) * 3 + c] =
+                    int(std::lround(255.0f * std::pow(std::clamp(v[c], 0.0f, 1.0f), 1.0f / 2.2f)));
+        }
+    out["preview"] = {{"width", pw}, {"height", ph}, {"rgb", rgb}};
+    return out;
+}
+
+json Engine::handle(const json &req)
+{
+    const std::string cmd = req.value("cmd", "");
+    if (cmd == "status")
+        return {{"ok", true}, {"status", status_json()}};
+    if (cmd == "get_settings") {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        return {{"ok", true}, {"settings", pending_}};
+    }
+    if (cmd == "scopes")
+        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384));
+    if (cmd == "schema")
+        return {{"ok", true}, {"schema", settings_schema()}};
+    if (cmd == "set_settings") {
+        if (!req.contains("patch") || !req["patch"].is_object())
+            return {{"ok", false}, {"error", "missing patch object"}};
+        std::lock_guard<std::mutex> lk(settings_m_);
+        pending_ = merge_settings(pending_, req["patch"]);
+        settings_version_++;
+        return {{"ok", true}, {"settings", pending_}};
+    }
+    if (cmd == "save") {
+        std::string err;
+        std::lock_guard<std::mutex> lk(settings_m_);
+        if (opt_.config_path.empty() || !save_settings(opt_.config_path, pending_, &err))
+            return {{"ok", false}, {"error", err.empty() ? "no config path" : err}};
+        return {{"ok", true}};
+    }
+    if (cmd == "timings") {
+        auto s = status_json();
+        return {{"ok", true}, {"timings_ms", s["timings_ms"]}, {"counters", s["counters"]}};
+    }
+    if (cmd == "bypass") {
+        {
+            std::lock_guard<std::mutex> lk(status_m_);
+            bypass_.tonemap = req.value("tonemap", bypass_.tonemap);
+            bypass_.interp = req.value("interp", bypass_.interp);
+            bypass_.warp = req.value("warp", bypass_.warp);
+            bypass_.lut = req.value("lut", bypass_.lut);
+        }
+        settings_version_++;
+        return {{"ok", true}};
+    }
+    if (cmd == "trace") {
+        std::string path = req.value("path", "");
+        std::lock_guard<std::mutex> lk(status_m_);
+        if (trace_) {
+            std::fclose(trace_);
+            trace_ = nullptr;
+        }
+        if (!path.empty()) {
+            trace_ = std::fopen(path.c_str(), "w");
+            if (!trace_)
+                return {{"ok", false}, {"error", "cannot write " + path}};
+        }
+        return {{"ok", true}, {"tracing", trace_ != nullptr}};
+    }
+    if (cmd == "tap") {
+        std::string stage = req.value("stage", "final");
+        if (stage != "working" && stage != "synth" && stage != "flow" && stage != "final")
+            return {{"ok", false}, {"error", "stage must be working, synth, flow or final"}};
+        tap_stage_ = stage;
+        tap_path_ = req.value("path", "/tmp/kestrel-" + stage + ".pfm");
+        tap_pending_ = true;
+        return {{"ok", true}, {"path", tap_path_}};
+    }
+    if (cmd == "freeze") {
+        frozen_ = req.value("on", true);
+        source_->set_paused(frozen_);
+        return {{"ok", true}, {"frozen", frozen_.load()}};
+    }
+    if (cmd == "step") {
+        step_requests_ += std::max(1, req.value("n", 1));
+        return {{"ok", true}};
+    }
+    if (cmd == "pause") {
+        pause_req_ = req.value("on", !pause_req_.load());
+        return {{"ok", true}, {"paused", pause_req_.load()}};
+    }
+    if (cmd == "seek") {
+        double to = req.contains("to") ? req["to"].get<double>() : position_.load() + req.value("by", 0.0);
+        seek_to_ = std::max(0.0, to);
+        seek_req_ = true;
+        return {{"ok", true}, {"to", seek_to_.load()}};
+    }
+    if (cmd == "stop") {
+        stop_ = true;
+        return {{"ok", true}};
+    }
+    return {{"ok", false}, {"error", "unknown command '" + cmd + "'"}};
+}
+
+} // namespace kestrel

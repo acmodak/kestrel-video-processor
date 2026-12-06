@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Kestrel installer for Debian / Ubuntu (x86-64, Nvidia GPU).
+#
+#   sudo scripts/install.sh                      # build, test, install, start services
+#   sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include
+#   sudo scripts/install.sh --tensorrt /opt/TensorRT-10.x
+#   scripts/install.sh --build-only              # just build and test, no root needed
+#
+# Options:
+#   --decklink DIR   enable capture (DIR = the DeckLink SDK's Linux/include)
+#   --tensorrt DIR   enable RIFE on TensorRT (DIR = TensorRT prefix with include/ and lib/)
+#   --prefix DIR     install prefix (default /usr/local)
+#   --no-service     install files but do not create the user or start services
+#   --keep-desktop   do not stop the display manager (direct output needs it stopped)
+#   --build-only     build and test only
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PREFIX=/usr/local
+DECKLINK=""
+TENSORRT=""
+SERVICE=1
+KEEP_DESKTOP=0
+BUILD_ONLY=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --decklink) DECKLINK="$2"; shift 2 ;;
+        --tensorrt) TENSORRT="$2"; shift 2 ;;
+        --prefix) PREFIX="$2"; shift 2 ;;
+        --no-service) SERVICE=0; shift ;;
+        --keep-desktop) KEEP_DESKTOP=1; shift ;;
+        --build-only) BUILD_ONLY=1; shift ;;
+        -h|--help) sed -n '3,20p' "$0"; exit 0 ;;
+        *) echo "unknown option $1" >&2; exit 1 ;;
+    esac
+done
+
+say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;33m!! %s\033[0m\n' "$*"; }
+SUDO=""
+if [[ $EUID -ne 0 ]]; then
+    if [[ $BUILD_ONLY -eq 0 ]]; then echo "run with sudo (or use --build-only)" >&2; exit 1; fi
+    command -v sudo >/dev/null && SUDO=sudo
+fi
+
+say "Installing build dependencies"
+PKGS=(build-essential cmake ninja-build pkg-config libplacebo-dev libvulkan-dev vulkan-tools
+      libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libasound2-dev
+      nlohmann-json3-dev libx11-dev libxrandr-dev python3 ffmpeg)
+if command -v apt-get >/dev/null; then
+    $SUDO apt-get update -qq
+    $SUDO apt-get install -y -qq "${PKGS[@]}"
+else
+    warn "not a Debian/Ubuntu system: install these yourself: ${PKGS[*]}"
+fi
+PLV=$(pkg-config --modversion libplacebo 2>/dev/null || echo 0)
+if [[ "$(printf '%s\n6.338\n' "$PLV" | sort -V | head -1)" != "6.338" ]]; then
+    echo "libplacebo $PLV is too old (need 6.338 or newer: Ubuntu 24.04 / Debian 13)" >&2
+    exit 1
+fi
+
+say "Checking the GPU"
+if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+    nvidia-smi -L
+else
+    warn "no Nvidia driver found. Install it (e.g. 'sudo ubuntu-drivers install') and reboot."
+fi
+if command -v vulkaninfo >/dev/null; then
+    vulkaninfo --summary 2>/dev/null | grep -E "deviceName" || warn "Vulkan has no devices"
+fi
+
+say "Building"
+CMAKE_ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
+if [[ -n "$DECKLINK" ]]; then
+    [[ -f "$DECKLINK/DeckLinkAPI.h" ]] || { echo "no DeckLinkAPI.h in $DECKLINK" >&2; exit 1; }
+    CMAKE_ARGS+=(-DKESTREL_WITH_DECKLINK=ON -DDECKLINK_SDK_DIR="$DECKLINK")
+fi
+if [[ -n "$TENSORRT" ]]; then
+    CMAKE_ARGS+=(-DKESTREL_WITH_TENSORRT=ON -DTENSORRT_DIR="$TENSORRT")
+fi
+cmake -S "$ROOT" -B "$ROOT/build" "${CMAKE_ARGS[@]}"
+ninja -C "$ROOT/build"
+
+say "Testing"
+"$ROOT/build/kestrel_tests"
+(cd "$ROOT/ui" && python3 -m unittest discover -q tests)
+"$ROOT/build/kestreld" -c '' --socket '' -i testpattern -o null -n 3 \
+    -s '{"display":{"width":640,"height":360}}' >/dev/null 2>&1 \
+    && echo "pipeline smoke test: ok" || warn "pipeline smoke test failed (is a Vulkan GPU available?)"
+
+if [[ $BUILD_ONLY -eq 1 ]]; then
+    say "Built: $ROOT/build/kestreld"
+    exit 0
+fi
+
+say "Installing to $PREFIX"
+install -Dm755 "$ROOT/build/kestreld" "$PREFIX/bin/kestreld"
+install -Dm755 "$ROOT/packaging/kestrel-play" "$PREFIX/bin/kestrel-play"
+install -d /etc/kestrel /opt/kestrel /var/lib/kestrel/profiles
+if [[ -f /etc/kestrel/kestrel.json ]]; then
+    echo "keeping existing /etc/kestrel/kestrel.json"
+else
+    install -m644 "$ROOT/config/kestrel.json" /etc/kestrel/kestrel.json
+fi
+rm -rf /opt/kestrel/ui && cp -r "$ROOT/ui" /opt/kestrel/ui
+sed "s#/usr/local/bin/kestreld#$PREFIX/bin/kestreld#" "$ROOT/packaging/kestreld.service" \
+    > /etc/systemd/system/kestreld.service
+install -m644 "$ROOT/packaging/kestrel-ui.service" /etc/systemd/system/kestrel-ui.service
+
+if [[ $SERVICE -eq 1 ]]; then
+    say "Creating the service user and starting Kestrel"
+    id kestrel >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -G video,render,audio kestrel
+    chown -R kestrel:kestrel /var/lib/kestrel /etc/kestrel
+    if [[ $KEEP_DESKTOP -eq 0 ]] && systemctl is-active --quiet display-manager 2>/dev/null; then
+        warn "stopping the desktop so Kestrel can drive the display directly (undo: systemctl enable --now display-manager)"
+        systemctl disable --now display-manager || true
+    fi
+    systemctl daemon-reload
+    systemctl enable --now kestreld kestrel-ui
+    sleep 2
+    systemctl --no-pager --lines=5 status kestreld || true
+    IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+    say "Done. Open http://${IP:-<this-box>}:8080/"
+    echo "Kodi: copy packaging/kodi/playercorefactory.xml to ~/.kodi/userdata/ (see docs/kodi.md)"
+else
+    systemctl daemon-reload 2>/dev/null || true
+    say "Installed. Start with: systemctl enable --now kestreld kestrel-ui"
+fi

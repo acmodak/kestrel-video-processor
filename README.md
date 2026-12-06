@@ -1,9 +1,69 @@
 # Kestrel
 
-An open-source, real-time HDR video processor for Linux x86 with an Nvidia GPU:
-frame-by-frame dynamic tone mapping, aspect-ratio handling (NLS, masking, CIW),
-geometry correction, 3D LUT calibration and motion interpolation up to 4K120.
+An open-source, real-time HDR video processor and player for Linux x86 with an
+Nvidia GPU. Two inputs: films played on the box (launched from Kodi or the web
+UI), and HDMI sources through a Blackmagic DeckLink capture card. Everything is
+processed on the GPU and sent straight to the projector or TV.
 
-Licensed under the GNU GPL v3 or later (see `LICENSE`).
+- **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
+  scene cut's first frame and makes room for highlights before they appear.
+- **Picture shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
+  stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
+  the bars kept in view.
+- **Geometry:** 8-point keystone and barrel / pincushion correction.
+- **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
+  reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
+  built at full resolution on the GPU, with scene-cut and confidence fallbacks.
+- **Calibration:** 3D LUTs (.cube), display gamut mapping, SDR / HDR10 output.
+- **Software genlock** for capture: follows the source clock, absorbs drift.
+- **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
+  trace, bypass switches, freeze/step, timings).
 
-Development happens on branches; see the open pull requests.
+Free software, non-commercial: **GNU GPL v3 or later** (`LICENSE`), with an
+additional permission to link with the DeckLink SDK, CUDA, TensorRT and the
+NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
+
+![Kestrel web UI](docs/img/ui.png)
+
+## Status
+
+| Part | State |
+|---|---|
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, keystone, cadence, clock lock | done, 34 unit tests |
+| GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
+| File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
+| Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
+| Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
+| Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
+| Control socket, debug API, web UI (Python), profiles | done, 7 UI tests |
+| DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
+| RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
+| Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
+| Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
+| Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
+| Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
+
+## Quick start
+
+```sh
+sudo apt install build-essential cmake ninja-build pkg-config libplacebo-dev \
+     libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
+     nlohmann-json3-dev
+cmake -S . -B build -G Ninja && ninja -C build
+build/kestrel_tests
+
+# Test pattern -> file, with interpolation to 120 Hz:
+build/kestreld -c '' -i testpattern -o y4m:/tmp/out.y4m -n 60 \
+    -s '{"interp":{"enabled":true,"target_hz":120}}'
+
+# Play a file on the display (console, no desktop running):
+build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
+
+# Web UI on http://<box>:8080/
+cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
+```
+
+More: [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+[architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
+[interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
+[capture](docs/capture.md)

@@ -1,0 +1,99 @@
+# Architecture
+
+## Processes
+
+```
+browser / phone ──HTTP──► kestrel-ui (Python) ──Unix socket, JSON lines──► kestreld (C++)
+                                                                            │
+                         capture card / file ──► GPU pipeline ──► display ◄─┘
+```
+
+- **kestreld** does everything that touches frames, in real time. C++20,
+  libplacebo on Vulkan, FFmpeg, ALSA, DeckLink SDK, TensorRT.
+- **kestrel-ui** serves the web page and REST API and keeps profiles. If it
+  restarts, the picture keeps going.
+
+## Work split by rate
+
+At 24 → 120 Hz only 24 frames per second arrive but 120 must be shown, so work
+is split by how often it must run:
+
+| Per source frame (24/s, 41.7 ms) | Per output frame (120/s, 8.3 ms) |
+|---|---|
+| decode / capture, convert to the working format | synthesise the in-between frame |
+| measurements: histogram, bars, subtitles | tone map, gamut map |
+| look-ahead tone decisions, scene cuts | scale, deband |
+| motion estimation (once per pair) | NLS / keystone warp, masks, 3D LUT, dither, present |
+
+Heavy models (RIFE, future ML grading) belong in the left column.
+
+## Lanes
+
+```
+INGEST  (per source frame)       ANALYSIS (worker thread)
+source.read → make_working ─────► motion estimation per frame pair
+ → small copies → measure          (CPU LK | RIFE/TensorRT | Nvidia OF)
+ → bar detector, peak tracker        results attach to the frame record
+        ▼                                   │
+FRAME RECORDS (look-ahead queue) ◄──────────┘
+        ▼  frames with their tone decision are "ready"
+PRESENT (per display refresh)
+clock → cadence (A, B, t) → synthesis → render (tone map, scale, LUT)
+      → warp (NLS / keystone, masks) → present
+```
+
+Algorithms only exchange data through `FrameRecord` (`src/app/engine.hpp`). The
+present lane never waits in real-time mode: late motion falls back to the
+nearest real frame and is counted (`flow_late`); with file outputs it waits, so
+offline runs are deterministic.
+
+## Working format
+
+Every frame is converted once to RGBA16F, BT.2020 primaries, PQ. Measurements,
+motion estimation and synthesis all happen in this perceptual space; tone
+mapping to the display happens last, so each synthesised frame gets the curve
+of its moment.
+
+## Tone mapping
+
+`PeakTracker` (`src/analysis/peak_tracker.cpp`) sees `lookahead` frames ahead:
+
+- scene changes are detected on the incoming side and the state resets on the
+  cut's first frame;
+- within a scene, the target ramps up before a brighter frame arrives (instant
+  attack, slow release), so highlights are never clipped while the curve catches up;
+- the next scene never influences the current one.
+
+The chosen peak is handed to libplacebo as the frame's HDR metadata; libplacebo
+applies the selected curve, contrast recovery and gamut mapping.
+
+## Picture shape
+
+`compute_placement` (`src/geometry/placement.cpp`) splits the job in two: a linear
+crop → rectangle done by libplacebo's high-quality scalers, and a residual warp
+(NLS, keystone, barrel) applied by a bicubic shader to the already-scaled
+picture. When nothing needs warping, that pass is skipped.
+
+## Clocks
+
+`ClockSync` (`src/interp/clock_sync.cpp`) maps each refresh to a source time:
+virtual (file outputs), audio (file playback), wall, or live (capture). Live
+mode follows the source's crystal (software genlock); drift becomes a slow,
+continuous shift of the interpolation phase.
+
+## Control protocol
+
+One JSON object per line on `/run/kestrel/kestreld.sock`:
+
+| cmd | arguments | result |
+|---|---|---|
+| `status` | | signal, clock, counters, tone, aspect, timings, histogram |
+| `scopes` | `preview_width` | tone curve, waveform, preview picture |
+| `get_settings` / `schema` | | settings / ranges and choices |
+| `set_settings` | `patch` (partial settings) | applied at the next frame |
+| `save` | | write the config file |
+| `bypass` | `tonemap`, `interp`, `warp`, `lut` (bools) | |
+| `trace` | `path` (empty stops) | one JSON line per output frame |
+| `tap` | `stage`: working, flow, synth, final; `path` | PFM file |
+| `freeze` / `step` | `on` / `n` | hold and step the picture |
+| `stop` | | |

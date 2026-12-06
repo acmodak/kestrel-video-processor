@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blackmagic DeckLink capture (HDMI in), built with -DKESTREL_WITH_DECKLINK=ON
+// against the Desktop Video SDK (12.x or later; DECKLINK_SDK_DIR = its Linux/include).
+//
+// STATUS: written against the SDK documentation, not yet compiled or run here
+// (the SDK cannot be downloaded in the build environment). Expect small fixes
+// on the first build with the real SDK.
+//
+// - Input format detection: the card follows the source's resolution / rate and
+//   switches between YUV 4:2:2 10-bit and RGB 4:4:4 12-bit.
+// - HDR10 metadata (EOTF, mastering luminance) comes from the frame metadata.
+// - Hardware reference timestamps feed the engine's clock lock.
+// - Frames are unpacked on the CPU into planar 16-bit and uploaded; a GPU
+//   unpack (compute shader on the raw v210/R12L buffer) is a later optimisation.
+#include "core/log.hpp"
+#include "io/source.hpp"
+
+#include <DeckLinkAPI.h>
+#include <libplacebo/utils/upload.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <vector>
+
+namespace kestrel {
+
+namespace {
+
+struct CapturedFrame {
+    int w = 0, h = 0;
+    bool rgb = false;          // true: 12-bit RGB 4:4:4, false: 10-bit YCbCr 4:2:2
+    bool hdr = false;          // PQ transfer signalled
+    float max_luma = 1000, min_luma = 0.005f;
+    double pts = 0;            // seconds (hardware reference clock)
+    std::vector<uint16_t> planes[3];
+};
+
+// v210: 6 pixels in 4 little-endian 32-bit words (Cb Y Cr / Y Cb Y / Cr Y Cb / Y Cr Y).
+void unpack_v210(const uint8_t *src, int w, int h, long stride, CapturedFrame &f)
+{
+    f.planes[0].resize(size_t(w) * h);
+    f.planes[1].resize(size_t(w / 2) * h);
+    f.planes[2].resize(size_t(w / 2) * h);
+    for (int y = 0; y < h; y++) {
+        const uint32_t *p = reinterpret_cast<const uint32_t *>(src + y * stride);
+        uint16_t *Y = &f.planes[0][size_t(y) * w], *U = &f.planes[1][size_t(y) * (w / 2)],
+                 *V = &f.planes[2][size_t(y) * (w / 2)];
+        for (int x = 0; x + 5 < w; x += 6, p += 4) {
+            auto s = [](uint32_t v, int i) { return uint16_t(((v >> (10 * i)) & 0x3FF) << 6); };
+            U[x / 2] = s(p[0], 0); Y[x] = s(p[0], 1); V[x / 2] = s(p[0], 2);
+            Y[x + 1] = s(p[1], 0); U[x / 2 + 1] = s(p[1], 1); Y[x + 2] = s(p[1], 2);
+            V[x / 2 + 1] = s(p[2], 0); Y[x + 3] = s(p[2], 1); U[x / 2 + 2] = s(p[2], 2);
+            Y[x + 4] = s(p[3], 0); V[x / 2 + 2] = s(p[3], 1); Y[x + 5] = s(p[3], 2);
+        }
+    }
+}
+
+// R12L: 8 pixels in 36 bytes, little-endian 12-bit components.
+void unpack_r12l(const uint8_t *src, int w, int h, long stride, CapturedFrame &f)
+{
+    for (auto &p : f.planes)
+        p.resize(size_t(w) * h);
+    for (int y = 0; y < h; y++) {
+        const uint32_t *p = reinterpret_cast<const uint32_t *>(src + y * stride);
+        for (int x = 0; x + 7 < w; x += 8, p += 9) {
+            // 96-bit groups: read 24 components of 12 bits from 9 words.
+            uint64_t bits = 0;
+            int have = 0, wi = 0;
+            for (int c = 0; c < 24; c++) {
+                if (have < 12) {
+                    bits |= uint64_t(p[wi++]) << have;
+                    have += 32;
+                }
+                uint16_t v = uint16_t((bits & 0xFFF) << 4);
+                bits >>= 12;
+                have -= 12;
+                f.planes[c % 3][size_t(y) * w + x + c / 3] = v;
+            }
+        }
+    }
+}
+
+class DeckLinkFrame final : public SourceFrame {
+public:
+    explicit DeckLinkFrame(std::unique_ptr<CapturedFrame> f) : f_(std::move(f)) {}
+    bool map(pl_gpu gpu, pl_frame *out) override
+    {
+        *out = {};
+        const int cw = f_->rgb ? f_->w : f_->w / 2;
+        for (int i = 0; i < 3; i++) {
+            pl_plane_data pd{};
+            pd.type = PL_FMT_UNORM;
+            pd.width = i == 0 ? f_->w : cw;
+            pd.height = f_->h;
+            pd.pixel_stride = 2;
+            pd.component_size[0] = 16;
+            pd.component_map[0] = f_->rgb ? i : i; // R,G,B or Y,Cb,Cr
+            pd.pixels = f_->planes[i].data();
+            if (!pl_upload_plane(gpu, &out->planes[i], &tex_[i], &pd))
+                return false;
+        }
+        out->num_planes = 3;
+        if (f_->rgb) {
+            out->repr = pl_color_repr_rgb;
+        } else {
+            out->repr.sys = PL_COLOR_SYSTEM_BT_2020_NC;
+            out->repr.levels = PL_COLOR_LEVELS_LIMITED;
+            pl_frame_set_chroma_location(out, PL_CHROMA_LEFT);
+        }
+        out->color.primaries = f_->hdr || !f_->rgb ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_BT_709;
+        out->color.transfer = f_->hdr ? PL_COLOR_TRC_PQ : PL_COLOR_TRC_BT_1886;
+        if (!f_->hdr && f_->h <= 1080 && !f_->rgb) {
+            out->repr.sys = PL_COLOR_SYSTEM_BT_709;
+            out->color.primaries = PL_COLOR_PRIM_BT_709;
+        }
+        out->color.hdr.max_luma = f_->max_luma;
+        out->color.hdr.min_luma = f_->min_luma;
+        out->crop = {0, 0, float(f_->w), float(f_->h)};
+        return true;
+    }
+    void unmap(pl_gpu gpu, pl_frame *) override
+    {
+        for (auto &t : tex_)
+            pl_tex_destroy(gpu, &t);
+    }
+
+private:
+    std::unique_ptr<CapturedFrame> f_;
+    pl_tex tex_[3] = {};
+};
+
+class DeckLinkSource final : public VideoSource, public IDeckLinkInputCallback {
+public:
+    explicit DeckLinkSource(int index) : index_(index) {}
+    ~DeckLinkSource() override
+    {
+        if (input_) {
+            input_->StopStreams();
+            input_->DisableVideoInput();
+            input_->SetCallback(nullptr);
+            input_->Release();
+        }
+        if (card_)
+            card_->Release();
+    }
+
+    bool open() override
+    {
+        IDeckLinkIterator *it = CreateDeckLinkIteratorInstance();
+        if (!it) {
+            KLOGE("decklink", "Desktop Video driver not installed");
+            return false;
+        }
+        IDeckLink *d = nullptr;
+        for (int i = 0; it->Next(&d) == S_OK; i++) {
+            if (i == index_) { card_ = d; break; }
+            d->Release();
+        }
+        it->Release();
+        if (!card_ || card_->QueryInterface(IID_IDeckLinkInput, (void **)&input_) != S_OK) {
+            KLOGE("decklink", "no DeckLink input %d", index_);
+            return false;
+        }
+        input_->SetCallback(this);
+        // Start with 2160p23.98 YUV; format detection switches to whatever arrives.
+        if (input_->EnableVideoInput(bmdMode4K2160p2398, bmdFormat10BitYUV,
+                                     bmdVideoInputEnableFormatDetection) != S_OK ||
+            input_->StartStreams() != S_OK) {
+            KLOGE("decklink", "cannot start capture");
+            return false;
+        }
+        info_.live = true;
+        info_.width = 3840;
+        info_.height = 2160;
+        info_.fps = 24000.0 / 1001;
+        info_.description = "DeckLink input " + std::to_string(index_);
+        return true;
+    }
+
+    SourceInfo info() const override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        return info_;
+    }
+
+    std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
+    {
+        *eof = false;
+        std::unique_lock<std::mutex> lk(m_);
+        cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return !q_.empty(); });
+        if (q_.empty())
+            return nullptr;
+        auto f = std::move(q_.front());
+        q_.pop_front();
+        const double pts = f->pts;
+        const bool hdr = f->hdr;
+        auto out = std::make_unique<DeckLinkFrame>(std::move(f));
+        out->index = next_index_++;
+        out->pts = pts;
+        out->hdr = hdr;
+        return out;
+    }
+
+    // ---- IDeckLinkInputCallback -----------------------------------------------------
+    HRESULT VideoInputFormatChanged(BMDVideoInputFormatChangedEvents, IDeckLinkDisplayMode *mode,
+                                    BMDDetectedVideoInputFormatFlags flags) override
+    {
+        BMDPixelFormat pf = (flags & bmdDetectedVideoInputRGB444) ? bmdFormat12BitRGBLE : bmdFormat10BitYUV;
+        input_->PauseStreams();
+        input_->EnableVideoInput(mode->GetDisplayMode(), pf, bmdVideoInputEnableFormatDetection);
+        input_->FlushStreams();
+        input_->StartStreams();
+        BMDTimeValue dur;
+        BMDTimeScale scale;
+        mode->GetFrameRate(&dur, &scale);
+        std::lock_guard<std::mutex> lk(m_);
+        info_.width = int(mode->GetWidth());
+        info_.height = int(mode->GetHeight());
+        info_.fps = double(scale) / double(dur);
+        KLOGI("decklink", "input %dx%d @ %.3f, %s", info_.width, info_.height, info_.fps,
+              pf == bmdFormat12BitRGBLE ? "RGB 12-bit" : "YCbCr 4:2:2 10-bit");
+        return S_OK;
+    }
+
+    HRESULT VideoInputFrameArrived(IDeckLinkVideoInputFrame *frame, IDeckLinkAudioInputPacket *) override
+    {
+        if (!frame || (frame->GetFlags() & bmdFrameHasNoInputSource))
+            return S_OK;
+        auto f = std::make_unique<CapturedFrame>();
+        f->w = int(frame->GetWidth());
+        f->h = int(frame->GetHeight());
+        f->rgb = frame->GetPixelFormat() == bmdFormat12BitRGBLE;
+
+        BMDTimeValue t = 0, dur = 0;
+        if (frame->GetHardwareReferenceTimestamp(1000000, &t, &dur) == S_OK)
+            f->pts = double(t) / 1e6;
+
+        IDeckLinkVideoFrameMetadataExtensions *meta = nullptr;
+        if (frame->QueryInterface(IID_IDeckLinkVideoFrameMetadataExtensions, (void **)&meta) == S_OK) {
+            int64_t eotf = 0;
+            double v = 0;
+            if (meta->GetInt(bmdDeckLinkFrameMetadataHDRElectroOpticalTransferFunc, &eotf) == S_OK)
+                f->hdr = eotf == 2; // SMPTE ST 2084
+            if (meta->GetFloat(bmdDeckLinkFrameMetadataHDRMaxDisplayMasteringLuminance, &v) == S_OK && v > 0)
+                f->max_luma = float(v);
+            if (meta->GetFloat(bmdDeckLinkFrameMetadataHDRMinDisplayMasteringLuminance, &v) == S_OK)
+                f->min_luma = float(v);
+            meta->Release();
+        }
+
+        void *bytes = nullptr;
+#if BLACKMAGIC_DECKLINK_API_VERSION >= 0x0e030000
+        IDeckLinkVideoBuffer *buf = nullptr;
+        if (frame->QueryInterface(IID_IDeckLinkVideoBuffer, (void **)&buf) != S_OK)
+            return S_OK;
+        buf->StartAccess(bmdBufferAccessRead);
+        buf->GetBytes(&bytes);
+#else
+        frame->GetBytes(&bytes);
+#endif
+        const long stride = frame->GetRowBytes();
+        if (f->rgb)
+            unpack_r12l(static_cast<const uint8_t *>(bytes), f->w, f->h, stride, *f);
+        else
+            unpack_v210(static_cast<const uint8_t *>(bytes), f->w, f->h, stride, *f);
+#if BLACKMAGIC_DECKLINK_API_VERSION >= 0x0e030000
+        buf->EndAccess(bmdBufferAccessRead);
+        buf->Release();
+#endif
+        std::lock_guard<std::mutex> lk(m_);
+        info_.hdr = f->hdr;
+        if (q_.size() >= 8) {
+            q_.pop_front(); // the engine fell behind: keep the newest frames
+            dropped_++;
+        }
+        q_.push_back(std::move(f));
+        cv_.notify_one();
+        return S_OK;
+    }
+
+    HRESULT QueryInterface(REFIID, LPVOID *ppv) override
+    {
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG AddRef() override { return ++refs_; }
+    ULONG Release() override { return --refs_; }
+
+private:
+    int index_;
+    IDeckLink *card_ = nullptr;
+    IDeckLinkInput *input_ = nullptr;
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<std::unique_ptr<CapturedFrame>> q_;
+    SourceInfo info_;
+    int64_t next_index_ = 0;
+    int64_t dropped_ = 0;
+    std::atomic<ULONG> refs_{1};
+};
+
+} // namespace
+
+std::unique_ptr<VideoSource> make_decklink_source(int index)
+{
+    return std::make_unique<DeckLinkSource>(index);
+}
+
+} // namespace kestrel
