@@ -87,6 +87,26 @@ for panel convergence samples red and blue at shifted positions. Alignment
 patterns are generated procedurally at the picture position, so they go
 through exactly the same warp as the film.
 
+## Subtitles
+
+The file source lists audio and subtitle tracks (plus sidecar files found next
+to the film) and picks them by language (`src/subs/tracks.cpp`). Subtitle
+packets are decoded on the demux thread into a `SubtitleRenderer`
+(`src/subs/subtitles.cpp`): text events go to libass, image events keep their
+decoded bitmaps. The present lane asks for the image at the presentation time,
+laid out in output pixels inside the visible area; it is uploaded only when it
+changes and composited by the warp pass after tone mapping, encoded for the
+output (PQ or SDR gamma, at the chosen brightness, BT.709 → output primaries).
+So subtitles never affect the measured brightness, and they follow geometry
+correction.
+
+## Projector control
+
+`src/control/projector.cpp` speaks JVC's LAN protocol (Installation Mode Load)
+and Sony's SDCP (Picture Position) on a worker thread. `LensFollower` turns the
+detected content shape into a memory, waiting for the shape to settle and, in
+"film" mode, only ever widening within one film.
+
 ## Clocks
 
 `ClockSync` (`src/interp/clock_sync.cpp`) maps each refresh to a source time:

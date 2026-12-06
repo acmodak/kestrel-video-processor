@@ -64,6 +64,8 @@ class FakeEngine:
         if cmd == "scopes":
             return {"ok": True, "curve": {"in_nits": [1], "out_nits": [1]},
                     "preview": {"width": 2, "height": 1, "rgb": [255, 0, 0, 0, 255, 0]}}
+        if cmd == "projector":
+            return {"ok": True, "memory": req.get("memory", 0), "error": ""}
         if cmd in ("bypass", "trace", "tap", "freeze", "step", "save"):
             return {"ok": True}
         return {"ok": False, "error": "unknown command"}
@@ -123,6 +125,24 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("pattern", geo)
         self.assertNotIn("pattern_focus", geo)
         self.req("/api/profiles/Scope", "DELETE")
+
+    def test_projector_recall_validated_and_forwarded(self):
+        code, _ = self.req("/api/projector", "POST", {"memory": 3})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.engine.calls[-1]["cmd"], "projector")
+        self.assertEqual(self.engine.calls[-1]["memory"], 3)
+        self.assertEqual(self.req("/api/projector", "POST", {"memory": 42})[0], 400)
+        self.assertEqual(self.req("/api/projector", "POST", {"memory": "1"})[0], 400)
+
+    def test_profiles_never_keep_track_numbers(self):
+        self.req("/api/settings", "POST", {"subtitles": {"track": 4, "scale": 1.2}, "audio": {"track": 2}})
+        self.req("/api/profiles/T", "POST")
+        self.req("/api/profiles/T/load", "POST")
+        patch = self.engine.calls[-1]["patch"]
+        self.assertNotIn("track", patch["subtitles"])
+        self.assertEqual(patch["subtitles"]["scale"], 1.2)
+        self.assertNotIn("track", patch["audio"])
+        self.req("/api/profiles/T", "DELETE")
 
     def test_bad_profile_name_rejected(self):
         self.assertEqual(self.req("/api/profiles/..%2Fetc", "POST")[0], 400)

@@ -285,6 +285,8 @@ private:
         case XK_Down: case XK_Page_Down: case XF86XK_AudioPrev: return "seek:-60";
         case XK_Escape: case XK_BackSpace: case XK_x: case XK_q: case XF86XK_AudioStop: case XF86XK_Back:
             return "stop";
+        case XK_s: case XK_t: case XF86XK_Subtitle: return "subs:next";
+        case XK_a: case XF86XK_AudioCycleTrack: return "audio:next";
         default: return nullptr;
         }
     }

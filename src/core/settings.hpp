@@ -106,12 +106,40 @@ struct InputSettings {
     int decklink_device = 0;
     bool loop = false;
     std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | no
+    // Low latency for games: no look-ahead, no interpolation, shortest queue.
+    // auto: on for capture input above 30 fps.
+    std::string game_mode = "auto";      // off | on | auto
+};
+
+struct SubtitleSettings {
+    std::string mode = "auto";           // off | forced | auto | on (see subs/tracks.hpp)
+    std::string languages = "en";        // preferred, in order, e.g. "en, fr"
+    int track = -1;                      // -1: choose by mode and language; -2: off; else a track id
+    float scale = 1.0f;                  // text size
+    float nits = 80.0f;                  // brightness of white subtitles
+    std::string placement = "screen";    // picture | screen: the area subtitles are kept inside
+    float margin = 0.04f;                // gap above the bottom of that area (fraction of its height)
 };
 
 struct AudioSettings {
     std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
     bool passthrough = true;             // send DD / DD+ / DTS / TrueHD / DTS-HD as bitstream
     float delay_ms = 0;                  // lip sync: positive delays the sound
+    std::string languages;               // preferred audio languages, e.g. "en, ja" ("" = the file's default)
+    int track = -1;                      // -1: choose by language; else a track id
+};
+
+// Projector control (lens memories). See control/projector.hpp.
+struct ProjectorSettings {
+    std::string type = "none";           // none | jvc | sony
+    std::string host;                    // IP address or name
+    int port = 0;                        // 0: the maker's default (JVC 20554, Sony 53484)
+    std::string password;                // JVC network password / Sony PJ Talk community
+    std::string follow = "film";         // off | film (only widen within a film) | always
+    float hold_seconds = 5.0f;           // a new shape must last this long
+    int memory_narrow = 0;               // shapes below 1.9 (16:9, 1.85); 0 = leave the lens
+    int memory_medium = 0;               // 1.9 to 2.2 (2.00, 2.20); 0 = use memory_wide
+    int memory_wide = 0;                 // 2.2 and wider (scope)
 };
 
 struct OutputSettings {
@@ -137,6 +165,8 @@ struct Settings {
     CalibrationSettings calibration;
     InputSettings input;
     AudioSettings audio;
+    SubtitleSettings subtitles;
+    ProjectorSettings projector;
     OutputSettings output;
     ServerSettings server;
     std::string log_level = "info";

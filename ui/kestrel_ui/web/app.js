@@ -18,6 +18,7 @@ const TABS = [
     ["Masks", ["aspect.mask_top", "aspect.mask_bottom", "aspect.mask_left", "aspect.mask_right"]],
   ]},
   { id: "geometry", title: "Geometry", custom: renderGeometry },
+  { id: "projector", title: "Projector", custom: renderProjector },
   { id: "motion", title: "Motion", groups: [
     ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength"]],
     ["Motion estimation", ["interp.flow_backend", "interp.model_path", "interp.flow_width", "interp.confidence", "interp.scene_cut"]],
@@ -29,12 +30,15 @@ const TABS = [
   ]},
   { id: "audio", title: "Audio", groups: [
     ["Output", ["audio.device", "audio.passthrough", "audio.delay_ms"]],
+    ["Language", ["audio.languages"]],
   ]},
+  { id: "subs", title: "Subtitles", custom: renderSubtitles },
   { id: "cal", title: "Calibration", groups: [
     ["3D LUT", ["calibration.enabled", "calibration.lut3d_path"]],
   ]},
   { id: "input", title: "Input", groups: [
     ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
+    ["Latency", ["input.game_mode"]],
   ]},
   { id: "profiles", title: "Profiles", custom: renderProfiles },
   { id: "debug", title: "Debug", custom: renderDebug },
@@ -96,6 +100,23 @@ const LABELS = {
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],
   "audio.passthrough": ["Bitstream", "Send Dolby / DTS untouched for the receiver to decode (Atmos, DTS:X)"],
   "audio.delay_ms": ["Lip sync", "Positive values delay the sound"],
+  "projector.type": ["Projector", "JVC D-ILA (installation memories) or Sony (picture positions)"],
+  "projector.host": ["Address", "The projector's IP address on your network"],
+  "projector.port": ["Port", "0 uses the maker's default (JVC 20554, Sony 53484)"],
+  "projector.password": ["Password / community", "JVC: network password, if set (2021 and later models). Sony: PJ Talk community, SONY unless changed"],
+  "projector.follow": ["Move the lens", "Film: only to a wider shape within a film. Always: every change. Off: never"],
+  "projector.hold_seconds": ["Wait before moving", "A new shape must last this long (seconds)"],
+  "projector.memory_narrow": ["Memory for 16:9 and 1.85", "Shapes narrower than 1.9; 0 leaves the lens alone"],
+  "projector.memory_medium": ["Memory for 2.00 to 2.20", "0 uses the scope memory"],
+  "projector.memory_wide": ["Memory for scope (2.2 and wider)", "2.35, 2.39, 2.40 films"],
+  "audio.languages": ["Preferred languages", "In order, e.g. en, ja. Empty: the film's default track"],
+  "input.game_mode": ["Game mode", "No look-ahead or interpolation, lowest delay. Auto: on for capture above 30 fps"],
+  "subtitles.mode": ["Show subtitles", "Auto: only forced ones when you understand the audio, full ones when you don't"],
+  "subtitles.languages": ["Preferred languages", "In order, e.g. en, fr"],
+  "subtitles.scale": ["Size", "Relative to the size the subtitles were made with"],
+  "subtitles.nits": ["Brightness", "Nits for white text; lower is easier on the eyes in a dark room"],
+  "subtitles.placement": ["Keep inside", "The picture, or the whole screen (on a 16:9 screen, scope films then get subtitles in the bar below)"],
+  "subtitles.margin": ["Bottom gap", "Distance from the bottom of that area"],
 };
 
 // ---- state ------------------------------------------------------------------------
@@ -528,6 +549,81 @@ function geoZero() {
   drawGeo();
 }
 
+// ---- projector ----------------------------------------------------------------------
+
+function renderProjector(p) {
+  [["Connection", ["projector.type", "projector.host", "projector.port", "projector.password"]],
+   ["Lens memories", ["projector.memory_narrow", "projector.memory_medium", "projector.memory_wide", "projector.follow", "projector.hold_seconds"]]].forEach(([title, paths]) => {
+    const g = document.createElement("div");
+    g.className = "group";
+    g.innerHTML = `<h3>${title}</h3>`;
+    paths.forEach((k) => g.append(control(k)));
+    p.append(g);
+  });
+  const st = (status && status.projector) || {};
+  p.insertAdjacentHTML("beforeend", `<div class="group"><h3>Test</h3>
+    <div class="row"><div><span class="name">Recall a memory now</span><span class="help" id="pj-state">${st.error ? "Last attempt: " + st.error : st.memory ? "Last recalled: memory " + st.memory : "Nothing sent yet"}</span></div>
+      <div class="ctl">${[1, 2, 3, 4, 5].map((n) => `<button class="btn ghost" data-mem="${n}">${n}</button>`).join("")}</div></div>
+    <p class="note">JVC: memories 1–10 are the projector's Installation (lens) memories. Sony: 1 = 1.85:1, 2 = 2.35:1, 3 onwards = Custom 1, 2, 3. Save each lens setting on the projector first. Kestrel waits for the shape to settle, and in Film mode never moves the lens back to a narrower memory until the next film, so IMAX sections and studio logos don't swing it around.</p></div>`);
+  p.querySelectorAll("[data-mem]").forEach((b) => (b.onclick = async () => {
+    try {
+      await api("projector", { method: "POST", body: { memory: +b.dataset.mem } });
+      toast("Sent memory " + b.dataset.mem);
+      setTimeout(async () => {
+        const r = await api("projector", { method: "POST", body: { memory: 0 } });
+        const el = $("pj-state");
+        if (el) el.textContent = r.error ? "Last attempt: " + r.error : "Last recalled: memory " + r.memory;
+      }, 1500);
+    } catch (e) { toast(e.message); }
+  }));
+}
+
+// ---- subtitles & tracks -------------------------------------------------------------
+
+function trackLabel(t, audio) {
+  const lang = t.lang ? t.lang.toUpperCase() : "Unknown language";
+  const bits = [lang, t.codec];
+  if (audio && t.channels) bits.push(t.channels === 8 ? "7.1" : t.channels === 6 ? "5.1" : t.channels + " ch");
+  if (t.forced) bits.push("forced");
+  if (t.sdh) bits.push("SDH");
+  if (t.external) bits.push("file");
+  if (t.default) bits.push("default");
+  if (t.title) bits.push(t.title);
+  return bits.join(" · ");
+}
+let tracksSig = "";
+
+function renderSubtitles(p) {
+  const tr = (status && status.tracks) || {};
+  tracksSig = JSON.stringify(tr);
+  const playing = tr.audio !== undefined;
+  const a = settings.audio || {}, s = settings.subtitles || {};
+  const opt = (v, label, sel) => `<option value="${v}" ${sel ? "selected" : ""}>${label}</option>`;
+  const audioCur = tr.audio_current, subCur = tr.subtitle_current;
+  p.innerHTML = `<div class="group"><h3>This film</h3>
+    ${playing ? `
+    <div class="row"><div><span class="name">Audio track</span><span class="help">Now: ${(tr.audio.find((t) => t.id === audioCur) && trackLabel(tr.audio.find((t) => t.id === audioCur), true)) || "none"}</span></div>
+      <div class="ctl"><select id="trk-a">${opt(-1, "Automatic (by language)", a.track === -1)}${tr.audio.map((t) => opt(t.id, trackLabel(t, true), a.track === t.id)).join("")}</select></div></div>
+    <div class="row"><div><span class="name">Subtitle track</span><span class="help">Now: ${subCur >= 0 ? trackLabel(tr.subtitles.find((t) => t.id === subCur) || {}) : "none"}</span></div>
+      <div class="ctl"><select id="trk-s">${opt(-1, "Automatic (by language)", s.track === -1)}${opt(-2, "Off", s.track === -2)}${tr.subtitles.map((t) => opt(t.id, trackLabel(t), s.track === t.id)).join("")}</select></div></div>
+    <p class="note">Changing the audio track restarts the film from the same point (a short pause). Choices here last for this film only. On the remote: <b>S</b> or Subtitle cycles subtitles, <b>A</b> cycles audio.</p>`
+    : `<p class="note">No film is playing. Track choices appear here while one plays.</p>`}
+  </div>`;
+  if (playing) {
+    $("trk-a").onchange = (e) => change("audio.track", +e.target.value);
+    $("trk-s").onchange = (e) => change("subtitles.track", +e.target.value);
+  }
+  [["Choosing", ["subtitles.mode", "subtitles.languages"]],
+   ["Look", ["subtitles.scale", "subtitles.nits", "subtitles.placement", "subtitles.margin"]]].forEach(([title, paths]) => {
+    const g = document.createElement("div");
+    g.className = "group";
+    g.innerHTML = `<h3>${title}</h3>`;
+    paths.forEach((k) => g.append(control(k)));
+    p.append(g);
+  });
+  p.insertAdjacentHTML("beforeend", `<p class="note">Subtitles are added after the picture is measured, so they never change the tone mapping. Text subtitles (SRT, ASS, WebVTT) and image subtitles (Blu-ray, DVD, DVB) are supported, and subtitle files next to the film (Film.en.srt, Film.en.forced.srt) are found automatically.</p>`);
+}
+
 // ---- profiles & debug -----------------------------------------------------------
 
 async function refreshProfiles() {
@@ -618,6 +714,7 @@ async function pollStatus() {
     $("k-clock").textContent = status.clock.mode + (status.clock.mode === "live" ? ` ${status.clock.drift_ppm.toFixed(0)} ppm` : "");
     history.push({ t: performance.now() / 1000, peak: tn.frame_peak_nits, target: tn.target_peak_nits, cut: tn.scene_cut });
     while (history.length && history[history.length - 1].t - history[0].t > 20) history.shift();
+    if (tab === "subs" && JSON.stringify(status.tracks || {}) !== tracksSig && !document.activeElement.closest("#panel select, #panel input")) renderPanel();
     drawHist(status.histogram, tn.target_peak_nits);
     drawHistory();
     updateTimings();

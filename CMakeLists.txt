@@ -41,9 +41,22 @@ add_library(kestrel_core STATIC
   src/interp/flow_cpu.cpp
   src/interp/flow.cpp
   src/io/cube_lut.cpp
+  src/subs/tracks.cpp
+  src/subs/subtitles.cpp
+  src/control/projector.cpp
 )
 target_include_directories(kestrel_core PUBLIC src)
 target_link_libraries(kestrel_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
+
+# Text subtitles (SRT, ASS, WebVTT) are drawn by libass. Without it, only image
+# subtitles (PGS, DVD, DVB) are shown.
+option(KESTREL_WITH_LIBASS "Text subtitles with libass" ON)
+if(KESTREL_WITH_LIBASS)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LIBASS REQUIRED IMPORTED_TARGET libass>=0.15)
+  target_link_libraries(kestrel_core PUBLIC PkgConfig::LIBASS)
+  target_compile_definitions(kestrel_core PUBLIC KESTREL_WITH_LIBASS=1)
+endif()
 
 set(KESTREL_APP_SOURCES
   src/app/kestreld.cpp
@@ -134,6 +147,8 @@ if(KESTREL_BUILD_TESTS)
     tests/test_cadence.cpp
     tests/test_placement.cpp
     tests/test_geometry.cpp
+    tests/test_subtitles.cpp
+    tests/test_projector.cpp
     tests/test_flow.cpp
     tests/test_cube.cpp
     tests/test_settings.cpp

@@ -7,7 +7,8 @@ Tested on Ubuntu 24.04 / Debian 13. Needs libplacebo ≥ 6.338.
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
      libplacebo-dev libvulkan-dev libavformat-dev libavcodec-dev libavutil-dev \
-     libswresample-dev libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev python3
+     libswresample-dev libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev python3 \
+     libass-dev fonts-dejavu-core
 ```
 
 Nvidia proprietary driver (it provides Vulkan with `VK_KHR_display`).

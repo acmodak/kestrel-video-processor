@@ -7,6 +7,7 @@
 #include "geometry/placement.hpp"
 #include "geometry/warp_map.hpp"
 #include "gpu/gpu_context.hpp"
+#include "subs/subtitles.hpp"
 
 namespace kestrel {
 
@@ -21,11 +22,24 @@ struct WarpParams {
 
 WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output);
 
+// How subtitle code values (sRGB-like, BT.709) are turned into the output's.
+struct SubColor {
+    bool pq = false;          // output is PQ (HDR10)
+    float gamma = 2.4f;       // SDR output transfer
+    float scale = 0.8f;       // subtitle white in output-linear units (PQ: nits / 10000; SDR: nits / peak)
+    float mat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}; // BT.709 -> output primaries (row-major)
+};
+
 class WarpPass {
 public:
     explicit WarpPass(GpuContext &ctx) : ctx_(ctx) {}
     ~WarpPass();
     void set_map(const WarpMap &m, const WarpParams &wp);
+    bool has_map() const { return map_ != nullptr; }
+    // Subtitle image in output pixels (empty: none). Uploaded once per change.
+    void set_subtitles(const SubImage &img);
+    bool has_subtitles() const { return sub_on_; }
+    void set_sub_color(const SubColor &c) { subc_ = c; }
     // src: output-sized intermediate; dst: final target texture (storable).
     bool run(pl_tex src, pl_tex dst, const Placement &p);
 
@@ -34,6 +48,10 @@ private:
     pl_tex map_ = nullptr;
     int gw_ = 0, gh_ = 0;
     WarpParams wp_;
+    pl_tex sub_ = nullptr;
+    bool sub_on_ = false;
+    float sub_rect_[4] = {0, 0, 0, 0};
+    SubColor subc_;
 };
 
 } // namespace kestrel

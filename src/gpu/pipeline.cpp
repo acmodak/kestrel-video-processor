@@ -127,6 +127,11 @@ std::vector<float> Pipeline::sample_curve(const Settings &s, float target, const
     return out;
 }
 
+bool Pipeline::needs_post(const Placement &p) const
+{
+    return p.needs_warp || p.num_masks > 0 || warp_->has_subtitles();
+}
+
 void Pipeline::update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h)
 {
     warp_->set_map(build_warp_map(p, g, out_w, out_h), warp_params_for(g, s_.display.output == "hdr10"));
@@ -162,7 +167,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
     params.dither_params = &pl_dither_default_params;
 
-    const bool post = p.needs_warp || p.num_masks > 0;
+    const bool post = p.needs_warp || p.num_masks > 0 || warp_->has_subtitles();
     pl_frame target = target_in;
     target.crop = {p.dst.x0, p.dst.y0, p.dst.x1, p.dst.y1};
     if (lut_) {
@@ -210,9 +215,28 @@ bool Pipeline::render_pattern(const Placement &p, const pl_frame &target_in)
     return warp_to_target(target_in, p);
 }
 
+void Pipeline::set_subtitles(const SubImage &img) { warp_->set_subtitles(img); }
+
 bool Pipeline::warp_to_target(const pl_frame &target_in, const Placement &p)
 {
     pl_gpu gpu = ctx_.gpu();
+    {
+        // Subtitles are encoded for whatever actually goes down the cable.
+        const pl_color_space &cs = target_in.color;
+        SubColor sc;
+        sc.pq = cs.transfer == PL_COLOR_TRC_PQ;
+        sc.gamma = cs.transfer == PL_COLOR_TRC_GAMMA22 || cs.transfer == PL_COLOR_TRC_SRGB ? 2.2f : 2.4f;
+        float nits = s_.subtitles.nits;
+        sc.scale = sc.pq ? nits / 10000.0f : std::min(nits / std::max(s_.display.peak_nits, 1.0f), 1.0f);
+        pl_matrix3x3 m = pl_get_color_mapping_matrix(pl_raw_primaries_get(PL_COLOR_PRIM_BT_709),
+                                                     pl_raw_primaries_get(cs.primaries ? cs.primaries
+                                                                                       : PL_COLOR_PRIM_BT_709),
+                                                     PL_INTENT_RELATIVE_COLORIMETRIC);
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 3; k++)
+                sc.mat[r * 3 + k] = m.m[r][k];
+        warp_->set_sub_color(sc);
+    }
     pl_tex tgt_tex = target_in.planes[0].texture;
     const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
     const bool direct = target_in.num_planes == 1 && tgt_tex->params.storable &&
