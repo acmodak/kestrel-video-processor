@@ -64,6 +64,8 @@ class FakeEngine:
         if cmd == "scopes":
             return {"ok": True, "curve": {"in_nits": [1], "out_nits": [1]},
                     "preview": {"width": 2, "height": 1, "rgb": [255, 0, 0, 0, 255, 0]}}
+        if cmd == "key":
+            return {"ok": True}
         if cmd == "projector":
             return {"ok": True, "memory": req.get("memory", 0), "error": ""}
         if cmd in ("bypass", "trace", "tap", "freeze", "step", "save"):
@@ -133,6 +135,11 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.engine.calls[-1]["memory"], 3)
         self.assertEqual(self.req("/api/projector", "POST", {"memory": 42})[0], 400)
         self.assertEqual(self.req("/api/projector", "POST", {"memory": "1"})[0], 400)
+
+    def test_remote_keys_whitelisted(self):
+        self.assertEqual(self.req("/api/key/menu", "POST")[0], 200)
+        self.assertEqual(self.engine.calls[-1], {"cmd": "key", "name": "menu"})
+        self.assertEqual(self.req("/api/key/reboot", "POST")[0], 400)
 
     def test_profiles_never_keep_track_numbers(self):
         self.req("/api/settings", "POST", {"subtitles": {"track": 4, "scale": 1.2}, "audio": {"track": 2}})

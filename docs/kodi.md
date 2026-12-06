@@ -37,7 +37,10 @@ display output owns the screen exclusively and cannot share it with Kodi.)
   (`/var/lib/kestrel/resume.json`) and continues from there next time, except in
   the first minute or the last 5 %.
 - **Remote:** play/pause, skip ±10 s / ±60 s and stop are handled by Kestrel's
-  window (keyboard / CEC keys). The phone web UI works too.
+  window (keyboard / CEC keys). **Menu** opens Kestrel's on-screen menu for
+  picture, shape, motion, subtitle and audio settings; **S** and **A** cycle
+  subtitle and audio tracks. The phone web UI works too (it has a remote).
+  See `docs/ui.md`.
 - **Watched status:** Kodi marks a film watched after it has played for at least
   `playcountminimumtime` seconds (5 minutes in the provided file).
 

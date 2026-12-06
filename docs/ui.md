@@ -17,7 +17,7 @@ what a real Nvidia GPU gives.
 [Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
 [Calibration](#calibration) · [Input](#input) ·
 [Profiles](#profiles) · [Debug](#debug) ·
-[Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
+[On-screen menu](#on-screen-menu) · [Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
 [Troubleshooting](#troubleshooting)
 
 ---
@@ -600,19 +600,67 @@ For finding out where something goes wrong. More in `docs/debugging.md`.
 
 ---
 
+## On-screen menu
+
+![The on-screen menu](img/ui/osd-main.png)
+
+While a film plays, press **Menu** on the remote (or **M** on a keyboard) to
+open a menu on the picture itself, so the everyday adjustments need no phone.
+It is drawn on top of everything, inside the visible screen (above a mask and
+never warped by geometry correction), at about 100 nits, and closes by itself
+after 30 seconds without a key.
+
+| Key | In the menu |
+|---|---|
+| ↑ ↓ | Choose a line |
+| OK | Open a page, switch something on or off |
+| ← → | Change the value (step by step; choices go round) |
+| Back | Up one page; on the first page, close |
+| Menu | Close |
+| Info (or **I**) | Open the Information page straight away |
+
+Changes apply at once, like in the web UI, and are kept after a restart only
+when you press Save there.
+
+| Page | What is on it |
+|---|---|
+| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off |
+| Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength |
+| Motion | Interpolation on/off, method, smoothness, game mode |
+| Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
+| Geometry | Correction on/off, alignment pattern |
+| Information | Source and output format, frame peak and fitted peak, shape, interpolated / late / dropped frames, clock and game mode. Updates twice a second. |
+
+![Picture page](img/ui/osd-picture.png)
+![Information page](img/ui/osd-info.png)
+
+The full settings (geometry points, projector, calibration and so on) stay in
+the web UI.
+
+**Remotes.** Kestrel's window takes key presses: a keyboard, or a TV remote
+through HDMI-CEC with a CEC-to-keyboard bridge. The direct display output has
+no keyboard input of its own; use the web UI's **Remote** (on the Input tab),
+or send keys over the API (`POST /api/key/<name>`) from a CEC bridge or home
+automation.
+
+![Remote in the web UI](img/ui/tab-input.png)
+
 ## Remote and keyboard
 
 These work on Kestrel's own output window (keyboard, or a remote through HDMI
-CEC that sends key presses), not in the web UI.
+CEC that sends key presses). With the [on-screen menu](#on-screen-menu) open,
+the arrows, OK and Back work the menu instead.
 
 | Key | Action |
 |---|---|
-| Space, P, Enter, Play/Pause | Pause / play |
+| M, Menu | Open / close the on-screen menu |
+| I, Info | Information page |
+| Space, P, Play/Pause, OK / Enter | Pause / play |
 | → / Forward | Forward 10 s |
 | ← / Rewind | Back 10 s |
 | ↑, Page Up, Next | Forward 60 s |
 | ↓, Page Down, Previous | Back 60 s |
-| Esc, Backspace, X, Q, Stop, Back | Stop. If an alignment pattern is showing, the first press clears it instead. |
+| Back, Esc, Backspace, X, Q, Stop | Stop. If an alignment pattern is showing, the first press clears it instead. |
 | S, T, Subtitle | Next subtitle track (round through Off) |
 | A, Audio track | Next audio track (restarts from the same point) |
 
@@ -637,11 +685,12 @@ answering).
 | `DELETE /api/profiles/<name>` | Delete a profile |
 | `POST /api/debug/<cmd>` | `bypass`, `trace`, `tap`, `freeze` or `step`; body holds the arguments as in `docs/debugging.md` |
 | `POST /api/projector` | `{"memory": n}` recalls lens memory n now (1–10); `{"memory": 0}` only reports the last result |
+| `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks
 with `id`, `lang`, `codec`, `forced`, `sdh`, `external`, `channels`, and the
-current ones), `game_mode` (true while it is in effect) and `projector` (last
-memory recalled and the last error).
+current ones), `game_mode` (true while it is in effect), `menu_open` and
+`projector` (last memory recalled and the last error).
 
 Examples:
 
@@ -710,4 +759,5 @@ curl -s -X POST $B/projector -d '{"memory":2}'
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
 | No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |
 | Subtitle file not found | It must sit in the film's folder and start with the film's file name: `Film.mkv` → `Film.en.srt`. |
+| Menu doesn't appear | It shows only while a film plays. With the direct display output, use the web UI's Remote (Input tab) or the API: that output has no keyboard. |
 | Lens doesn't move | Projector tab → press a test button and read the line under it. Network control must be on in the projector's menu; JVC accepts one controller at a time. In "film" mode the lens never moves back to a narrower memory during a film, by design. |

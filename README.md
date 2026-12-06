@@ -27,6 +27,8 @@ processed on the GPU and sent straight to the projector or TV.
 - **Lens memories:** JVC and Sony projectors move their lens to match each
   film's shape (constant-height scope screens).
 - **Game mode:** no look-ahead or interpolation for consoles and PCs.
+- **On-screen menu** on the remote's Menu key: picture, shape, motion,
+  subtitles and audio, geometry patterns, information.
 - **Software genlock** for capture: follows the source clock, absorbs drift.
 - **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
   trace, bypass switches, freeze/step, timings).
@@ -41,7 +43,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control | done, 62 unit tests |
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu | done, 70 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
@@ -49,7 +51,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
 | Subtitles (libass text, PGS/DVD/DVB images, sidecar files), audio/subtitle track selection | done, tested with generated files |
 | Projector lens memories (JVC, Sony) | done against fake projectors that check the bytes; not yet run on a real projector |
-| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 13 UI tests; guide in `docs/ui.md` |
+| On-screen menu (libass-drawn, remote / web / API keys) | done, 8 unit tests |
+| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 14 UI tests; guide in `docs/ui.md` |
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |

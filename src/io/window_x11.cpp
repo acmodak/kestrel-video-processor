@@ -277,14 +277,24 @@ private:
     static const char *action_for(KeySym k)
     {
         switch (k) {
-        case XK_space: case XK_p: case XK_Return: case XF86XK_AudioPlay: case XF86XK_AudioPause:
+        case XK_Return: return "key:ok";
+        case XK_space: case XK_p: case XF86XK_AudioPlay: case XF86XK_AudioPause:
             return "pause";
-        case XK_Right: case XF86XK_AudioForward: return "seek:+10";
-        case XK_Left: case XF86XK_AudioRewind: return "seek:-10";
-        case XK_Up: case XK_Page_Up: case XF86XK_AudioNext: return "seek:+60";
-        case XK_Down: case XK_Page_Down: case XF86XK_AudioPrev: return "seek:-60";
-        case XK_Escape: case XK_BackSpace: case XK_x: case XK_q: case XF86XK_AudioStop: case XF86XK_Back:
-            return "stop";
+        // Arrows, OK, Back and Menu drive the on-screen menu when it is open;
+        // otherwise the engine turns them into seeking, pause and stop.
+        case XK_Right: return "key:right";
+        case XK_Left: return "key:left";
+        case XK_Up: return "key:up";
+        case XK_Down: return "key:down";
+        case XK_KP_Enter: return "key:ok";
+        case XK_Escape: case XK_BackSpace: case XF86XK_Back: return "key:back";
+        case XK_m: case XK_Menu: case XF86XK_MenuKB: return "key:menu";
+        case XK_i: case XF86XK_Option: return "key:info";
+        case XF86XK_AudioForward: return "seek:+10";
+        case XF86XK_AudioRewind: return "seek:-10";
+        case XK_Page_Up: case XF86XK_AudioNext: return "seek:+60";
+        case XK_Page_Down: case XF86XK_AudioPrev: return "seek:-60";
+        case XK_x: case XK_q: case XF86XK_AudioStop: return "stop";
         case XK_s: case XK_t: case XF86XK_Subtitle: return "subs:next";
         case XK_a: case XF86XK_AudioCycleTrack: return "audio:next";
         default: return nullptr;

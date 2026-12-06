@@ -52,6 +52,9 @@ struct SubBitmapEvent {
 std::vector<SubImage> place_bitmaps(const std::vector<SubBitmapRect> &rects, int canvas_w, int canvas_h,
                                     const SubLayout &L);
 
+// Bilinear resample of a straight-alpha RGBA image to nw x nh.
+void resample_rgba(const SubBitmapRect &r, int nw, int nh, std::vector<uint8_t> &out);
+
 // Alpha-composite images into one covering their bounding box.
 SubImage compose(const std::vector<SubImage> &parts);
 
