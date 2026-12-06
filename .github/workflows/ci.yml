@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Build and test Kestrel on every push and pull request.
+#
+# GitHub's runners have no GPU, so the engine runs on Mesa's software Vulkan
+# driver (lavapipe): slow, but it renders the same pipeline, so pictures can be
+# checked against reference frames. NVIDIA-only parts (TensorRT, NVDEC) and
+# hardware (DeckLink, HDMI out) are compile-checked here and tested on a real PC.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  APT_PACKAGES: >-
+    build-essential cmake ninja-build pkg-config
+    libplacebo-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers
+    libavformat-dev libavcodec-dev libavutil-dev libswresample-dev ffmpeg
+    libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev xvfb
+    python3
+
+jobs:
+  build-test:
+    name: Build, unit tests, smoke tests (software GPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: C++ unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Python tests (web UI, kestrel-play)
+        working-directory: ui
+        run: python3 -m unittest discover -v tests
+
+      - name: Smoke tests (engine end to end on lavapipe)
+        run: scripts/ci-smoke.sh build   # no GPU on the runner: Vulkan falls back to lavapipe
+
+      - name: Keep mismatching frames
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-mismatches
+          path: out/
+          if-no-files-found: ignore
+
+  optional-backends:
+    name: Compile check (DeckLink, TensorRT ${{ matrix.tensorrt }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tensorrt: [v10.16, v11.5]
+    env:
+      # Headers only. The DeckLink SDK headers come from OBS Studio, which
+      # carries them; TensorRT's public headers come from NVIDIA's repository;
+      # CUDA's from NVIDIA's Python wheels. Nothing here is committed to Kestrel.
+      OBS_TAG: 32.2.2
+      CUDA_RUNTIME_WHEEL: nvidia-cuda-runtime-cu12==12.9.79
+      CUDA_NVCC_WHEEL: nvidia-cuda-nvcc-cu12==12.9.86
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES python3-pip unzip
+
+      - name: Fetch DeckLink SDK headers
+        run: |
+          git clone -q --depth 1 --branch "$OBS_TAG" --filter=blob:none --sparse \
+            https://github.com/obsproject/obs-studio "$RUNNER_TEMP/obs"
+          git -C "$RUNNER_TEMP/obs" sparse-checkout set plugins/decklink/linux/decklink-sdk
+
+      - name: Build with DeckLink capture
+        run: |
+          cmake -S . -B build -G Ninja -DKESTREL_BUILD_TESTS=OFF -DKESTREL_WITH_DECKLINK=ON \
+            -DDECKLINK_SDK_DIR="$RUNNER_TEMP/obs/plugins/decklink/linux/decklink-sdk"
+          cmake --build build
+          build/kestreld --help | head -3
+
+      - name: Fetch TensorRT and CUDA headers
+        run: |
+          git clone -q --depth 1 --branch "${{ matrix.tensorrt }}" --filter=blob:none --sparse \
+            https://github.com/NVIDIA/TensorRT "$RUNNER_TEMP/trt"
+          git -C "$RUNNER_TEMP/trt" sparse-checkout set include
+          python3 -m pip download -q --no-deps -d "$RUNNER_TEMP/wheels" "$CUDA_RUNTIME_WHEEL" "$CUDA_NVCC_WHEEL"
+          mkdir -p "$RUNNER_TEMP/cuda"
+          for w in "$RUNNER_TEMP"/wheels/*.whl; do unzip -q -o "$w" 'nvidia/*/include/*' -d "$RUNNER_TEMP/cuda"; done
+
+      - name: Compile the TensorRT flow backend (no link; needs NVIDIA's libraries)
+        run: |
+          g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers \
+            -Isrc -isystem "$RUNNER_TEMP/trt/include" \
+            -isystem "$RUNNER_TEMP/cuda/nvidia/cuda_runtime/include" \
+            -isystem "$RUNNER_TEMP/cuda/nvidia/cuda_nvcc/include" \
+            -DKESTREL_WITH_TENSORRT=1 src/interp/flow_tensorrt.cpp
+          echo "flow_tensorrt.cpp compiles against TensorRT ${{ matrix.tensorrt }}"

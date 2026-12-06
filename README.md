@@ -1,5 +1,7 @@
 # Kestrel
 
+[![CI](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml/badge.svg)](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml)
+
 An open-source, real-time HDR video processor and player for Linux x86 with an
 Nvidia GPU. Two inputs: films played on the box (launched from Kodi or the web
 UI), and HDMI sources through a Blackmagic DeckLink capture card. Everything is
