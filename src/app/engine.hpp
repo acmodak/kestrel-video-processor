@@ -174,6 +174,8 @@ private:
     std::atomic<bool> ended_{false};
     bool idle_shown_ = false;
     void apply_transport();
+    void handle_actions();
+    void fit_target_color(pl_frame &target);
     void show_black();
     InputSettings open_input_;     // the input currently open
     void restart_source();

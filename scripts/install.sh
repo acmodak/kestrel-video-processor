@@ -48,7 +48,7 @@ fi
 say "Installing build dependencies"
 PKGS=(build-essential cmake ninja-build pkg-config libplacebo-dev libvulkan-dev vulkan-tools
       libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libasound2-dev
-      nlohmann-json3-dev python3 ffmpeg)
+      nlohmann-json3-dev libx11-dev libxrandr-dev python3 ffmpeg)
 if command -v apt-get >/dev/null; then
     $SUDO apt-get update -qq
     $SUDO apt-get install -y -qq "${PKGS[@]}"

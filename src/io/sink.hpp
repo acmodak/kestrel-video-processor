@@ -31,6 +31,10 @@ public:
     virtual bool begin(pl_frame *target) = 0;
     // Submit; for displays this returns after the frame was queued for scan-out.
     virtual bool present() = 0;
+    // Show / hide (windowed output: hide when idle so Kodi's screen returns).
+    virtual void set_active(bool) {}
+    // User actions from the output (keys / remote): "pause", "stop", "seek:+10" ...
+    virtual std::vector<std::string> take_actions() { return {}; }
 };
 
 std::unique_ptr<OutputSink> make_y4m_sink(GpuContext &ctx, const std::string &path, DisplayMode m);
@@ -44,5 +48,13 @@ VkPhysicalDevice display_device(OutputSink *display);
 bool finish_display(OutputSink *display);
 // Instance extensions needed for direct display output.
 std::vector<const char *> display_instance_extensions();
+
+#ifdef KESTREL_WITH_X11
+// Fullscreen X11 window (shares the screen with Kodi). Same two-step setup.
+std::vector<const char *> window_instance_extensions();
+std::unique_ptr<OutputSink> prepare_window(GpuContext &ctx);
+VkSurfaceKHR window_surface(OutputSink *window);
+bool finish_window(OutputSink *window);
+#endif
 
 } // namespace kestrel

@@ -26,7 +26,7 @@ static void usage()
                  "usage: kestreld [options]\n"
                  "  -c, --config FILE      settings (JSON); default /etc/kestrel/kestrel.json\n"
                  "  -i, --input SPEC       testpattern | file:PATH | decklink[:N]\n"
-                 "  -o, --output SPEC      display[:N] | y4m:PATH | null | null-paced (real-time test)\n"
+                 "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"
                  "      --socket PATH      control socket (default /run/kestrel/kestreld.sock, '' = off)\n"
@@ -94,6 +94,7 @@ int main(int argc, char **argv)
         } else if (output.rfind("y4m:", 0) == 0) { s.output.sink = "y4m"; s.output.path = output.substr(4); }
         else if (output == "null") s.output.sink = "null";
         else if (output == "null-paced") s.output.sink = "null-paced";
+        else if (output == "window") s.output.sink = "window";
         else { std::fprintf(stderr, "bad --output\n"); return 1; }
     }
     if (frames >= 0)

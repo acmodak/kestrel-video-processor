@@ -7,7 +7,7 @@ Tested on Ubuntu 24.04 / Debian 13. Needs libplacebo ≥ 6.338.
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
      libplacebo-dev libvulkan-dev libavformat-dev libavcodec-dev libavutil-dev \
-     libswresample-dev libasound2-dev nlohmann-json3-dev python3
+     libswresample-dev libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev python3
 ```
 
 Nvidia proprietary driver (it provides Vulkan with `VK_KHR_display`).
@@ -27,6 +27,7 @@ Options:
 |---|---|---|
 | `KESTREL_WITH_FFMPEG` | ON | file playback |
 | `KESTREL_WITH_ALSA` | ON | audio for file playback |
+| `KESTREL_WITH_X11` | ON | fullscreen window output (shares the screen with Kodi) |
 | `KESTREL_WITH_DECKLINK` | OFF | capture; set `DECKLINK_SDK_DIR` to the Desktop Video SDK's `Linux/include` |
 | `KESTREL_WITH_TENSORRT` | OFF | RIFE motion estimation; needs CUDA and TensorRT 10 |
 

@@ -101,7 +101,8 @@ double Engine::now() const
 bool Engine::open_source()
 {
     const auto &in = settings_.input;
-    const bool realtime = settings_.output.sink == "display" || settings_.output.sink == "null-paced";
+    const bool realtime = settings_.output.sink == "display" || settings_.output.sink == "window" ||
+                          settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
         source_ = make_ffmpeg_source(in.path, in.loop, /*audio=*/realtime);
@@ -157,6 +158,20 @@ bool Engine::init()
         if (!finish_display(d.get()))
             return false;
         sink_ = std::move(d);
+    } else if (out.sink == "window") {
+#ifdef KESTREL_WITH_X11
+        if (!ctx_->create_instance(window_instance_extensions()))
+            return false;
+        auto w = prepare_window(*ctx_);
+        if (!w || !ctx_->create_device(window_surface(w.get()), opt_.allow_software_gpu, opt_.gpu_name))
+            return false;
+        if (!finish_window(w.get()))
+            return false;
+        sink_ = std::move(w);
+#else
+        KLOGE("engine", "built without X11: no window output");
+        return false;
+#endif
     } else {
         if (!ctx_->create_instance({}) || !ctx_->create_device(VK_NULL_HANDLE, opt_.allow_software_gpu,
                                                                opt_.gpu_name))
@@ -168,7 +183,7 @@ bool Engine::init()
     synth_ = std::make_unique<Synthesizer>(*ctx_);
 
     if (!open_source()) {
-        if (out.sink != "display" && out.sink != "null-paced")
+        if (out.sink != "display" && out.sink != "window" && out.sink != "null-paced")
             return false;
         KLOGW("engine", "input not available; starting with the test pattern");
         settings_.input.source = pending_.input.source = "testpattern";
@@ -597,6 +612,8 @@ bool Engine::present_one()
     auto t_r = clk::now();
     pl_frame target{};
     bool ok = sink_->begin(&target);
+    if (ok && sink_->realtime())
+        fit_target_color(target);
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
     double t_render = ms_since(t_r);
     if (ok && tap_pending_ && tap_stage_ == "final") {
@@ -692,6 +709,44 @@ void Engine::restart_source()
     KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(), fps, out_hz_);
 }
 
+// A screen's swapchain reports a generic colour space (usually sRGB). What goes
+// down the cable must follow the user's display settings instead: gamma,
+// primaries and the measured peak. HDR10 needs an HDR-capable swapchain.
+void Engine::fit_target_color(pl_frame &target)
+{
+    const pl_color_space want = pipeline_->output_color();
+    const bool want_hdr = want.transfer == PL_COLOR_TRC_PQ;
+    const bool have_hdr = target.color.transfer == PL_COLOR_TRC_PQ;
+    if (want_hdr && !have_hdr) {
+        static bool warned = false;
+        if (!warned)
+            KLOGW("engine", "the display path did not accept HDR10; sending SDR BT.2020 instead");
+        warned = true;
+        target.color = want;
+        target.color.transfer = PL_COLOR_TRC_BT_1886;
+        return;
+    }
+    target.color = want;
+}
+
+// Keys / remote from the output window.
+void Engine::handle_actions()
+{
+    for (const std::string &a : sink_->take_actions()) {
+        if (a == "pause") {
+            pause_req_ = !pause_req_.load();
+        } else if (a.rfind("seek:", 0) == 0) {
+            seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
+            seek_req_ = true;
+        } else if (a == "stop") {
+            std::lock_guard<std::mutex> lk(settings_m_);
+            pending_.input.source = "idle";
+            settings_version_++;
+        }
+        KLOGD("engine", "action %s", a.c_str());
+    }
+}
+
 void Engine::show_black()
 {
     pl_frame target{};
@@ -749,11 +804,16 @@ int Engine::run()
             restart_source();
             ended_ = false;
             idle_shown_ = false;
+            if (source_)
+                sink_->set_active(true);
         }
+        handle_actions();
         if (!source_) {
-            // Idle: black screen, wait for an input.
-            if (!idle_shown_ && sink_->realtime())
+            // Idle: black screen (a window hides, so Kodi is visible), wait for an input.
+            if (!idle_shown_ && sink_->realtime()) {
                 show_black();
+                sink_->set_active(false);
+            }
             idle_shown_ = true;
             if (!sink_->realtime())
                 break;
@@ -774,6 +834,7 @@ int Engine::run()
             ended_ = true;
             while (!stop_ && !reopen_ && !seek_req_) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                handle_actions();
                 apply_settings_if_changed();
             }
             ended_ = false;

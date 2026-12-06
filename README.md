@@ -32,7 +32,9 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, keystone, cadence, clock lock | done, 34 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
-| Direct display output (VK_KHR_display), frame-rate matching | written, needs a real GPU + display to test |
+| Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
+| Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
+| Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
 | Control socket, debug API, web UI (Python), profiles | done, 7 UI tests |
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |

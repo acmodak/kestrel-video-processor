@@ -16,6 +16,8 @@ namespace kestrel {
 
 namespace {
 
+void quiet_alsa(const char *, int, const char *, int, const char *, ...) {}
+
 class AlsaSink final : public AudioSink {
 public:
     explicit AlsaSink(std::string dev) : dev_(std::move(dev)) {}
@@ -29,6 +31,8 @@ public:
 
     bool open(int rate, int channels) override
     {
+        // ALSA prints configuration noise to stderr on systems without a card; we log ourselves.
+        snd_lib_error_set_handler(quiet_alsa);
         int err = snd_pcm_open(&pcm_, dev_.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
         if (err < 0) {
             KLOGW("audio", "cannot open ALSA device '%s': %s", dev_.c_str(), snd_strerror(err));
