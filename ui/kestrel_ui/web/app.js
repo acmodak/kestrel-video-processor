@@ -34,7 +34,7 @@ const TABS = [
     ["3D LUT", ["calibration.enabled", "calibration.lut3d_path"]],
   ]},
   { id: "input", title: "Input", groups: [
-    ["Source", ["input.source", "input.path", "input.decklink_device", "input.loop"]],
+    ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
   ]},
   { id: "profiles", title: "Profiles", custom: renderProfiles },
   { id: "debug", title: "Debug", custom: renderDebug },
@@ -88,6 +88,7 @@ const LABELS = {
   "calibration.enabled": ["Use 3D LUT"], "calibration.lut3d_path": ["LUT file (.cube)"],
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
   "input.loop": ["Loop file"],
+  "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then falls back to the CPU"],
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],
   "audio.passthrough": ["Bitstream", "Send Dolby / DTS untouched for the receiver to decode (Atmos, DTS:X)"],
   "audio.delay_ms": ["Lip sync", "Positive values delay the sound"],

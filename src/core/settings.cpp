@@ -28,7 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
                                                 model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
                                                 max_frames)
@@ -167,6 +167,7 @@ const std::vector<Choice> &choices()
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"cpu", "tensorrt", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
         {"input.source", {"testpattern", "file", "decklink", "idle"}, [](Settings &s) { return &s.input.source; }},
+        {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
     };

@@ -56,7 +56,8 @@ std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, i
 #ifdef KESTREL_WITH_FFMPEG
 // `audio` (nullptr: no sound) selects the device and bitstream passthrough.
 std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop,
-                                                const AudioSettings *audio);
+                                                const AudioSettings *audio,
+                                                const std::string &hwdec = "auto");
 #endif
 #ifdef KESTREL_WITH_DECKLINK
 std::unique_ptr<VideoSource> make_decklink_source(int device_index);

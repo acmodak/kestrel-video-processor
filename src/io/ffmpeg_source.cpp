@@ -14,6 +14,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 }
@@ -156,7 +157,7 @@ public:
             KLOGE("ffmpeg", "%s has no video", path_.c_str());
             return false;
         }
-        if (!open_codec(vidx_, &vctx_))
+        if (!open_codec(vidx_, &vctx_, /*video=*/true))
             return false;
         AVStream *vs = fmt_->streams[vidx_];
         AVRational fr = av_guess_frame_rate(fmt_, vs, nullptr);
@@ -216,6 +217,7 @@ public:
     }
 
     SourceInfo info() const override { return info_; }
+    void set_hwdec(const std::string &h) { hwdec_ = h; }
 
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
     {
@@ -307,7 +309,53 @@ private:
         return fmt_->start_time != AV_NOPTS_VALUE ? double(fmt_->start_time) / AV_TIME_BASE : 0.0;
     }
 
-    bool open_codec(int idx, AVCodecContext **ctx)
+    // Hardware decoding: the GPU's decoder (NVDEC via CUDA, VA-API, or Vulkan
+    // video), frames copied once to system memory for the render path.
+    static enum AVPixelFormat pick_hw_format(AVCodecContext *ctx, const enum AVPixelFormat *fmts)
+    {
+        auto *self = static_cast<FfmpegSource *>(ctx->opaque);
+        for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++)
+            if (*p == self->hw_pix_fmt_)
+                return *p;
+        if (!self->hw_warned_.exchange(true))
+            KLOGW("ffmpeg", "hardware decoder cannot handle this stream; decoding on the CPU");
+        return fmts[0] == self->hw_pix_fmt_ && fmts[1] != AV_PIX_FMT_NONE ? fmts[1] : fmts[0];
+    }
+
+    bool setup_hwdec(const AVCodec *dec, AVCodecContext *ctx)
+    {
+        if (hwdec_ == "no")
+            return false;
+        std::vector<AVHWDeviceType> want;
+        if (hwdec_ == "auto")
+            want = {AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_VULKAN};
+        else
+            want = {av_hwdevice_find_type_by_name(hwdec_.c_str())};
+        for (AVHWDeviceType type : want) {
+            if (type == AV_HWDEVICE_TYPE_NONE)
+                continue;
+            for (int i = 0;; i++) {
+                const AVCodecHWConfig *c = avcodec_get_hw_config(dec, i);
+                if (!c)
+                    break;
+                if (!(c->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) || c->device_type != type)
+                    continue;
+                AVBufferRef *dev = nullptr;
+                if (av_hwdevice_ctx_create(&dev, type, nullptr, nullptr, 0) < 0)
+                    break; // this kind of device is not present
+                ctx->hw_device_ctx = dev;
+                ctx->opaque = this;
+                ctx->get_format = pick_hw_format;
+                hw_pix_fmt_ = c->pix_fmt;
+                KLOGI("ffmpeg", "hardware decoding: %s (%s)", av_hwdevice_get_type_name(type), dec->name);
+                return true;
+            }
+        }
+        KLOGI("ffmpeg", "no hardware decoder available; decoding on the CPU");
+        return false;
+    }
+
+    bool open_codec(int idx, AVCodecContext **ctx, bool video = false)
     {
         AVStream *st = fmt_->streams[idx];
         const AVCodec *dec = avcodec_find_decoder(st->codecpar->codec_id);
@@ -317,6 +365,8 @@ private:
         avcodec_parameters_to_context(*ctx, st->codecpar);
         (*ctx)->thread_count = 0; // auto
         (*ctx)->pkt_timebase = st->time_base;
+        if (video)
+            setup_hwdec(dec, *ctx);
         if (avcodec_open2(*ctx, dec, nullptr) < 0) {
             KLOGE("ffmpeg", "cannot open decoder %s", dec->name);
             avcodec_free_context(ctx);
@@ -409,6 +459,17 @@ private:
             while (!abort_) {
                 if (avcodec_receive_frame(vctx_, f) != 0)
                     break;
+                if (f->format == hw_pix_fmt_ && f->hw_frames_ctx) {
+                    AVFrame *sw = av_frame_alloc();
+                    if (av_hwframe_transfer_data(sw, f, 0) < 0 || av_frame_copy_props(sw, f) < 0) {
+                        av_frame_free(&sw);
+                        av_frame_unref(f);
+                        continue;
+                    }
+                    av_frame_unref(f);
+                    av_frame_move_ref(f, sw);
+                    av_frame_free(&sw);
+                }
                 AVFrame *c = av_frame_clone(f);
                 c->opaque = reinterpret_cast<void *>(intptr_t(gen));
                 vfq_.push(c, abort_);
@@ -501,6 +562,9 @@ private:
     pl_tex tex_[4] = {};
     std::unique_ptr<AudioSink> sink_;
     AudioSettings audio_;
+    std::string hwdec_ = "auto";
+    enum AVPixelFormat hw_pix_fmt_ = AV_PIX_FMT_NONE;
+    std::atomic<bool> hw_warned_{false};
     std::unique_ptr<SpdifPacker> packer_;
     bool bitstream_ = false;
     std::vector<uint8_t> iec_;
@@ -522,9 +586,12 @@ private:
 
 } // namespace
 
-std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, const AudioSettings *audio)
+std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, const AudioSettings *audio,
+                                                const std::string &hwdec)
 {
-    return std::make_unique<FfmpegSource>(path, loop, audio);
+    auto s = std::make_unique<FfmpegSource>(path, loop, audio);
+    s->set_hwdec(hwdec);
+    return s;
 }
 
 } // namespace kestrel

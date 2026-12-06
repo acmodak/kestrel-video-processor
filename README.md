@@ -40,7 +40,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
 | Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
-| Hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
+| Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
+| Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
 
 ## Quick start
 

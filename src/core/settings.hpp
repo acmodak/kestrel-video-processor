@@ -84,6 +84,7 @@ struct InputSettings {
     std::string path;                    // file to play
     int decklink_device = 0;
     bool loop = false;
+    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | no
 };
 
 struct AudioSettings {

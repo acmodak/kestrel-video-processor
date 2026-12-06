@@ -105,7 +105,7 @@ bool Engine::open_source()
                           settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
-        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr);
+        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec);
 #else
         KLOGE("engine", "built without FFmpeg: no file playback");
         return false;
