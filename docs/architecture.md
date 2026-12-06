@@ -111,6 +111,15 @@ pass composites it in output pixels after geometry and masks. Keys come from
 the output window, or from the control socket (`key`) for outputs without a
 keyboard.
 
+## Calibration
+
+`src/control/pattern_gen.cpp` connects to calibration software as a "Resolve"
+pattern generator and keeps the latest patch. While it is on, the engine's
+main loop pauses the film and draws patches instead (`Pipeline::render_patch`):
+a compute pass writes the code values into a 32-bit float texture, which is
+copied to the output in the same colour space, through the 3D LUT only when
+asked. The 3D LUT for films is chosen per output signal (SDR or HDR10).
+
 ## Projector control
 
 `src/control/projector.cpp` speaks JVC's LAN protocol (Installation Mode Load)

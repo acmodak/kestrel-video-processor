@@ -98,7 +98,7 @@ fi
 say "Installing to $PREFIX"
 install -Dm755 "$ROOT/build/kestreld" "$PREFIX/bin/kestreld"
 install -Dm755 "$ROOT/packaging/kestrel-play" "$PREFIX/bin/kestrel-play"
-install -d /etc/kestrel /opt/kestrel /var/lib/kestrel/profiles
+install -d /etc/kestrel /opt/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts
 if [[ -f /etc/kestrel/kestrel.json ]]; then
     echo "keeping existing /etc/kestrel/kestrel.json"
 else

@@ -161,6 +161,48 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "Calibration: network pattern generator (Resolve protocol), LUT on patches"
+# A fake calibration program sends a full-red 10-bit patch in a centred window.
+# The 10-bit Y'CbCr written must be exactly BT.709 red (Y 250, Cb 409, Cr 960)
+# inside and black outside; through a LUT that halves everything, half red.
+yuv_at() { # file x y -> "Y Cb Cr" of the last frame
+    python3 - "$1" "$2" "$3" <<'PY'
+import struct, sys
+d = open(sys.argv[1], "rb").read(); hdr = d[:d.index(b"\n")].split()
+w, h = int(hdr[1][1:]), int(hdr[2][1:]); fsz = 6 + w * h * 6
+p = len(d) - fsz + 6; x, y = int(sys.argv[2]), int(sys.argv[3])
+print(*[struct.unpack("<H", d[p + pl * w * h * 2 + (y * w + x) * 2:][:2])[0] for pl in range(3)])
+PY
+}
+python3 - "$WORK/half.cube" <<'PY'
+import sys
+n = 5; L = [f"LUT_3D_SIZE {n}"]
+for b in range(n):
+    for g in range(n):
+        for r in range(n):
+            L.append(f"{0.5*r/(n-1):.6f} {0.5*g/(n-1):.6f} {0.5*b/(n-1):.6f}")
+open(sys.argv[1], "w").write("\n".join(L) + "\n")
+PY
+GPORT=20871
+for lut in false true; do
+    python3 "$ROOT/tests/tools/fake_resolve_server.py" $GPORT 1023 0 0 10 0.25 0.25 0.5 0.5 --hold 20 &
+    FAKE=$!
+    sleep 0.5
+    run "gen_$lut" -i testpattern -o "y4m:$WORK/gen_$lut.y4m" -n 2 -s "{$BASE,\"calibration\":{\"enabled\":true,\"lut3d_path\":\"$WORK/half.cube\",\"lut_on_patterns\":$lut,\"generator\":\"resolve\",\"generator_host\":\"127.0.0.1\",\"generator_port\":$GPORT}}" >/dev/null
+    kill "$FAKE" 2>/dev/null || true
+    wait "$FAKE" 2>/dev/null || true
+    GPORT=$((GPORT + 1))
+    inside=$(yuv_at "$WORK/gen_$lut.y4m" 320 180)
+    outside=$(yuv_at "$WORK/gen_$lut.y4m" 10 10)
+    want=$([[ $lut == false ]] && echo "250 409 960" || echo "157 461 736")
+    if [[ "$inside" == "$want" && "$outside" == "64 512 512" ]]; then
+        pass "patch exact (LUT on patches: $lut): $inside, background $outside"
+    else
+        fail "patch (LUT on patches: $lut): got $inside / $outside, want $want / 64 512 512"
+    fi
+done
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.

@@ -12,6 +12,7 @@
 
 #include "analysis/bars.hpp"
 #include "analysis/peak_tracker.hpp"
+#include "control/pattern_gen.hpp"
 #include "control/projector.hpp"
 #include "osd/menu.hpp"
 #include "osd/osd_render.hpp"
@@ -171,6 +172,14 @@ private:
     bool reopen_ = false;          // input settings changed: switch source
     double resume_at_ = -1;
     ProjectorClient projector_;    // lens memories
+    PatternGenerator generator_;   // calibration patches from the network
+    bool gen_active_ = false, gen_saved_pause_ = false;
+    uint64_t gen_drawn_seq_ = ~0ull;
+    double gen_drawn_at_ = 0, gen_since_ = 0;
+    // One step of calibration mode. Returns false when the run should end
+    // (file outputs: frame limit reached or no patches arrived).
+    bool generator_step();
+    void leave_generator();
     Menu menu_;                    // on-screen menu (present lane only)
     OsdRenderer osd_;
     uint64_t osd_drawn_rev_ = 0, osd_drawn_settings_ = 0;

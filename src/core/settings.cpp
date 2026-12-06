@@ -27,7 +27,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscaler, downs
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
                                                 model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
+                                                generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec,
                                                 game_mode)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
@@ -265,6 +266,7 @@ const std::vector<Range<int>> &int_ranges()
         {"subtitles.track", -2, 1 << 20, [](Settings &s) { return &s.subtitles.track; }},
         {"audio.track", -1, 1 << 20, [](Settings &s) { return &s.audio.track; }},
         {"projector.port", 0, 65535, [](Settings &s) { return &s.projector.port; }},
+        {"calibration.generator_port", 1, 65535, [](Settings &s) { return &s.calibration.generator_port; }},
         {"projector.memory_narrow", 0, 10, [](Settings &s) { return &s.projector.memory_narrow; }},
         {"projector.memory_medium", 0, 10, [](Settings &s) { return &s.projector.memory_medium; }},
         {"projector.memory_wide", 0, 10, [](Settings &s) { return &s.projector.memory_wide; }},
@@ -298,6 +300,7 @@ const std::vector<Choice> &choices()
         {"subtitles.placement", {"screen", "picture"}, [](Settings &s) { return &s.subtitles.placement; }},
         {"input.game_mode", {"auto", "off", "on"}, [](Settings &s) { return &s.input.game_mode; }},
         {"projector.type", {"none", "jvc", "sony"}, [](Settings &s) { return &s.projector.type; }},
+        {"calibration.generator", {"off", "resolve"}, [](Settings &s) { return &s.calibration.generator; }},
         {"projector.follow", {"film", "always", "off"}, [](Settings &s) { return &s.projector.follow; }},
     };
     return c;
@@ -392,6 +395,8 @@ bool save_settings(const std::string &path, const Settings &s, std::string *err)
         Settings keep = s;
         keep.geometry.pattern = "off";
         keep.geometry.pattern_focus = -1;
+        // Calibration sessions are live: never start up showing patches.
+        keep.calibration.generator = "off";
         // Track numbers belong to one film.
         keep.audio.track = -1;
         keep.subtitles.track = -1;
@@ -418,12 +423,12 @@ json settings_schema()
     for (auto &c : choices())
         out[c.path] = {{"type", "choice"}, {"options", c.options}};
     for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
-                          "geometry.enabled", "scaling.deband", "interp.enabled",
+                          "geometry.enabled", "scaling.deband", "interp.enabled", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
-                          "projector.password"})
+                          "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host"})
         out[s] = {{"type", "string"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};

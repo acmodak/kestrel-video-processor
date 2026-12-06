@@ -344,6 +344,8 @@ void Engine::apply_settings_if_changed()
     pipeline_->configure(settings_);
     sink_->set_color(pipeline_->output_color());
     projector_.configure(settings_.projector);
+    generator_.configure(settings_.calibration.generator == "resolve", settings_.calibration.generator_host,
+                         settings_.calibration.generator_port);
 
     const auto &t = settings_.tonemap;
     PeakTrackerParams pp;
@@ -988,6 +990,79 @@ void Engine::show_black()
     }
 }
 
+bool Engine::generator_step()
+{
+    const double t = now();
+    if (!gen_active_) {
+        gen_active_ = true;
+        gen_since_ = t;
+        gen_drawn_seq_ = ~0ull;
+        KLOGI("calib", "calibration mode: showing patches from %s:%d", settings_.calibration.generator_host.c_str(),
+              settings_.calibration.generator_port);
+        if (source_) { // hold the film (and its sound) where it is
+            gen_saved_pause_ = pause_req_.load();
+            pause_req_ = true;
+            apply_transport();
+        }
+        menu_.close();
+        sink_->set_active(true);
+    }
+    uint64_t seq = 0;
+    Patch p = generator_.patch(&seq);
+    const bool realtime = sink_->realtime();
+    if (!p.valid) {
+        // Waiting for the software: black on a screen; file outputs give up
+        // after a while so a test run cannot hang.
+        if (!realtime && t - gen_since_ > 20.0) {
+            KLOGE("calib", "no patches received");
+            return false;
+        }
+        if (realtime && gen_drawn_seq_ != 0) {
+            show_black();
+            gen_drawn_seq_ = 0;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return true;
+    }
+    // A screen keeps its last picture: redraw on a new patch (and now and
+    // then); file outputs get a frame every step.
+    if (realtime && seq == gen_drawn_seq_ && t - gen_drawn_at_ < 1.0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return true;
+    }
+    pl_frame target{};
+    bool ok = sink_->begin(&target);
+    if (ok && realtime)
+        fit_target_color(target);
+    ok = ok && pipeline_->render_patch(target, p.fg, p.bg, p.rect, settings_.calibration.lut_on_patterns);
+    if (ok && tap_pending_ && tap_stage_ == "final") {
+        if (target.planes[0].texture->params.host_readable || target.planes[0].texture->params.sampleable)
+            do_tap("final", target.planes[0].texture, target.planes[0].texture->params.w,
+                   target.planes[0].texture->params.h);
+    }
+    ok = ok && sink_->present();
+    if (!ok)
+        counters_.render_errors++;
+    counters_.presented++;
+    gen_drawn_seq_ = seq;
+    gen_drawn_at_ = t;
+    if (!realtime && settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
+        return false;
+    return true;
+}
+
+void Engine::leave_generator()
+{
+    gen_active_ = false;
+    KLOGI("calib", "calibration mode off");
+    if (source_) {
+        pause_req_ = gen_saved_pause_;
+        apply_transport(); // the clock resumes where it was paused
+    }
+    idle_shown_ = false;
+    placed_ = false;
+}
+
 bool Engine::show_pattern_if_due()
 {
     if (settings_.geometry.pattern == "off" || !sink_->realtime()) {
@@ -1065,6 +1140,14 @@ int Engine::run()
                 sink_->set_active(true);
         }
         handle_actions();
+        // Calibration: patches from the calibration software replace everything.
+        if (settings_.calibration.generator != "off") {
+            if (!generator_step())
+                break;
+            continue;
+        }
+        if (gen_active_)
+            leave_generator();
         if (!source_) {
             // Idle: black screen (a window hides, so Kodi is visible), wait for an
             // input. An alignment pattern, if one is selected, is shown instead.
@@ -1193,6 +1276,15 @@ json Engine::status_json()
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},
         {"game_mode", game_active_},
+        {"calibration", [&] {
+             Patch p = generator_.patch();
+             json j = {{"generator", settings_.calibration.generator}, {"connected", generator_.connected()},
+                       {"patches", generator_.received()}, {"error", generator_.last_error()}};
+             if (p.valid)
+                 j["patch"] = {{"rgb", {p.fg_code[0], p.fg_code[1], p.fg_code[2]}}, {"bits", p.bits},
+                               {"window", {p.rect[0], p.rect[1], p.rect[2], p.rect[3]}}};
+             return j;
+         }()},
         {"menu_open", menu_.open()},
         {"projector", {{"memory", projector_.last_sent()}, {"error", projector_.last_error()}}},
         {"tracks", tracks_json_},

@@ -14,6 +14,9 @@
     POST /api/debug/<cmd>       bypass | trace | tap | freeze | step  (JSON body = arguments)
     POST /api/projector         {"memory": n}: recall lens memory n now (testing the set-up)
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
+    GET  /api/luts              calibration LUTs on the box
+    POST /api/luts/<name>       upload a .cube (raw body, up to 64 MB)
+    DELETE /api/luts/<name>
 
 Standard library only, so it runs on a minimal system.
 """
@@ -26,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 from .engine_client import EngineClient, EngineError
+from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
 from .profiles import Profiles
 
@@ -35,9 +39,10 @@ KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
 class Api:
-    def __init__(self, engine, profiles):
+    def __init__(self, engine, profiles, luts=None):
         self.engine = engine
         self.profiles = profiles
+        self.luts = luts
 
     def _engine(self, cmd, **args):
         r = self.engine.call(cmd, **args)
@@ -85,6 +90,16 @@ class Api:
             if len(parts) == 2 and method == "DELETE":
                 self.profiles.delete(parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "luts" and self.luts:
+            if len(parts) == 1 and method == "GET":
+                return 200, {"dir": self.luts.dir, "luts": self.luts.list()}
+            if len(parts) == 2 and method == "POST":
+                if not isinstance(body, (bytes, bytearray)):
+                    return 400, {"error": "send the .cube file as the request body"}
+                return 200, self.luts.save(parts[1], bytes(body))
+            if len(parts) == 2 and method == "DELETE":
+                self.luts.delete(parts[1])
+                return 200, {"deleted": parts[1]}
         if head == "key" and len(parts) == 2 and method == "POST":
             if parts[1] not in KEYS:
                 return 400, {"error": "unknown key"}
@@ -124,13 +139,19 @@ def make_handler(api):
         def _api(self, method):
             body = None
             n = int(self.headers.get("Content-Length") or 0)
+            # LUT uploads are raw files and can be several megabytes.
+            raw = method == "POST" and urlparse(self.path).path.startswith("/api/luts/")
             if n:
-                if n > 1 << 20:
+                if n > (MAX_BYTES if raw else 1 << 20):
                     return self._send(413, {"error": "request too large"})
-                try:
-                    body = json.loads(self.rfile.read(n))
-                except ValueError:
-                    return self._send(400, {"error": "invalid JSON"})
+                data = self.rfile.read(n)
+                if raw:
+                    body = data
+                else:
+                    try:
+                        body = json.loads(data)
+                    except ValueError:
+                        return self._send(400, {"error": "invalid JSON"})
             try:
                 code, out = api.handle(method, urlparse(self.path).path, body)
             except EngineError as e:
@@ -168,8 +189,8 @@ def make_handler(api):
     return Handler
 
 
-def serve(socket_path, bind, port, profiles_dir):
-    api = Api(EngineClient(socket_path), Profiles(profiles_dir))
+def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts"):
+    api = Api(EngineClient(socket_path), Profiles(profiles_dir), Luts(luts_dir))
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     print(f"kestrel-ui on http://{bind}:{port}/ (engine: {socket_path})", flush=True)
     try:

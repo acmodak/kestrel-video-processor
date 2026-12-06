@@ -19,7 +19,10 @@ processed on the GPU and sent straight to the projector or TV.
 - **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
   reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
   built at full resolution on the GPU, with scene-cut and confidence fallbacks.
-- **Calibration:** 3D LUTs (.cube), display gamut mapping, SDR / HDR10 output.
+- **Calibration:** network pattern generator for Calman, ColourSpace, HCFR
+  and DisplayCAL (Resolve protocol, exact code values), 3D LUTs (.cube)
+  uploaded in the web UI with separate SDR and HDR10 LUTs, display gamut
+  mapping, SDR / HDR10 output.
 - **Subtitles** for files: text (SRT, ASS, WebVTT) and image (PGS, DVD, DVB)
   tracks and sidecar files, chosen by language (forced-only when you understand
   the audio), kept on the visible screen, at a comfortable brightness in HDR.
@@ -43,7 +46,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu | done, 70 unit tests |
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 75 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
@@ -52,7 +55,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | Subtitles (libass text, PGS/DVD/DVB images, sidecar files), audio/subtitle track selection | done, tested with generated files |
 | Projector lens memories (JVC, Sony) | done against fake projectors that check the bytes; not yet run on a real projector |
 | On-screen menu (libass-drawn, remote / web / API keys) | done, 8 unit tests |
-| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 14 UI tests; guide in `docs/ui.md` |
+| Calibration: Resolve-protocol pattern generator, LUT upload, SDR/HDR10 LUTs | done; exact patch values checked end to end; not yet run against real calibration software |
+| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 16 UI tests; guide in `docs/ui.md` |
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
@@ -80,7 +84,7 @@ build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
 cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 ```
 
-More: [web UI guide](docs/ui.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+More: [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
 [capture](docs/capture.md)

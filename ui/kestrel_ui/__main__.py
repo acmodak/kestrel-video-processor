@@ -10,8 +10,9 @@ def main():
     p.add_argument("--bind", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--profiles", default="/var/lib/kestrel/profiles", help="profile directory")
+    p.add_argument("--luts", default="/var/lib/kestrel/luts", help="calibration LUT directory")
     a = p.parse_args()
-    serve(a.socket, a.bind, a.port, a.profiles)
+    serve(a.socket, a.bind, a.port, a.profiles, a.luts)
 
 
 if __name__ == "__main__":

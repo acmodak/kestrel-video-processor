@@ -5,6 +5,7 @@
 #include "io/cube_lut.hpp"
 
 #include <libplacebo/filters.h>
+#include <libplacebo/shaders/custom.h>
 #include <libplacebo/shaders/colorspace.h>
 #include <libplacebo/shaders/sampling.h>
 #include <libplacebo/tone_mapping.h>
@@ -20,6 +21,7 @@ Pipeline::~Pipeline()
     pl_lut_free(&lut_);
     pl_tex_destroy(ctx_.gpu(), &inter_);
     pl_tex_destroy(ctx_.gpu(), &final_);
+    pl_tex_destroy(ctx_.gpu(), &patch_tex_);
 }
 
 static const pl_tone_map_function *curve_by_name(const std::string &n)
@@ -66,7 +68,11 @@ void Pipeline::configure(const Settings &s)
     curve_ = curve_by_name(s.tonemap.curve);
     out_color_ = color_for(s.display);
 
-    std::string want = s.calibration.enabled ? s.calibration.lut3d_path : std::string();
+    // HDR10 has its own LUT when one is set (a LUT is made for one signal).
+    const auto &cal = s.calibration;
+    std::string want = !cal.enabled ? std::string()
+                       : s.display.output == "hdr10" && !cal.lut3d_path_hdr.empty() ? cal.lut3d_path_hdr
+                                                                                    : cal.lut3d_path;
     if (want != lut_path_) {
         pl_lut_free(&lut_);
         lut_path_ = want;
@@ -190,6 +196,72 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     if (!pl_render_image(ctx_.renderer(), &image, &inter, &params))
         return false;
     return warp_to_target(target_in, p);
+}
+
+bool Pipeline::render_patch(const pl_frame &target_in, const float fg[3], const float bg[3], const float rect[4],
+                            bool apply_lut)
+{
+    pl_gpu gpu = ctx_.gpu();
+    pl_tex tgt_tex = target_in.planes[0].texture;
+    const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
+    // 32-bit float where possible, so 10- and 12-bit code values stay exact.
+    pl_fmt f = pl_find_named_fmt(gpu, "rgba32f");
+    if (!f || !(f->caps & PL_FMT_CAP_STORABLE))
+        f = ctx_.fmt_working();
+    if (!tex_ensure(gpu, &patch_tex_, tex_desc(ow, oh, f, true, true)))
+        return false;
+    float out_size[2] = {float(ow), float(oh)};
+    float fgv[3] = {fg[0], fg[1], fg[2]}, bgv[3] = {bg[0], bg[1], bg[2]};
+    float r[4] = {rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]};
+    pl_shader_var vars[] = {
+        {.var = pl_var_vec2("out_size"), .data = out_size},
+        {.var = pl_var_vec3("patch_fg"), .data = fgv},
+        {.var = pl_var_vec3("patch_bg"), .data = bgv},
+        {.var = pl_var_vec4("patch_rect"), .data = r},
+    };
+    pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
+    pl_custom_shader cs{};
+    cs.description = "kestrel calibration patch";
+    cs.body = R"(
+        vec2 p = (vec2(gl_GlobalInvocationID.xy) + 0.5) / out_size;
+        bool in_patch = p.x >= patch_rect.x && p.y >= patch_rect.y && p.x < patch_rect.z && p.y < patch_rect.w;
+        color = vec4(in_patch ? patch_fg : patch_bg, 1.0);
+    )";
+    cs.input = PL_SHADER_SIG_NONE;
+    cs.output = PL_SHADER_SIG_COLOR;
+    cs.variables = vars;
+    cs.num_variables = 4;
+    cs.compute = true;
+    cs.output_w = ow;
+    cs.output_h = oh;
+    if (!pl_shader_custom(sh, &cs)) {
+        pl_dispatch_abort(ctx_.dispatch(), &sh);
+        return false;
+    }
+    if (!dispatch_run(ctx_.dispatch(), &sh, patch_tex_))
+        return false;
+    // The patch values are already in the output's encoding: copy them across
+    // unchanged (same colour space on both sides), optionally through the LUT.
+    pl_frame fin{};
+    fin.num_planes = 1;
+    fin.planes[0].texture = patch_tex_;
+    fin.planes[0].components = 3;
+    for (int i = 0; i < 3; i++)
+        fin.planes[0].component_mapping[i] = i;
+    fin.repr = pl_color_repr_rgb;
+    fin.color = target_in.color;
+    fin.crop = {0, 0, float(ow), float(oh)};
+    pl_frame tgt = target_in;
+    tgt.crop = {0, 0, float(ow), float(oh)};
+    if (apply_lut && lut_) {
+        tgt.lut = lut_;
+        tgt.lut_type = PL_LUT_NATIVE;
+    }
+    pl_render_params copy = pl_render_default_params;
+    copy.color_map_params = &pl_color_map_default_params;
+    copy.deband_params = nullptr;
+    copy.peak_detect_params = nullptr;
+    return pl_render_image(ctx_.renderer(), &fin, &tgt, &copy);
 }
 
 pl_frame Pipeline::inter_frame(const pl_frame &target_in) const
