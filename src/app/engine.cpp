@@ -105,7 +105,8 @@ bool Engine::open_source()
                           settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
-        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec);
+        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec,
+                                     &settings_.subtitles);
 #else
         KLOGE("engine", "built without FFmpeg: no file playback");
         return false;
@@ -219,6 +220,72 @@ bool Engine::init()
     return true;
 }
 
+void Engine::reselect_subtitles()
+{
+    const auto &s = settings_.subtitles;
+    TrackList tl = source_->tracks();
+    std::string alang;
+    for (const auto &t : tl.audio)
+        if (t.id == tl.audio_current)
+            alang = t.lang;
+    int id = s.track == -2 ? -1 : s.track >= 0 ? s.track : choose_subtitle(tl.subtitles, s.mode, s.languages, alang);
+    if (source_->select_subtitle(id) && source_->can_seek()) {
+        seek_to_ = position_.load(); // read the track's earlier packets again
+        seek_req_ = true;
+    }
+    refresh_tracks_json();
+}
+
+void Engine::refresh_tracks_json()
+{
+    json j = json::object();
+    if (source_) {
+        TrackList tl = source_->tracks();
+        auto list = [](const std::vector<TrackInfo> &v) {
+            json a = json::array();
+            for (const auto &t : v)
+                a.push_back({{"id", t.id}, {"lang", t.lang}, {"title", t.title}, {"codec", t.codec},
+                             {"forced", t.forced}, {"default", t.is_default}, {"sdh", t.sdh},
+                             {"text", t.text}, {"external", t.external}, {"channels", t.channels}});
+            return a;
+        };
+        j = {{"audio", list(tl.audio)}, {"subtitles", list(tl.subtitles)},
+             {"audio_current", tl.audio_current}, {"subtitle_current", tl.subtitle_current}};
+    }
+    std::lock_guard<std::mutex> lk(status_m_);
+    tracks_json_ = j;
+}
+
+void Engine::update_subtitles(double t)
+{
+    if (!source_)
+        return;
+    const auto &ss = settings_.subtitles;
+    const DisplayMode m = sink_->mode();
+    SubLayout L;
+    L.out_w = m.width;
+    L.out_h = m.height;
+    L.src = placement_.src;
+    L.dst = placement_.dst;
+    L.video_w = src_info_.width;
+    L.video_h = src_info_.height;
+    L.scale = ss.scale;
+    L.margin = ss.margin;
+    L.pixel_aspect = std::max(settings_.aspect.anamorphic_factor, 1.0f);
+    // The area subtitles stay inside: the picture, or the whole screen; never
+    // under a mask.
+    RectF a = ss.placement == "picture" ? placement_.dst : placement_.screen;
+    const auto &as = settings_.aspect;
+    a.x0 = std::max({a.x0, 0.0f, as.mask_left * m.width});
+    a.x1 = std::min({a.x1, float(m.width), m.width - as.mask_right * m.width});
+    a.y0 = std::max({a.y0, 0.0f, as.mask_top * m.height});
+    a.y1 = std::min({a.y1, float(m.height), m.height - as.mask_bottom * m.height});
+    L.area = a;
+    SubImage img;
+    if (source_->subtitles(t, L, &img))
+        pipeline_->set_subtitles(img);
+}
+
 void Engine::apply_settings_if_changed()
 {
     uint64_t v = settings_version_.load();
@@ -235,8 +302,40 @@ void Engine::apply_settings_if_changed()
             settings_.geometry.enabled = false;
             if (settings_.aspect.mode == "nls") settings_.aspect.mode = "fit";
         }
+        // A new film: its tracks are chosen afresh.
+        if (pending_.input.path != open_input_.path || pending_.input.source != open_input_.source) {
+            pending_.audio.track = settings_.audio.track = -1;
+            pending_.subtitles.track = settings_.subtitles.track = -1;
+        }
     }
     applied_version_ = v;
+    // Game mode: no look-ahead and no interpolation, so the picture leaves as
+    // soon as it arrives. Auto: capture input above 30 fps (consoles, PCs).
+    {
+        const auto &gm = settings_.input.game_mode;
+        const bool live_fast = settings_.input.source == "decklink" && src_info_.fps > 30.5;
+        bool game = gm == "on" || (gm == "auto" && live_fast);
+        if (game != game_active_)
+            KLOGI("engine", "game mode %s", game ? "on" : "off");
+        game_active_ = game;
+        if (game) {
+            settings_.tonemap.lookahead_frames = 0;
+            settings_.interp.enabled = false;
+        }
+    }
+    // Track changes on the open film.
+    if (source_ && open_input_.source == "file" && !reopen_) {
+        const auto &a = settings_.audio, &b = applied_audio_;
+        if (a.track != b.track || a.languages != b.languages) {
+            reopen_ = true; // a new audio decoder: reopen and continue where we were
+            resume_at_ = position_.load();
+        }
+        const auto &s = settings_.subtitles, &o = applied_subs_;
+        if (s.track != o.track || s.mode != o.mode || s.languages != o.languages)
+            reselect_subtitles();
+    }
+    applied_subs_ = settings_.subtitles;
+    applied_audio_ = settings_.audio;
     {
         const auto &a = settings_.input, &b = open_input_;
         if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device))
@@ -244,6 +343,7 @@ void Engine::apply_settings_if_changed()
     }
     pipeline_->configure(settings_);
     sink_->set_color(pipeline_->output_color());
+    projector_.configure(settings_.projector);
 
     const auto &t = settings_.tonemap;
     PeakTrackerParams pp;
@@ -467,7 +567,7 @@ bool Engine::present_one()
                          : settings_.input.source == "decklink"     ? ClockMode::Live
                          : src_info_.has_audio                      ? ClockMode::Audio
                                                                     : ClockMode::Wall;
-        double latency = (settings_.tonemap.lookahead_frames + 2) / fps;
+        double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
         clock_.reset(mode, f->pts, now(), out_hz_, latency);
         KLOGI("engine", "clock: %s", clock_name(mode));
     }
@@ -580,8 +680,8 @@ bool Engine::present_one()
         pin.out_h = sink_->mode().height;
         pin.active = nearest->area;
         placement_ = compute_placement(pin, settings_.aspect, settings_.geometry);
-        if (placement_.needs_warp || placement_.num_masks > 0)
-            pipeline_->update_warp(placement_, settings_.geometry, pin.out_w, pin.out_h);
+        // Always kept current: subtitles can need the post pass at any time.
+        pipeline_->update_warp(placement_, settings_.geometry, pin.out_w, pin.out_h);
         placed_area_ = nearest->area;
         placed_version_ = applied_version_;
         placed_ = true;
@@ -607,6 +707,12 @@ bool Engine::present_one()
             tap_pending_ = false;
         }
     }
+
+    update_subtitles(t);
+    // Lens memory for the film's shape (sent on another thread).
+    if (realtime && settings_.projector.type != "none")
+        if (int mem = lens_.update(settings_.projector, placement_.content_aspect, now()))
+            projector_.recall(mem);
 
     // Render and present.
     auto t_r = clk::now();
@@ -679,6 +785,8 @@ void Engine::restart_source()
     if (source_)
         source_->release_gpu(gpu);
     source_.reset();
+    pipeline_->set_subtitles({});
+    lens_.reset();
     tracker_.reset();
     bars_.reset();
     eof_ = false;
@@ -690,8 +798,17 @@ void Engine::restart_source()
         source_.reset();
         return;
     }
+    applied_subs_ = settings_.subtitles;
+    applied_audio_ = settings_.audio;
+    refresh_tracks_json();
+    settings_version_++; // re-evaluate game mode for the new source
     if (!source_)
         return; // idle
+    if (resume_at_ > 0 && source_->can_seek()) {
+        seek_to_ = resume_at_;
+        seek_req_ = true;
+    }
+    resume_at_ = -1;
     // Follow the new source's frame rate.
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
     double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
@@ -738,6 +855,23 @@ void Engine::handle_actions()
         } else if (a.rfind("seek:", 0) == 0) {
             seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
             seek_req_ = true;
+        } else if ((a == "subs:next" || a == "audio:next") && source_) {
+            // Cycle through the tracks; subtitles go round through "off".
+            TrackList tl = source_->tracks();
+            const bool subs = a == "subs:next";
+            std::vector<int> ids;
+            if (subs)
+                ids.push_back(-2);
+            for (const auto &t : subs ? tl.subtitles : tl.audio)
+                ids.push_back(t.id);
+            int cur = subs ? (tl.subtitle_current < 0 ? -2 : tl.subtitle_current) : tl.audio_current;
+            auto it = std::find(ids.begin(), ids.end(), cur);
+            if (ids.size() > 1) {
+                int next = it == ids.end() || it + 1 == ids.end() ? ids.front() : *(it + 1);
+                std::lock_guard<std::mutex> lk(settings_m_);
+                (subs ? pending_.subtitles.track : pending_.audio.track) = next;
+                settings_version_++;
+            }
         } else if (a == "stop") {
             // Back / Stop first clears an alignment pattern left on the
             // screen; only the next press stops playback.
@@ -967,6 +1101,9 @@ json Engine::status_json()
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},
+        {"game_mode", game_active_},
+        {"projector", {{"memory", projector_.last_sent()}, {"error", projector_.last_error()}}},
+        {"tracks", tracks_json_},
         {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
                       {"position", position_.load()},
                       {"duration", source_ ? source_->duration() : 0.0},
@@ -1078,6 +1215,13 @@ json Engine::handle(const json &req)
     if (cmd == "timings") {
         auto s = status_json();
         return {{"ok", true}, {"timings_ms", s["timings_ms"]}, {"counters", s["counters"]}};
+    }
+    if (cmd == "projector") {
+        // Recall a lens memory now (setting up / testing), or just report.
+        int mem = req.value("memory", 0);
+        if (mem > 0)
+            projector_.recall(mem);
+        return {{"ok", true}, {"memory", projector_.last_sent()}, {"error", projector_.last_error()}};
     }
     if (cmd == "bypass") {
         {

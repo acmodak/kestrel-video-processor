@@ -12,6 +12,7 @@
     POST /api/profiles/<name>/load
     DELETE /api/profiles/<name>
     POST /api/debug/<cmd>       bypass | trace | tap | freeze | step  (JSON body = arguments)
+    POST /api/projector         {"memory": n}: recall lens memory n now (testing the set-up)
 
 Standard library only, so it runs on a minimal system.
 """
@@ -82,6 +83,13 @@ class Api:
             if len(parts) == 2 and method == "DELETE":
                 self.profiles.delete(parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "projector" and method == "POST":
+            mem = body.get("memory", 0) if isinstance(body, dict) else 0
+            if not isinstance(mem, int) or not 0 <= mem <= 10:
+                return 400, {"error": "memory must be 0 to 10"}
+            r = self._engine("projector", memory=mem)
+            r.pop("ok", None)
+            return 200, r
         if head == "debug" and len(parts) == 2 and method == "POST" and parts[1] in DEBUG_CMDS:
             args = body if isinstance(body, dict) else {}
             r = self._engine(parts[1], **args)

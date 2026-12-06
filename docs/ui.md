@@ -13,8 +13,9 @@ what a real Nvidia GPU gives.
 **Contents:** [Opening the UI](#opening-the-ui) ·
 [How changes work](#how-changes-work) · [The page](#the-page) ·
 [Tone mapping](#tone-mapping) · [Picture shape](#picture-shape) ·
-[Geometry](#geometry) · [Motion](#motion) · [Display](#display) ·
-[Audio](#audio) · [Calibration](#calibration) · [Input](#input) ·
+[Geometry](#geometry) · [Projector](#projector) · [Motion](#motion) ·
+[Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
+[Calibration](#calibration) · [Input](#input) ·
 [Profiles](#profiles) · [Debug](#debug) ·
 [Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
 [Troubleshooting](#troubleshooting)
@@ -372,6 +373,62 @@ millisecond at 4K on a mid-range Nvidia GPU, by estimate); convergence makes
 it three samples per pixel, and areas the correction shrinks by more than a
 quarter take four to nine.
 
+## Projector
+
+![Projector tab](img/ui/tab-projector.png)
+
+For a constant-height scope screen with a projector that zooms its lens: Kestrel
+recalls the projector's lens memory to match each film's shape, over the
+network. Supported: **JVC D-ILA** projectors (their Installation memories) and
+**Sony** projectors (their Picture Positions, over PJ Talk).
+
+Set up the memories on the projector first (zoom, focus and shift for 16:9,
+and for scope), make sure network control is switched on there, then fill in
+this page.
+
+### Connection
+
+| Control | Default | What it does |
+|---|---|---|
+| Projector | none | **jvc**, **sony**, or none (off). |
+| Address | (empty) | The projector's IP address. Give it a fixed address in your router. |
+| Port | 0 | 0 uses the maker's default: JVC 20554, Sony 53484. |
+| Password / community | (empty) | **JVC:** the network password, if one is set on the projector (2021 and later models), up to 16 characters. **Sony:** the PJ Talk community, four characters, "SONY" unless you changed it. |
+
+### Lens memories
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Memory for 16:9 and 1.85 | 0 to 10 | 0 | Memory for pictures narrower than 1.9:1. 0 leaves the lens alone. |
+| Memory for 2.00 to 2.20 | 0 to 10 | 0 | For in-between shapes (2.00:1 films). 0 uses the scope memory. |
+| Memory for scope | 0 to 10 | 0 | For 2.2:1 and wider (2.35, 2.39, 2.40). |
+| Move the lens | film, always, off | film | **film:** move only to a *wider* memory within a film, never back until the next film starts. A studio logo in 16:9 followed by a scope film moves the lens once, and an IMAX section that opens up to 1.90 does not swing the lens back and forth. **always:** follow every lasting change. **off:** never move it. |
+| Wait before moving | 0 to 120 s | 5 | A new shape must last this long first. |
+
+Memory numbers: **JVC** 1–10 are the Installation memories 1–10. **Sony** 1 =
+1.85:1, 2 = 2.35:1, 3 onwards = Custom 1, 2, 3 (as the projector names its
+Picture Positions).
+
+The shape comes from black-bar detection (Picture shape → Detect black bars),
+so keep that on. Commands go out on their own thread: a projector that is off
+or unreachable never holds up the picture.
+
+### Test
+
+The buttons 1–5 recall that memory straight away. The line under "Recall a
+memory now" says what happened last: the memory recalled, or why it failed
+(cannot connect, wrong password, projector in standby, no such memory).
+
+What is sent, for checking against the maker's documents:
+
+| | Connection | Command |
+|---|---|---|
+| JVC | TCP; projector sends `PJ_OK`, Kestrel sends `PJREQ` (or `PJREQ_` + password, padded to 16 with NUL), projector sends `PJACK` | `21 89 01 49 4E 4D 4C 3n 0A` (Installation Mode Load, n = memory − 1); acknowledged `06 89 01 49 4E 0A` |
+| Sony | TCP, SDCP version 2 | `02 0A` + community + `00 00 66 02 00 0n` (Picture Position, n = memory − 1); the reply's 7th byte is `01` when accepted |
+
+JVC models from 2024 on that ask for a hashed password are not tested; if the
+projector refuses the password, clear it on the projector while testing.
+
 ## Motion
 
 ![Motion tab](img/ui/tab-motion.png)
@@ -427,6 +484,61 @@ receiver (see `docs/capture.md`).
 | Audio device | ALSA name | default | The HDMI output, e.g. `hdmi:CARD=NVidia,DEV=0`. `aplay -L` on the box lists the names. |
 | Bitstream | on / off | on | Send Dolby Digital, DD+, TrueHD (Atmos), DTS and DTS-HD MA untouched for the receiver to decode. Off: decode to PCM on the box. |
 | Lip sync | −500 to 500 ms | 0 | Positive delays the sound. Use it to match the display's and receiver's own delays. |
+| Preferred languages | list | (empty) | Audio languages in order of preference, such as `en, ja`. Codes can be two or three letters, or English names. Empty: the film's own default track. Ties go to the default track, then the one with most channels. |
+
+To pick an audio track for the film that is playing, use the [Subtitles](#subtitles) tab.
+
+## Subtitles
+
+![Subtitles tab](img/ui/tab-subs.png)
+
+Kestrel draws subtitles itself when it plays a file: text subtitles (SRT,
+ASS/SSA with their styles and embedded fonts, WebVTT) and image subtitles
+(Blu-ray PGS, DVD, DVB). Subtitle files next to the film are found
+automatically when they are named after it: `Film.srt`, `Film.en.srt`,
+`Film.en.forced.srt`, `Film.fr.sdh.ass`. Capture sources arrive with any
+subtitles already in the picture.
+
+Subtitles are added after the picture has been measured for tone mapping, so
+they never change it, and they are drawn before geometry correction, so they
+follow the screen's shape.
+
+### This film
+
+| Control | What it does |
+|---|---|
+| Audio track | Automatic (by preferred language), or a particular track. Changing it restarts the film from the same point after a short pause. |
+| Subtitle track | Automatic (by the rules below), Off, or a particular track. Each is listed with its language, format and flags (forced, SDH, file, default). |
+
+These choices last for the film that is playing. The next film starts with
+automatic choices again, and they are never saved.
+
+### Choosing
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Show subtitles | auto, off, forced, on | auto | **auto:** if the film's audio is in one of your languages, show only *forced* subtitles (signs, foreign-language lines); otherwise show full subtitles in your first language that has them. **forced:** forced subtitles only. **on:** always full subtitles. **off:** none. |
+| Preferred languages | list | en | Your languages in order, such as `en, fr`. |
+
+Full subtitles prefer the track marked default, then normal over SDH (for the
+deaf and hard of hearing), then tracks inside the file over separate files.
+A track counts as forced when the file marks it so, or its name contains
+"forced".
+
+### Look
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Size | 0.5 to 2 | 1 | Relative to the size the subtitles were made with. |
+| Brightness | 20 to 400 nits | 80 | How bright white text is. Subtitles at full HDR brightness are glaring in a dark room; 60–100 nits is comfortable. On an SDR output it cannot go above Display peak. |
+| Keep inside | screen, picture | screen | **screen:** subtitles stay inside the screen area. On a 16:9 screen a letterboxed scope film then gets its subtitles in the black bar below the picture. **picture:** subtitles stay on the picture itself. Either way, image subtitles that would fall off a cropped or zoomed screen are moved up into view. |
+| Bottom gap | 0 to 0.3 | 0.04 | Distance from the bottom of that area, as a fraction of its height. |
+
+With an anamorphic lens, text is drawn squeezed so the lens restores its
+proportions.
+
+On the remote: **S** (or a Subtitle key) cycles through the subtitle tracks
+and Off; **A** cycles the audio tracks.
 
 ## Calibration
 
@@ -450,6 +562,7 @@ Applied after tone mapping and before geometry, in the output's own encoding.
 | Loop file | on / off | off | Start the file again at its end. |
 | Hardware decoding | auto, cuda, vaapi, vulkan, no | auto | **auto** tries the Nvidia decoder and falls back to the CPU. |
 | DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
+| Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
 
 Changing the source or file switches straight away. Input settings belong to
 the box and are never part of a profile.
@@ -500,6 +613,8 @@ CEC that sends key presses), not in the web UI.
 | ↑, Page Up, Next | Forward 60 s |
 | ↓, Page Down, Previous | Back 60 s |
 | Esc, Backspace, X, Q, Stop, Back | Stop. If an alignment pattern is showing, the first press clears it instead. |
+| S, T, Subtitle | Next subtitle track (round through Off) |
+| A, Audio track | Next audio track (restarts from the same point) |
 
 ## REST API
 
@@ -521,6 +636,12 @@ answering).
 | `POST /api/profiles/<name>/load` | Load a profile |
 | `DELETE /api/profiles/<name>` | Delete a profile |
 | `POST /api/debug/<cmd>` | `bypass`, `trace`, `tap`, `freeze` or `step`; body holds the arguments as in `docs/debugging.md` |
+| `POST /api/projector` | `{"memory": n}` recalls lens memory n now (1–10); `{"memory": 0}` only reports the last result |
+
+`GET /api/status` also reports `tracks` (the film's audio and subtitle tracks
+with `id`, `lang`, `codec`, `forced`, `sdh`, `external`, `channels`, and the
+current ones), `game_mode` (true while it is in effect) and `projector` (last
+memory recalled and the last error).
 
 Examples:
 
@@ -537,6 +658,13 @@ curl -s -X POST $B/settings -d '{"geometry":{"pattern":"off"}}' >/dev/null
 
 # Switch to a profile when the room lights go on
 curl -s -X POST $B/profiles/Daytime/load >/dev/null
+
+# Subtitles off for this film; prefer Japanese audio from now on
+curl -s -X POST $B/settings -d '{"subtitles":{"track":-2}}' >/dev/null
+curl -s -X POST $B/settings -d '{"audio":{"languages":"ja, en"}}' >/dev/null
+
+# Recall lens memory 2 (scope)
+curl -s -X POST $B/projector -d '{"memory":2}'
 ```
 
 ### Geometry settings in JSON
@@ -580,3 +708,6 @@ curl -s -X POST $B/profiles/Daytime/load >/dev/null
 | Geometry looks fine in the UI preview but wrong on the screen | The preview shows the picture before geometry correction. Judge geometry on the screen with a pattern. |
 | Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Output rate, or check Debug → Timings for the slow stage. |
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
+| No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |
+| Subtitle file not found | It must sit in the film's folder and start with the film's file name: `Film.mkv` → `Film.en.srt`. |
+| Lens doesn't move | Projector tab → press a test button and read the line under it. Network control must be on in the projector's menu; JVC accepts one controller at a time. In "film" mode the lens never moves back to a narrower memory during a film, by design. |

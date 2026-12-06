@@ -12,6 +12,7 @@
 
 #include "analysis/bars.hpp"
 #include "analysis/peak_tracker.hpp"
+#include "control/projector.hpp"
 #include "core/settings.hpp"
 #include "geometry/placement.hpp"
 #include "gpu/analyzer.hpp"
@@ -166,6 +167,16 @@ private:
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
     bool reopen_ = false;          // input settings changed: switch source
+    double resume_at_ = -1;
+    ProjectorClient projector_;    // lens memories
+    LensFollower lens_;        // after a reopen (new audio track): continue here
+    bool game_active_ = false;     // low-latency mode in effect
+    SubtitleSettings applied_subs_;
+    AudioSettings applied_audio_;
+    nlohmann::json tracks_json_ = nlohmann::json::object(); // for status, under status_m_
+    void refresh_tracks_json();
+    void reselect_subtitles();
+    void update_subtitles(double t);
     // transport (set from the control thread, applied on the render thread)
     std::atomic<bool> pause_req_{false}, paused_{false};
     std::atomic<bool> seek_req_{false};

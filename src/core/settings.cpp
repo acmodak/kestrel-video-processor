@@ -28,8 +28,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
                                                 model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec,
+                                                game_mode)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
+                                                hold_seconds, memory_narrow, memory_medium, memory_wide)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, languages, track, scale, nits,
+                                                placement, margin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
                                                 max_frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
@@ -157,6 +162,7 @@ void to_json(json &j, const Settings &s)
     j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"aspect", s.aspect},
              {"geometry", s.geometry}, {"scaling", s.scaling},         {"interp", s.interp},
              {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
+             {"subtitles", s.subtitles},       {"projector", s.projector},
              {"output", s.output},
              {"server", s.server},     {"log_level", s.log_level}};
 }
@@ -174,6 +180,8 @@ void from_json(const json &j, Settings &s)
     s.calibration = j.value("calibration", d.calibration);
     s.input = j.value("input", d.input);
     s.audio = j.value("audio", d.audio);
+    s.subtitles = j.value("subtitles", d.subtitles);
+    s.projector = j.value("projector", d.projector);
     s.output = j.value("output", d.output);
     s.server = j.value("server", d.server);
     s.log_level = j.value("log_level", d.log_level);
@@ -221,6 +229,10 @@ const std::vector<Range<float>> &float_ranges()
         {"aspect.mask_right", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_right; }},
         {"aspect.detect_threshold", 0.005f, 0.2f, [](Settings &s) { return &s.aspect.detect_threshold; }},
         {"geometry.barrel", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel; }},
+        {"subtitles.scale", 0.5f, 2.0f, [](Settings &s) { return &s.subtitles.scale; }},
+        {"projector.hold_seconds", 0, 120, [](Settings &s) { return &s.projector.hold_seconds; }},
+        {"subtitles.nits", 20, 400, [](Settings &s) { return &s.subtitles.nits; }},
+        {"subtitles.margin", 0, 0.3f, [](Settings &s) { return &s.subtitles.margin; }},
         {"geometry.barrel_k2", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel_k2; }},
         {"geometry.lens_center_y", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.lens_center_y; }},
         {"geometry.curve_edge_height", -0.15f, 0.15f, [](Settings &s) { return &s.geometry.curve_edge_height; }},
@@ -250,6 +262,12 @@ const std::vector<Range<int>> &int_ranges()
         {"server.port", 1, 65535, [](Settings &s) { return &s.server.port; }},
         {"output.max_frames", 0, 1 << 30, [](Settings &s) { return &s.output.max_frames; }},
         {"input.decklink_device", 0, 15, [](Settings &s) { return &s.input.decklink_device; }},
+        {"subtitles.track", -2, 1 << 20, [](Settings &s) { return &s.subtitles.track; }},
+        {"audio.track", -1, 1 << 20, [](Settings &s) { return &s.audio.track; }},
+        {"projector.port", 0, 65535, [](Settings &s) { return &s.projector.port; }},
+        {"projector.memory_narrow", 0, 10, [](Settings &s) { return &s.projector.memory_narrow; }},
+        {"projector.memory_medium", 0, 10, [](Settings &s) { return &s.projector.memory_medium; }},
+        {"projector.memory_wide", 0, 10, [](Settings &s) { return &s.projector.memory_wide; }},
         {"geometry.pattern_focus", -1, 100 + 17 * 17 - 1, [](Settings &s) { return &s.geometry.pattern_focus; }},
     };
     return r;
@@ -276,6 +294,11 @@ const std::vector<Choice> &choices()
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
         {"geometry.pattern", {"off", "grid", "points", "convergence"}, [](Settings &s) { return &s.geometry.pattern; }},
+        {"subtitles.mode", {"auto", "off", "forced", "on"}, [](Settings &s) { return &s.subtitles.mode; }},
+        {"subtitles.placement", {"screen", "picture"}, [](Settings &s) { return &s.subtitles.placement; }},
+        {"input.game_mode", {"auto", "off", "on"}, [](Settings &s) { return &s.input.game_mode; }},
+        {"projector.type", {"none", "jvc", "sony"}, [](Settings &s) { return &s.projector.type; }},
+        {"projector.follow", {"film", "always", "off"}, [](Settings &s) { return &s.projector.follow; }},
     };
     return c;
 }
@@ -369,6 +392,9 @@ bool save_settings(const std::string &path, const Settings &s, std::string *err)
         Settings keep = s;
         keep.geometry.pattern = "off";
         keep.geometry.pattern_focus = -1;
+        // Track numbers belong to one film.
+        keep.audio.track = -1;
+        keep.subtitles.track = -1;
         f << json(keep).dump(2) << "\n";
         if (!f.good()) {
             if (err) *err = "write failed";
@@ -396,7 +422,8 @@ json settings_schema()
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path",
-                          "audio.device"})
+                          "audio.device", "audio.languages", "subtitles.languages", "projector.host",
+                          "projector.password"})
         out[s] = {{"type", "string"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};

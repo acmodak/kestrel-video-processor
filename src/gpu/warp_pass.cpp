@@ -26,7 +26,29 @@ WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output)
     return w;
 }
 
-WarpPass::~WarpPass() { pl_tex_destroy(ctx_.gpu(), &map_); }
+WarpPass::~WarpPass()
+{
+    pl_tex_destroy(ctx_.gpu(), &map_);
+    pl_tex_destroy(ctx_.gpu(), &sub_);
+}
+
+void WarpPass::set_subtitles(const SubImage &img)
+{
+    sub_on_ = false;
+    if (img.empty())
+        return;
+    pl_fmt f = pl_find_named_fmt(ctx_.gpu(), "rgba8");
+    if (!f || !tex_ensure(ctx_.gpu(), &sub_, tex_desc(img.w, img.h, f, false, false, true)) ||
+        !tex_upload(ctx_.gpu(), sub_, img.rgba.data())) {
+        KLOGE("warp", "cannot upload subtitles");
+        return;
+    }
+    sub_rect_[0] = float(img.x);
+    sub_rect_[1] = float(img.y);
+    sub_rect_[2] = float(img.x + img.w);
+    sub_rect_[3] = float(img.y + img.h);
+    sub_on_ = true;
+}
 
 void WarpPass::set_map(const WarpMap &m, const WarpParams &wp)
 {
@@ -142,6 +164,26 @@ vec3 pattern(vec2 q) {
     return col * W;
 }
 
+// Subtitles: straight-alpha sRGB-like BT.709 code values, turned into the
+// output's encoding at the chosen brightness, over the picture.
+vec3 pq_oetf(vec3 l) {
+    const float m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0;
+    const float c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0, c3 = 2392.0 / 4096.0 * 32.0;
+    vec3 y = pow(max(l, 0.0), vec3(m1));
+    return pow((c1 + c2 * y) / (1.0 + c3 * y), vec3(m2));
+}
+vec3 over_subs(vec2 P, vec3 c) {
+    if (sub_on == 0 || !in_rect(P, sub_rect))
+        return c;
+    vec2 uv = (P - sub_rect.xy) / (sub_rect.zw - sub_rect.xy);
+    vec4 s = texture(sub_tex, uv);
+    if (s.a <= 0.0)
+        return c;
+    vec3 lin = sub_mat * pow(s.rgb, vec3(2.2)) * sub_scale;
+    vec3 enc = sub_pq != 0 ? pq_oetf(lin) : pow(clamp(lin, 0.0, 1.0), vec3(1.0 / sub_gamma));
+    return mix(c, enc, s.a);
+}
+
 // Picture (or pattern) at output position o, with edge coverage.
 vec3 shade(vec2 o) {
     vec2 q = map_at(o);
@@ -161,15 +203,20 @@ vec3 shade(vec2 o) {
     // pixel's footprint so fine detail does not alias.
     float s = max(length(qx * src_size), length(qy * src_size));
     int n = s > 2.25 ? 3 : (s > 1.25 ? 2 : 1);
-    if (n == 1)
-        return sample_bicubic(q) * cov;
-    vec3 acc = vec3(0.0);
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < n; i++) {
-            vec2 t = (vec2(i, j) + 0.5) / float(n) - 0.5;
-            acc += sample_bicubic(q + t.x * qx + t.y * qy);
-        }
-    return acc / float(n * n) * cov;
+    vec3 pic;
+    if (n == 1) {
+        pic = sample_bicubic(q);
+    } else {
+        vec3 acc = vec3(0.0);
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++) {
+                vec2 t = (vec2(i, j) + 0.5) / float(n) - 0.5;
+                acc += sample_bicubic(q + t.x * qx + t.y * qy);
+            }
+        pic = acc / float(n * n);
+    }
+    // Subtitles sit on the picture before the warp, so they follow the screen.
+    return over_subs(q * src_size, pic) * cov;
 }
 )";
 
@@ -205,13 +252,29 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     }
     int conv_on = (wp_.red_px[0] != 0 || wp_.red_px[1] != 0 || wp_.blue_px[0] != 0 || wp_.blue_px[1] != 0);
 
-    pl_shader_desc descs[2] = {};
+    pl_shader_desc descs[3] = {};
     descs[0].desc = {.name = "src_tex", .type = PL_DESC_SAMPLED_TEX};
     descs[0].binding = {.object = src, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
     descs[1].desc = {.name = "warp_map", .type = PL_DESC_SAMPLED_TEX};
     descs[1].binding = {.object = map_, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
+    // Subtitle texture (a 1x1 stand-in when there are none).
+    if (!sub_) {
+        pl_fmt f = pl_find_named_fmt(ctx_.gpu(), "rgba8");
+        static const uint8_t zero[4] = {0, 0, 0, 0};
+        if (f && tex_ensure(ctx_.gpu(), &sub_, tex_desc(1, 1, f, false, false, true)))
+            tex_upload(ctx_.gpu(), sub_, zero);
+    }
+    descs[2].desc = {.name = "sub_tex", .type = PL_DESC_SAMPLED_TEX};
+    descs[2].binding = {.object = sub_, .address_mode = PL_TEX_ADDRESS_CLAMP,
+                        .sample_mode = PL_TEX_SAMPLE_LINEAR};
+    int sub_on = sub_on_ && wp_.pattern == 0, sub_pq = subc_.pq;
+    // GLSL mat3 is column-major: pass the transpose of our row-major matrix.
+    float mat[9];
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++)
+            mat[k * 3 + r] = subc_.mat[r * 3 + k];
 
     pl_shader_var vars[] = {
         {.var = pl_var_vec2("out_size"), .data = out_size},
@@ -229,6 +292,12 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         {.var = pl_var_int("grid_cols"), .data = &wp_.grid_cols},
         {.var = pl_var_int("grid_rows"), .data = &wp_.grid_rows},
         {.var = pl_var_float("pattern_white"), .data = &wp_.white},
+        {.var = pl_var_int("sub_on"), .data = &sub_on},
+        {.var = pl_var_int("sub_pq"), .data = &sub_pq},
+        {.var = pl_var_vec4("sub_rect"), .data = sub_rect_},
+        {.var = pl_var_float("sub_scale"), .data = &subc_.scale},
+        {.var = pl_var_float("sub_gamma"), .data = &subc_.gamma},
+        {.var = pl_var_mat3("sub_mat"), .data = mat},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -239,7 +308,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     cs.input = PL_SHADER_SIG_NONE;
     cs.output = PL_SHADER_SIG_COLOR;
     cs.descriptors = descs;
-    cs.num_descriptors = 2;
+    cs.num_descriptors = 3;
     cs.variables = vars;
     cs.num_variables = int(sizeof(vars) / sizeof(vars[0]));
     cs.compute = true;

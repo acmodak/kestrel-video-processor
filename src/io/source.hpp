@@ -3,6 +3,8 @@
 #pragma once
 
 #include "core/settings.hpp"
+#include "subs/subtitles.hpp"
+#include "subs/tracks.hpp"
 
 #include <libplacebo/gpu.h>
 #include <libplacebo/renderer.h>
@@ -19,6 +21,11 @@ struct SourceInfo {
     bool live = false;       // capture: frames arrive in real time, cannot be paused
     bool has_audio = false;
     std::string description;
+};
+
+struct TrackList {
+    std::vector<TrackInfo> audio, subtitles;
+    int audio_current = -1, subtitle_current = -1;
 };
 
 // One decoded / captured frame, waiting to be put on the GPU.
@@ -50,14 +57,23 @@ public:
     virtual bool seek(double) { return false; }
     // Free GPU objects owned by the source (called before the GPU goes away).
     virtual void release_gpu(pl_gpu) {}
+    // Files: audio and subtitle tracks.
+    virtual TrackList tracks() const { return {}; }
+    // Show subtitle track `id` (-1: none). Returns true when the caller should
+    // seek to the current position so the track's earlier events are read again.
+    virtual bool select_subtitle(int) { return false; }
+    // Subtitles at source time t. Returns true when *out changed since last call.
+    virtual bool subtitles(double, const SubLayout &, SubImage *) { return false; }
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
 #ifdef KESTREL_WITH_FFMPEG
 // `audio` (nullptr: no sound) selects the device and bitstream passthrough.
+// `subs` chooses the subtitle track to start with.
 std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop,
                                                 const AudioSettings *audio,
-                                                const std::string &hwdec = "auto");
+                                                const std::string &hwdec = "auto",
+                                                const SubtitleSettings *subs = nullptr);
 #endif
 #ifdef KESTREL_WITH_DECKLINK
 std::unique_ptr<VideoSource> make_decklink_source(int device_index);

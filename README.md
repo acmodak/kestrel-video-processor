@@ -20,6 +20,13 @@ processed on the GPU and sent straight to the projector or TV.
   reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
   built at full resolution on the GPU, with scene-cut and confidence fallbacks.
 - **Calibration:** 3D LUTs (.cube), display gamut mapping, SDR / HDR10 output.
+- **Subtitles** for files: text (SRT, ASS, WebVTT) and image (PGS, DVD, DVB)
+  tracks and sidecar files, chosen by language (forced-only when you understand
+  the audio), kept on the visible screen, at a comfortable brightness in HDR.
+  Audio tracks chosen by language too.
+- **Lens memories:** JVC and Sony projectors move their lens to match each
+  film's shape (constant-height scope screens).
+- **Game mode:** no look-ahead or interpolation for consoles and PCs.
 - **Software genlock** for capture: follows the source clock, absorbs drift.
 - **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
   trace, bypass switches, freeze/step, timings).
@@ -34,13 +41,15 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock | done, 46 unit tests |
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control | done, 62 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
 | Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
 | Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
-| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 11 UI tests; guide in `docs/ui.md` |
+| Subtitles (libass text, PGS/DVD/DVB images, sidecar files), audio/subtitle track selection | done, tested with generated files |
+| Projector lens memories (JVC, Sony) | done against fake projectors that check the bytes; not yet run on a real projector |
+| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 13 UI tests; guide in `docs/ui.md` |
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
@@ -53,7 +62,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config libplacebo-dev \
      libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
-     nlohmann-json3-dev
+     nlohmann-json3-dev libass-dev fonts-dejavu-core
 cmake -S . -B build -G Ninja && ninja -C build
 build/kestrel_tests
 

@@ -45,6 +45,10 @@ public:
     // Draw only the geometry alignment pattern (no picture), e.g. while idle.
     bool render_pattern(const Placement &p, const pl_frame &target);
 
+    // Subtitle image for the frames that follow (empty: none).
+    void set_subtitles(const SubImage &img);
+    bool needs_post(const Placement &p) const;
+
     // Rebuild the warp map (call when placement or geometry changes).
     void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);
 

@@ -3,6 +3,8 @@
 // libplacebo with pl_map_avframe (HDR10, HLG and Dolby Vision metadata included).
 //
 // Threads: demux -> {video decode -> frame queue}, {audio decode -> sink}.
+// Subtitle packets are decoded on the demux thread (cheap) into a renderer
+// the present lane asks for the current image.
 // Decoding is on the CPU for now (portable); NVDEC/Vulkan hardware decoding is
 // a later step and only changes how frames are produced, not how they are used.
 #include "core/log.hpp"
@@ -21,6 +23,7 @@ extern "C" {
 #define PL_LIBAV_IMPLEMENTATION 0
 #include <libplacebo/utils/libav.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -122,12 +125,14 @@ private:
 
 class FfmpegSource final : public VideoSource {
 public:
-    FfmpegSource(std::string path, bool loop, const AudioSettings *audio)
+    FfmpegSource(std::string path, bool loop, const AudioSettings *audio, const SubtitleSettings *subs)
         : path_(std::move(path)), loop_(loop), want_audio_(audio != nullptr), vpq_(256), apq_(1024),
           vfq_(12)
     {
         if (audio)
             audio_ = *audio;
+        if (subs)
+            subset_ = *subs;
     }
     ~FfmpegSource() override
     {
@@ -140,6 +145,7 @@ public:
                 t->join();
         avcodec_free_context(&vctx_);
         avcodec_free_context(&actx_);
+        avcodec_free_context(&sctx_);
         avformat_close_input(&fmt_);
         swr_free(&swr_);
     }
@@ -167,8 +173,9 @@ public:
         info_.hdr = vctx_->color_trc == AVCOL_TRC_SMPTE2084 || vctx_->color_trc == AVCOL_TRC_ARIB_STD_B67;
         info_.description = path_;
 
+        list_tracks();
         if (want_audio_) {
-            aidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_AUDIO, -1, vidx_, nullptr, 0);
+            aidx_ = pick_audio();
 #ifdef KESTREL_WITH_ALSA
             // Bitstream when possible: the receiver decodes Dolby / DTS itself.
             if (aidx_ >= 0 && audio_.passthrough) {
@@ -208,6 +215,14 @@ public:
         }
         KLOGI("ffmpeg", "%s: %dx%d @ %.3f fps, %s, audio %s", path_.c_str(), info_.width, info_.height,
               info_.fps, info_.hdr ? "HDR" : "SDR", info_.has_audio ? "on" : "off");
+        {
+            int sid = subset_.track == -2 ? -1
+                      : subset_.track >= 0 ? subset_.track
+                                           : choose_subtitle(tracks_.subtitles, subset_.mode, subset_.languages,
+                                                             current_audio_lang());
+            std::lock_guard<std::mutex> lk(sub_m_);
+            open_subtitle_locked(sid);
+        }
 
         demux_ = std::thread([this] { demux_loop(); });
         vdec_ = std::thread([this] { video_loop(); });
@@ -217,6 +232,44 @@ public:
     }
 
     SourceInfo info() const override { return info_; }
+
+    TrackList tracks() const override
+    {
+        std::lock_guard<std::mutex> lk(sub_m_);
+        TrackList t = tracks_;
+        t.audio_current = info_.has_audio ? aidx_ : -1;
+        t.subtitle_current = sid_;
+        return t;
+    }
+
+    bool select_subtitle(int id) override
+    {
+        std::lock_guard<std::mutex> lk(sub_m_);
+        if (id == sid_)
+            return false;
+        open_subtitle_locked(id);
+        // An embedded track's earlier packets were already read: read them again.
+        return sid_ >= 0 && sid_ < kExternalBase;
+    }
+
+    bool subtitles(double t, const SubLayout &L, SubImage *out) override
+    {
+        std::shared_ptr<SubtitleRenderer> r;
+        {
+            std::lock_guard<std::mutex> lk(sub_m_);
+            r = subr_;
+        }
+        if (!r) {
+            if (had_subs_) { // the track was switched off: clear once
+                had_subs_ = false;
+                *out = {};
+                return true;
+            }
+            return false;
+        }
+        had_subs_ = true;
+        return r->render(t, L, out);
+    }
     void set_hwdec(const std::string &h) { hwdec_ = h; }
 
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
@@ -375,6 +428,225 @@ private:
         return true;
     }
 
+    // ---- tracks and subtitles ----------------------------------------------------
+
+    static std::string tag(AVDictionary *m, const char *k)
+    {
+        AVDictionaryEntry *e = av_dict_get(m, k, nullptr, 0);
+        return e && e->value ? e->value : "";
+    }
+
+    void list_tracks()
+    {
+        for (unsigned i = 0; i < fmt_->nb_streams; i++) {
+            AVStream *st = fmt_->streams[i];
+            const AVCodecParameters *cp = st->codecpar;
+            TrackInfo t;
+            t.id = int(i);
+            t.lang = normalize_lang(tag(st->metadata, "language"));
+            if (t.lang == "und")
+                t.lang.clear();
+            t.title = tag(st->metadata, "title");
+            t.codec = avcodec_get_name(cp->codec_id);
+            t.is_default = st->disposition & AV_DISPOSITION_DEFAULT;
+            std::string tl = t.title;
+            std::transform(tl.begin(), tl.end(), tl.begin(), ::tolower);
+            if (cp->codec_type == AVMEDIA_TYPE_AUDIO) {
+                t.channels = cp->ch_layout.nb_channels;
+                tracks_.audio.push_back(t);
+            } else if (cp->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+                const AVCodecDescriptor *d = avcodec_descriptor_get(cp->codec_id);
+                if (!d || !avcodec_find_decoder(cp->codec_id))
+                    continue;
+                t.text = d->props & AV_CODEC_PROP_TEXT_SUB;
+                if (!(d->props & (AV_CODEC_PROP_TEXT_SUB | AV_CODEC_PROP_BITMAP_SUB)))
+                    continue;
+                t.forced = (st->disposition & AV_DISPOSITION_FORCED) || tl.find("forced") != std::string::npos;
+                t.sdh = (st->disposition & AV_DISPOSITION_HEARING_IMPAIRED) || tl.find("sdh") != std::string::npos;
+                tracks_.subtitles.push_back(t);
+            } else if (cp->codec_type == AVMEDIA_TYPE_ATTACHMENT && cp->extradata_size > 0) {
+                std::string mime = tag(st->metadata, "mimetype");
+                std::string name = tag(st->metadata, "filename");
+                if (mime.find("font") != std::string::npos || mime.find("opentype") != std::string::npos ||
+                    name.find(".ttf") != std::string::npos || name.find(".otf") != std::string::npos ||
+                    name.find(".TTF") != std::string::npos || name.find(".OTF") != std::string::npos)
+                    fonts_.push_back(int(i));
+            }
+        }
+        for (auto &t : find_sidecar_subtitles(path_))
+            tracks_.subtitles.push_back(t);
+    }
+
+    int pick_audio()
+    {
+        if (audio_.track >= 0)
+            for (const auto &t : tracks_.audio)
+                if (t.id == audio_.track)
+                    return t.id;
+        if (!audio_.languages.empty())
+            return choose_audio(tracks_.audio, audio_.languages);
+        return av_find_best_stream(fmt_, AVMEDIA_TYPE_AUDIO, -1, vidx_, nullptr, 0);
+    }
+
+    std::string current_audio_lang() const
+    {
+        for (const auto &t : tracks_.audio)
+            if (t.id == aidx_)
+                return t.lang;
+        return "";
+    }
+
+    // Switch to subtitle track id (-1: none). Caller holds sub_m_.
+    void open_subtitle_locked(int id)
+    {
+        avcodec_free_context(&sctx_);
+        subr_.reset();
+        sid_ = -1;
+        const TrackInfo *t = nullptr;
+        for (const auto &x : tracks_.subtitles)
+            if (x.id == id)
+                t = &x;
+        if (!t)
+            return;
+        auto r = std::make_shared<SubtitleRenderer>();
+        if (t->external) {
+            if (!load_sidecar(*t, *r))
+                return;
+            r->set_persistent(true);
+        } else {
+            AVStream *st = fmt_->streams[t->id];
+            const AVCodec *dec = avcodec_find_decoder(st->codecpar->codec_id);
+            AVCodecContext *ctx = dec ? avcodec_alloc_context3(dec) : nullptr;
+            if (!ctx)
+                return;
+            avcodec_parameters_to_context(ctx, st->codecpar);
+            ctx->pkt_timebase = st->time_base;
+            if (avcodec_open2(ctx, dec, nullptr) < 0) {
+                avcodec_free_context(&ctx);
+                return;
+            }
+            if (t->text) {
+                if (!r->text_available()) {
+                    KLOGW("subs", "built without libass: text subtitles cannot be shown");
+                    avcodec_free_context(&ctx);
+                    return;
+                }
+                std::string header = ctx->subtitle_header
+                                         ? std::string(reinterpret_cast<char *>(ctx->subtitle_header),
+                                                       size_t(ctx->subtitle_header_size))
+                                         : std::string();
+                r->begin_text(header, info_.width, info_.height);
+                for (int fi : fonts_) {
+                    AVStream *fs = fmt_->streams[fi];
+                    r->add_font(tag(fs->metadata, "filename"), fs->codecpar->extradata,
+                                size_t(fs->codecpar->extradata_size));
+                }
+            } else {
+                int cw = st->codecpar->width > 0 ? st->codecpar->width : info_.width;
+                int ch = st->codecpar->height > 0 ? st->codecpar->height : info_.height;
+                r->begin_bitmap(cw, ch);
+            }
+            sctx_ = ctx;
+        }
+        subr_ = std::move(r);
+        sid_ = id;
+        KLOGI("subs", "subtitles: %s%s%s (%s%s)", t->lang.empty() ? "unknown language" : t->lang.c_str(),
+              t->forced ? ", forced" : "", t->sdh ? ", SDH" : "", t->codec.c_str(),
+              t->external ? ", file" : "");
+    }
+
+    // Decode one subtitle packet into the renderer. Caller holds sub_m_.
+    void decode_subtitle_locked(AVPacket *pkt, AVStream *st, SubtitleRenderer *into = nullptr,
+                                AVCodecContext *ctx = nullptr, double zero = -1)
+    {
+        if (!into) into = subr_.get();
+        if (!ctx) ctx = sctx_;
+        if (!into || !ctx)
+            return;
+        if (zero < 0)
+            zero = start_seconds();
+        AVSubtitle s{};
+        int got = 0;
+        if (avcodec_decode_subtitle2(ctx, &s, &got, pkt) < 0 || !got)
+            return;
+        int64_t ts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+        double base = ts != AV_NOPTS_VALUE ? ts * av_q2d(st->time_base) - zero : 0.0;
+        double start = base + s.start_display_time / 1000.0;
+        bool has_end = s.end_display_time > s.start_display_time && s.end_display_time != UINT32_MAX;
+        double dur = has_end ? (s.end_display_time - s.start_display_time) / 1000.0
+                     : pkt->duration > 0 ? pkt->duration * av_q2d(st->time_base)
+                                         : -1.0;
+        if (into->text_available() && ctx->codec_descriptor &&
+            (ctx->codec_descriptor->props & AV_CODEC_PROP_TEXT_SUB)) {
+            for (unsigned i = 0; i < s.num_rects; i++)
+                if (s.rects[i]->ass)
+                    into->add_text(start, dur > 0 ? dur : 5.0, s.rects[i]->ass);
+        } else {
+            SubBitmapEvent ev;
+            ev.start = start;
+            ev.end = dur > 0 ? start + dur : -1.0;
+            for (unsigned i = 0; i < s.num_rects; i++) {
+                const AVSubtitleRect *r = s.rects[i];
+                if (r->type != SUBTITLE_BITMAP || r->w <= 0 || r->h <= 0 || !r->data[0] || !r->data[1])
+                    continue;
+                SubBitmapRect b;
+                b.x = r->x; b.y = r->y; b.w = r->w; b.h = r->h;
+                b.rgba.resize(size_t(r->w) * r->h * 4);
+                const uint32_t *pal = reinterpret_cast<const uint32_t *>(r->data[1]);
+                for (int y = 0; y < r->h; y++)
+                    for (int x = 0; x < r->w; x++) {
+                        uint32_t c = pal[r->data[0][y * r->linesize[0] + x]]; // 0xAARRGGBB
+                        uint8_t *o = &b.rgba[(size_t(y) * r->w + x) * 4];
+                        o[0] = (c >> 16) & 255; o[1] = (c >> 8) & 255; o[2] = c & 255; o[3] = c >> 24;
+                    }
+                ev.rects.push_back(std::move(b));
+            }
+            into->add_bitmap(std::move(ev)); // no rectangles: clears the screen
+        }
+        avsubtitle_free(&s);
+    }
+
+    // A sidecar file is small: read and decode all of it now.
+    bool load_sidecar(const TrackInfo &t, SubtitleRenderer &r)
+    {
+        AVFormatContext *f = nullptr;
+        if (avformat_open_input(&f, t.path.c_str(), nullptr, nullptr) < 0) {
+            KLOGW("subs", "cannot open %s", t.path.c_str());
+            return false;
+        }
+        bool ok = false;
+        AVCodecContext *ctx = nullptr;
+        if (avformat_find_stream_info(f, nullptr) >= 0 && f->nb_streams > 0) {
+            AVStream *st = f->streams[0];
+            const AVCodec *dec = avcodec_find_decoder(st->codecpar->codec_id);
+            ctx = dec ? avcodec_alloc_context3(dec) : nullptr;
+            if (ctx) {
+                avcodec_parameters_to_context(ctx, st->codecpar);
+                ctx->pkt_timebase = st->time_base;
+                // Sidecar text is usually UTF-8; fall back for older files.
+                av_opt_set(ctx, "sub_charenc", "UTF-8", 0);
+                if (avcodec_open2(ctx, dec, nullptr) >= 0 && r.text_available()) {
+                    std::string header = ctx->subtitle_header
+                                             ? std::string(reinterpret_cast<char *>(ctx->subtitle_header),
+                                                           size_t(ctx->subtitle_header_size))
+                                             : std::string();
+                    r.begin_text(header, info_.width, info_.height);
+                    AVPacket *pkt = av_packet_alloc();
+                    while (av_read_frame(f, pkt) >= 0) {
+                        if (pkt->stream_index == 0)
+                            decode_subtitle_locked(pkt, st, &r, ctx, 0.0);
+                        av_packet_unref(pkt);
+                    }
+                    av_packet_free(&pkt);
+                    ok = true;
+                }
+            }
+        }
+        avcodec_free_context(&ctx);
+        avformat_close_input(&f);
+        return ok;
+    }
+
     // Demuxer: reads packets; on seek, repositions and starts a new generation.
     // At the end of the file it waits (a seek may come) instead of exiting.
     void demux_loop()
@@ -397,6 +669,11 @@ private:
                     apq_.reopen();
                     demux_gen_ = gen_.load();
                     at_end = false;
+                    std::lock_guard<std::mutex> sl(sub_m_);
+                    if (sctx_)
+                        avcodec_flush_buffers(sctx_);
+                    if (subr_)
+                        subr_->flush();
                 }
             }
             if (at_end)
@@ -409,6 +686,11 @@ private:
                 apq_.close();
                 at_end = true;
                 continue;
+            }
+            if (pkt->stream_index == sid_) {
+                std::lock_guard<std::mutex> sl(sub_m_);
+                if (pkt->stream_index == sid_)
+                    decode_subtitle_locked(pkt, fmt_->streams[sid_]);
             }
             AVPacket *c = nullptr;
             if (pkt->stream_index == vidx_ || (pkt->stream_index == aidx_ && info_.has_audio)) {
@@ -582,14 +864,23 @@ private:
     std::atomic<int64_t> eof_gen_{-1};
     std::atomic<double> skip_until_{-1e9};
     std::atomic<double> position_{0};
+    // tracks and subtitles
+    SubtitleSettings subset_;
+    TrackList tracks_;
+    std::vector<int> fonts_;
+    mutable std::mutex sub_m_;
+    AVCodecContext *sctx_ = nullptr;
+    std::shared_ptr<SubtitleRenderer> subr_;
+    std::atomic<int> sid_{-1};
+    bool had_subs_ = false;
 };
 
 } // namespace
 
 std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, const AudioSettings *audio,
-                                                const std::string &hwdec)
+                                                const std::string &hwdec, const SubtitleSettings *subs)
 {
-    auto s = std::make_unique<FfmpegSource>(path, loop, audio);
+    auto s = std::make_unique<FfmpegSource>(path, loop, audio, subs);
     s->set_hwdec(hwdec);
     return s;
 }

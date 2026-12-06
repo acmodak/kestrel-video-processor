@@ -125,6 +125,42 @@ for kind in pattern picture; do
 done
 
 # ---------------------------------------------------------------------------
+say "Subtitles: embedded text track, sidecar file, language choice"
+# Fonts differ between machines, so this compares a frame with and without
+# subtitles instead of against a stored picture: the top half must be the
+# same (bar rounding: subtitles route the frame through the compositing pass),
+# the bottom must change.
+printf '1\n00:00:00,000 --> 00:00:09,000\nKestrel subtitle check\n\n' > "$WORK/en.srt"
+if ffmpeg -loglevel error -y -i "$CLIP" -i "$WORK/en.srt" -map 0:v -map 1 -c:v copy -c:s srt \
+        -metadata:s:s:0 language=eng "$WORK/subs.mkv"; then
+    cp "$WORK/en.srt" "$WORK/subs.de.srt"
+    for kind in off on side; do
+        case $kind in
+            off)  S='"subtitles":{"mode":"off"}' ;;
+            on)   S='"subtitles":{"mode":"on","languages":"en"}' ;;
+            side) S='"subtitles":{"mode":"on","languages":"de"}' ;;
+        esac
+        run "subs_$kind" -i "file:$WORK/subs.mkv" -o "y4m:$WORK/subs_$kind.y4m" -n 3 -s "{$BASE,$S}" >/dev/null
+    done
+    grep -q "subtitles: eng (subrip)" "$WORK/subs_on.log" && pass "English track chosen" || fail "English track not chosen"
+    grep -q "subtitles: deu (srt, file)" "$WORK/subs_side.log" && pass "sidecar file Film.de.srt chosen" || fail "sidecar not chosen"
+    region_psnr() { # file-a file-b crop
+        ffmpeg -hide_banner -i "$1" -i "$2" -filter_complex \
+            "[0:v]select=eq(n\\,2),setpts=0,crop=$3[a];[1:v]select=eq(n\\,2),setpts=0,crop=$3[b];[a][b]psnr" \
+            -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | cut -d: -f2
+    }
+    top=$(region_psnr "$WORK/subs_off.y4m" "$WORK/subs_on.y4m" "iw:ih/2:0:0")
+    bottom=$(region_psnr "$WORK/subs_off.y4m" "$WORK/subs_on.y4m" "iw:ih/4:0:ih*3/4")
+    if python3 -c "import sys; t='$top'; sys.exit(0 if (t == 'inf' or float(t) >= 50) and float('$bottom') < 35 else 1)" 2>/dev/null; then
+        pass "subtitles drawn at the bottom only (top $top dB, bottom $bottom dB vs no subtitles)"
+    else
+        fail "subtitle region check: top ${top:-?} dB (want >= 50), bottom ${bottom:-?} dB (want < 35)"
+    fi
+else
+    fail "could not build the subtitle test file"
+fi
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.

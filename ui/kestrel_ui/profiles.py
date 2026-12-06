@@ -28,6 +28,10 @@ class Profiles:
     def save(self, name, settings):
         # Input/output/server choices belong to the box, not to a picture profile.
         data = {k: v for k, v in settings.items() if k not in ("input", "output", "server", "log_level")}
+        # Track numbers belong to one film.
+        for sec in ("audio", "subtitles"):
+            if isinstance(data.get(sec), dict):
+                data[sec] = {k: v for k, v in data[sec].items() if k != "track"}
         # Alignment patterns are a live aid, never part of a profile.
         if isinstance(data.get("geometry"), dict):
             data["geometry"] = {k: v for k, v in data["geometry"].items() if k not in ("pattern", "pattern_focus")}
