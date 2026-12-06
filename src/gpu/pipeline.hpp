@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The GPU picture path:
+//   source frame -> working format (BT.2020 / PQ, RGBA16F)        [make_working]
+//   working A,B -> synthesised frame at t                          [Synthesizer]
+//   working -> tone map + scale + 3D LUT into the output space     [render]
+//           -> residual warp (NLS / keystone) + masks              [WarpPass]
+#pragma once
+
+#include "analysis/peak_tracker.hpp"
+#include "core/settings.hpp"
+#include "geometry/placement.hpp"
+#include "geometry/warp_map.hpp"
+#include "gpu/gpu_context.hpp"
+#include "gpu/warp_pass.hpp"
+
+#include <libplacebo/shaders/lut.h>
+
+#include <memory>
+
+namespace kestrel {
+
+class Pipeline {
+public:
+    explicit Pipeline(GpuContext &ctx);
+    ~Pipeline();
+
+    // Apply settings (filters, curve, LUT, output space). Cheap if unchanged.
+    void configure(const Settings &s);
+
+    // Convert a decoded/captured frame into the working format.
+    bool make_working(const pl_frame &src, WorkingFrame &out);
+
+    // Final render into `target`. `target.color` must already describe the output.
+    bool render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
+                const Placement &p, const pl_frame &target);
+
+    // The output colour space the settings ask for.
+    pl_color_space output_color() const { return out_color_; }
+
+    // Rebuild the warp map (call when placement or geometry changes).
+    void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);
+
+private:
+    GpuContext &ctx_;
+    Settings s_;
+    bool configured_ = false;
+    pl_color_space out_color_{};
+    const pl_filter_config *upscaler_ = nullptr, *downscaler_ = nullptr;
+    const pl_tone_map_function *curve_ = nullptr;
+    pl_custom_lut *lut_ = nullptr;
+    std::string lut_path_;
+    std::unique_ptr<WarpPass> warp_;
+    pl_tex inter_ = nullptr, final_ = nullptr;
+};
+
+} // namespace kestrel

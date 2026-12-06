@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Frame synthesis: builds the picture at time t between frames A and B, at full
+// resolution, from motion estimated at low resolution.
+#pragma once
+
+#include "gpu/gpu_context.hpp"
+#include "interp/flow.hpp"
+
+namespace kestrel {
+
+// Motion fields uploaded to the GPU for one frame pair.
+struct GpuFlow {
+    pl_tex fwd = nullptr, bwd = nullptr;
+    int width = 0, height = 0;
+    void destroy(pl_gpu gpu)
+    {
+        pl_tex_destroy(gpu, &fwd);
+        pl_tex_destroy(gpu, &bwd);
+    }
+};
+
+bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out);
+
+struct SynthParams {
+    float t = 0.5f;
+    float confidence = 0.5f; // consistency below this falls back to the nearest frame
+    bool use_flow = true;    // false: plain cross-fade
+};
+
+class Synthesizer {
+public:
+    explicit Synthesizer(GpuContext &ctx) : ctx_(ctx) {}
+    // Writes into `out` (created/resized as needed, working format).
+    bool run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlow *flow,
+             const SynthParams &p, WorkingFrame &out);
+
+private:
+    GpuContext &ctx_;
+};
+
+} // namespace kestrel
