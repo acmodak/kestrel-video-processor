@@ -101,7 +101,7 @@ double Engine::now() const
 bool Engine::open_source()
 {
     const auto &in = settings_.input;
-    const bool realtime = settings_.output.sink == "display";
+    const bool realtime = settings_.output.sink == "display" || settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
         source_ = make_ffmpeg_source(in.path, in.loop, /*audio=*/realtime);
@@ -109,6 +109,12 @@ bool Engine::open_source()
         KLOGE("engine", "built without FFmpeg: no file playback");
         return false;
 #endif
+    } else if (in.source == "idle") {
+        source_.reset();
+        src_info_ = {};
+        src_info_.description = "idle";
+        open_input_ = in;
+        return true;
     } else if (in.source == "decklink") {
 #ifdef KESTREL_WITH_DECKLINK
         source_ = make_decklink_source(in.decklink_device);
@@ -162,7 +168,7 @@ bool Engine::init()
     synth_ = std::make_unique<Synthesizer>(*ctx_);
 
     if (!open_source()) {
-        if (out.sink != "display")
+        if (out.sink != "display" && out.sink != "null-paced")
             return false;
         KLOGW("engine", "input not available; starting with the test pattern");
         settings_.input.source = pending_.input.source = "testpattern";
@@ -186,7 +192,8 @@ bool Engine::init()
     } else {
         out_hz_ = target > 0 ? fps * std::max(1.0, std::round(target / fps)) : fps;
         DisplayMode m{want.width, want.height, out_hz_};
-        sink_ = out.sink == "y4m" ? make_y4m_sink(*ctx_, out.path, m) : make_null_sink(*ctx_, m);
+        sink_ = out.sink == "y4m" ? make_y4m_sink(*ctx_, out.path, m)
+                                  : make_null_sink(*ctx_, m, out.sink == "null-paced");
     }
     KLOGI("engine", "source %.3f fps -> output %.3f Hz (%s)", fps, out_hz_, sink_->name());
 
@@ -437,8 +444,10 @@ bool Engine::present_one()
         const FrameRecord *f = nullptr;
         for (auto &r : recs_)
             if (r->tone) { f = r.get(); break; }
-        if (!f)
+        if (!f) {
+            KLOGD("engine", "start: no decided frame (eof=%d stop=%d recs=%zu)", int(eof_), int(stop_.load()), recs_.size());
             return false;
+        }
         ClockMode mode = !realtime                                  ? ClockMode::Virtual
                          : settings_.input.source == "decklink"     ? ClockMode::Live
                          : src_info_.has_audio                      ? ClockMode::Audio
@@ -623,6 +632,7 @@ bool Engine::present_one()
         avg(times_.frame, ms_since(t_frame));
         times_.flow = flow_ms_;
         last_tone_ = tone;
+        position_ = nearest->pts;
         last_area_ = nearest->area;
         last_step_ = step;
     }
@@ -663,6 +673,8 @@ void Engine::restart_source()
         source_.reset();
         return;
     }
+    if (!source_)
+        return; // idle
     // Follow the new source's frame rate.
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
     double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
@@ -680,17 +692,75 @@ void Engine::restart_source()
     KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(), fps, out_hz_);
 }
 
+void Engine::show_black()
+{
+    pl_frame target{};
+    if (sink_->begin(&target)) {
+        pl_frame_clear_rgba(ctx_->gpu(), &target, (const float[4]){0, 0, 0, 1});
+        sink_->present();
+    }
+}
+
+void Engine::apply_transport()
+{
+    // Pause / resume.
+    bool want = pause_req_.load();
+    if (want != paused_.load()) {
+        paused_ = want;
+        frozen_ = want;
+        source_->set_paused(want);
+        if (want)
+            clock_.pause(now());
+        else
+            clock_.resume(now());
+        KLOGI("engine", "%s", want ? "paused" : "playing");
+    }
+    // Seek: drop everything in flight and start again at the target.
+    if (seek_req_.exchange(false) && source_->can_seek()) {
+        double to = seek_to_.load();
+        KLOGI("engine", "seek to %.2f s", to);
+        pl_gpu gpu = ctx_->gpu();
+        pl_gpu_finish(gpu);
+        while (!recs_.empty()) {
+            recycle(recs_.front()->working);
+            recs_.front()->gpu_flow.destroy(gpu);
+            recs_.pop_front();
+        }
+        {
+            std::lock_guard<std::mutex> lk(flow_m_);
+            flow_jobs_.clear();
+            flow_done_.clear();
+        }
+        source_->seek(to);
+        tracker_.reset();
+        eof_ = false;
+        ended_ = false;
+        first_present_ = true;
+        last_shown_ = -1;
+        position_ = to;
+    }
+}
+
 int Engine::run()
 {
     while (!stop_) {
         apply_settings_if_changed();
-        if (reopen_ || !source_) {
+        if (reopen_ || (!source_ && settings_.input.source != "idle")) {
             restart_source();
-            if (!source_) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
-                continue;
-            }
+            ended_ = false;
+            idle_shown_ = false;
         }
+        if (!source_) {
+            // Idle: black screen, wait for an input.
+            if (!idle_shown_ && sink_->realtime())
+                show_black();
+            idle_shown_ = true;
+            if (!sink_->realtime())
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
+        }
+        apply_transport();
         if (present_one())
             continue;
         if (!sink_->realtime() || (settings_.output.max_frames > 0 &&
@@ -701,10 +771,12 @@ int Engine::run()
             reopen_ = true;
         } else {
             KLOGI("engine", "end of input; waiting for a new one");
-            while (!stop_ && !reopen_) {
+            ended_ = true;
+            while (!stop_ && !reopen_ && !seek_req_) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 apply_settings_if_changed();
             }
+            ended_ = false;
         }
     }
     pl_gpu_finish(ctx_->gpu());
@@ -795,6 +867,11 @@ json Engine::status_json()
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},
+        {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
+                      {"position", position_.load()},
+                      {"duration", source_ ? source_->duration() : 0.0},
+                      {"can_seek", source_ && source_->can_seek()},
+                      {"path", source_ && open_input_.source == "file" ? open_input_.path : std::string()}}},
         {"histogram", hist},
     };
 }
@@ -944,6 +1021,16 @@ json Engine::handle(const json &req)
     if (cmd == "step") {
         step_requests_ += std::max(1, req.value("n", 1));
         return {{"ok", true}};
+    }
+    if (cmd == "pause") {
+        pause_req_ = req.value("on", !pause_req_.load());
+        return {{"ok", true}, {"paused", pause_req_.load()}};
+    }
+    if (cmd == "seek") {
+        double to = req.contains("to") ? req["to"].get<double>() : position_.load() + req.value("by", 0.0);
+        seek_to_ = std::max(0.0, to);
+        seek_req_ = true;
+        return {{"ok", true}, {"to", seek_to_.load()}};
     }
     if (cmd == "stop") {
         stop_ = true;

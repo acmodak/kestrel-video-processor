@@ -198,22 +198,67 @@ public:
 
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
     {
-        bool closed_empty = false;
-        AVFrame *f = vfq_.pop(timeout_ms, abort_, &closed_empty);
-        *eof = closed_empty;
-        if (!f)
-            return nullptr;
-        AVStream *vs = fmt_->streams[vidx_];
-        int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
-        auto out = std::make_unique<AvSourceFrame>(f, tex_);
-        out->pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) - start_seconds() : 0.0;
-        out->index = frame_count_++;
-        out->hdr = f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
-                   av_frame_get_side_data(f, AV_FRAME_DATA_DOVI_METADATA) != nullptr;
-        return out;
+        for (;;) {
+            bool closed_empty = false;
+            AVFrame *f = vfq_.pop(timeout_ms, abort_, &closed_empty);
+            *eof = closed_empty && vgen_done_ == gen_.load();
+            if (!f)
+                return nullptr;
+            // Frames decoded before the latest seek are stale.
+            if (reinterpret_cast<intptr_t>(f->opaque) != gen_.load()) {
+                av_frame_free(&f);
+                continue;
+            }
+            AVStream *vs = fmt_->streams[vidx_];
+            int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+            double pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(vs->time_base) - start_seconds() : 0.0;
+            // After a seek the decoder starts at the keyframe before the target.
+            if (pts < skip_until_) {
+                av_frame_free(&f);
+                continue;
+            }
+            auto out = std::make_unique<AvSourceFrame>(f, tex_);
+            out->pts = pts;
+            out->index = frame_count_++;
+            out->hdr = f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+                       av_frame_get_side_data(f, AV_FRAME_DATA_DOVI_METADATA) != nullptr;
+            position_ = pts;
+            return out;
+        }
     }
 
     double clock() const override { return sink_ ? sink_->clock() : -1.0; }
+    double duration() const override
+    {
+        return fmt_ && fmt_->duration != AV_NOPTS_VALUE ? double(fmt_->duration) / AV_TIME_BASE : 0.0;
+    }
+    bool can_seek() const override { return true; }
+
+    bool seek(double seconds) override
+    {
+        seconds = std::max(0.0, duration() > 0 ? std::min(seconds, duration() - 0.5) : seconds);
+        {
+            std::lock_guard<std::mutex> lk(seek_m_);
+            seek_to_ = seconds;
+            seek_pending_ = true;
+        }
+        skip_until_ = seconds - 0.5 / std::max(info_.fps, 1.0);
+        gen_++;            // everything decoded from now on until the seek lands is stale...
+        vpq_.clear();
+        apq_.clear();
+        vpq_.reopen();
+        apq_.reopen();
+        vfq_.clear();
+        vfq_.reopen();
+        if (sink_)
+            sink_->drop();
+        vpq_.wake();
+        apq_.wake();
+        vfq_.wake();
+        seek_cv_.notify_all();
+        return true;
+    }
+
     void release_gpu(pl_gpu gpu) override
     {
         for (pl_tex &t : tex_)
@@ -222,6 +267,8 @@ public:
     void set_paused(bool p) override
     {
         paused_ = p;
+        if (sink_)
+            sink_->pause(p);
         pause_cv_.notify_all();
     }
 
@@ -250,22 +297,46 @@ private:
         return true;
     }
 
+    // Demuxer: reads packets; on seek, repositions and starts a new generation.
+    // At the end of the file it waits (a seek may come) instead of exiting.
     void demux_loop()
     {
         AVPacket *pkt = av_packet_alloc();
+        bool at_end = false;
         while (!abort_) {
-            int r = av_read_frame(fmt_, pkt);
-            if (r == AVERROR_EOF) {
-                break; // (looping is handled by reopening the source in the engine)
+            {
+                std::unique_lock<std::mutex> lk(seek_m_);
+                if (at_end && !seek_pending_)
+                    seek_cv_.wait_for(lk, std::chrono::milliseconds(100), [&] { return seek_pending_ || abort_.load(); });
+                if (seek_pending_) {
+                    seek_pending_ = false;
+                    int64_t ts = int64_t((seek_to_ + start_seconds()) * AV_TIME_BASE);
+                    if (av_seek_frame(fmt_, -1, ts, AVSEEK_FLAG_BACKWARD) < 0)
+                        KLOGW("ffmpeg", "seek to %.1f s failed", seek_to_);
+                    vpq_.clear();
+                    apq_.clear();
+                    vpq_.reopen();
+                    apq_.reopen();
+                    demux_gen_ = gen_.load();
+                    at_end = false;
+                }
             }
-            if (r < 0)
-                break;
-            if (pkt->stream_index == vidx_) {
-                AVPacket *c = av_packet_clone(pkt);
-                vpq_.push(c, abort_);
-            } else if (pkt->stream_index == aidx_ && info_.has_audio) {
-                AVPacket *c = av_packet_clone(pkt);
-                apq_.push(c, abort_);
+            if (at_end)
+                continue;
+            int r = av_read_frame(fmt_, pkt);
+            if (r < 0) {
+                // End of file (or read error): let the decoders drain, then wait.
+                eof_gen_ = demux_gen_;
+                vpq_.close();
+                apq_.close();
+                at_end = true;
+                continue;
+            }
+            AVPacket *c = nullptr;
+            if (pkt->stream_index == vidx_ || (pkt->stream_index == aidx_ && info_.has_audio)) {
+                c = av_packet_clone(pkt);
+                c->opaque = reinterpret_cast<void *>(intptr_t(demux_gen_));
+                (pkt->stream_index == vidx_ ? vpq_ : apq_).push(c, abort_);
             }
             av_packet_unref(pkt);
         }
@@ -277,22 +348,48 @@ private:
     void video_loop()
     {
         AVFrame *f = av_frame_alloc();
-        bool closed = false;
+        int64_t gen = gen_.load();
+        bool drained = false;
         while (!abort_) {
-            AVPacket *p = vpq_.pop(100, abort_, &closed);
+            if (gen != gen_.load()) {
+                avcodec_flush_buffers(vctx_);
+                gen = gen_.load();
+                drained = false;
+            }
+            bool closed = false;
+            AVPacket *p = vpq_.pop(50, abort_, &closed);
+            // An end-of-file marker only counts for the generation that reached it
+            // (a seek may have been requested after the demuxer hit the end).
+            if (closed && eof_gen_ != gen) {
+                if (!p)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                closed = false;
+            }
             if (!p && !closed)
                 continue;
-            avcodec_send_packet(vctx_, p); // nullptr flushes
+            if (!p && drained) {
+                vgen_done_ = gen; // end of stream reached for this generation
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                continue;
+            }
+            if (p && reinterpret_cast<intptr_t>(p->opaque) != gen) {
+                av_packet_free(&p); // from before the seek
+                continue;
+            }
+            avcodec_send_packet(vctx_, p); // nullptr flushes at the end
             av_packet_free(&p);
             while (!abort_) {
-                int r = avcodec_receive_frame(vctx_, f);
-                if (r != 0)
+                if (avcodec_receive_frame(vctx_, f) != 0)
                     break;
-                vfq_.push(av_frame_clone(f), abort_);
+                AVFrame *c = av_frame_clone(f);
+                c->opaque = reinterpret_cast<void *>(intptr_t(gen));
+                vfq_.push(c, abort_);
                 av_frame_unref(f);
             }
-            if (closed)
-                break;
+            if (closed) {
+                drained = true;
+                vfq_.close();
+            }
         }
         av_frame_free(&f);
         vfq_.close();
@@ -303,30 +400,44 @@ private:
         AVFrame *f = av_frame_alloc();
         std::vector<int32_t> buf;
         AVStream *as = fmt_->streams[aidx_];
-        bool closed = false;
+        int64_t gen = gen_.load();
         while (!abort_) {
             {
                 std::unique_lock<std::mutex> lk(pause_m_);
                 pause_cv_.wait(lk, [&] { return !paused_ || abort_; });
             }
-            AVPacket *p = apq_.pop(100, abort_, &closed);
-            if (!p && !closed)
+            if (gen != gen_.load()) {
+                avcodec_flush_buffers(actx_);
+                gen = gen_.load();
+            }
+            bool closed = false;
+            AVPacket *p = apq_.pop(50, abort_, &closed);
+            if (!p) {
+                if (closed) // end of file: wait for a seek
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
+            }
+            if (reinterpret_cast<intptr_t>(p->opaque) != gen) {
+                av_packet_free(&p);
+                continue;
+            }
             avcodec_send_packet(actx_, p);
             av_packet_free(&p);
             while (!abort_ && avcodec_receive_frame(actx_, f) == 0) {
+                int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
+                double pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(as->time_base) - start_seconds() : 0.0;
+                if (gen != gen_.load() || pts < skip_until_ - 0.05) {
+                    av_frame_unref(f); // stale, or before the seek target
+                    continue;
+                }
                 int max_out = swr_get_out_samples(swr_, f->nb_samples);
                 buf.resize(size_t(max_out) * out_channels_);
                 uint8_t *outp = reinterpret_cast<uint8_t *>(buf.data());
                 int n = swr_convert(swr_, &outp, max_out, (const uint8_t **)f->extended_data, f->nb_samples);
-                int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
-                double pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(as->time_base) - start_seconds() : 0.0;
                 if (n > 0)
                     sink_->write(buf.data(), n, pts);
                 av_frame_unref(f);
             }
-            if (closed)
-                break;
         }
         av_frame_free(&f);
     }
@@ -348,6 +459,17 @@ private:
     std::mutex pause_m_;
     std::condition_variable pause_cv_;
     std::atomic<bool> paused_{false};
+    // seeking
+    std::mutex seek_m_;
+    std::condition_variable seek_cv_;
+    bool seek_pending_ = false;
+    double seek_to_ = 0;
+    std::atomic<int64_t> gen_{0};
+    int64_t demux_gen_ = 0;
+    std::atomic<int64_t> vgen_done_{-1};
+    std::atomic<int64_t> eof_gen_{-1};
+    std::atomic<double> skip_until_{-1e9};
+    std::atomic<double> position_{0};
 };
 
 } // namespace

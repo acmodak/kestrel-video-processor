@@ -1,8 +1,9 @@
 # Kestrel
 
-An open-source, real-time HDR video processor for Linux x86 with an Nvidia GPU.
-HDMI in (capture card) or files played on the box, processed on the GPU, straight
-out to the projector or TV.
+An open-source, real-time HDR video processor and player for Linux x86 with an
+Nvidia GPU. Films are played on the box (launched from Kodi or the web UI),
+processed on the GPU and sent straight to the projector or TV. A capture card
+input exists as an option but is not needed.
 
 - **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
   scene cut's first frame and makes room for highlights before they appear.
@@ -33,8 +34,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Direct display output (VK_KHR_display), frame-rate matching | written, needs a real GPU + display to test |
 | Control socket, debug API, web UI (Python), profiles | done, 7 UI tests |
-| DeckLink capture | written against the SDK, not yet compiled |
-| RIFE on TensorRT | written against TensorRT 10, not yet compiled |
+| DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
+| RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
 | Bitstream audio passthrough, Dolby Vision beyond libplacebo's mapping, HDMI 2.1 VRR | planned |
 
@@ -60,4 +61,4 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 
 More: [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
-[interpolation](docs/interpolation.md)
+[interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md)

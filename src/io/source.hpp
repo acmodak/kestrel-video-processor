@@ -42,6 +42,10 @@ public:
     // Playback clock in source seconds (audio-driven), or < 0 when there is none.
     virtual double clock() const { return -1; }
     virtual void set_paused(bool) {}
+    // Files: length and seeking (seconds on the source timeline).
+    virtual double duration() const { return 0; }
+    virtual bool can_seek() const { return false; }
+    virtual bool seek(double) { return false; }
     // Free GPU objects owned by the source (called before the GPU goes away).
     virtual void release_gpu(pl_gpu) {}
 };

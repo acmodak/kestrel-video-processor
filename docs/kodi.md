@@ -1,0 +1,48 @@
+# Using Kestrel with Kodi
+
+Kodi keeps doing what it is good at (library, artwork, menus, watched status,
+the remote); Kestrel plays the films. When you press play on a film, Kodi hands
+the file to `kestrel-play`, hides itself, and comes back when the film ends or
+you stop it.
+
+No capture card is involved, and files carry no HDCP, so every Kestrel feature
+works: look-ahead tone mapping, aspect handling, NLS, interpolation, 3D LUTs.
+
+## Set up
+
+1. Install Kestrel (`sudo scripts/install.sh`). This also installs
+   `/usr/local/bin/kestrel-play`.
+2. Copy `packaging/kodi/playercorefactory.xml` to Kodi's userdata folder, for the
+   user Kodi runs as:
+   ```sh
+   cp packaging/kodi/playercorefactory.xml ~/.kodi/userdata/
+   ```
+3. Make sure that user can reach the engine's socket:
+   `sudo usermod -aG kestrel <kodi-user>` (log out and back in).
+4. Restart Kodi.
+
+Films and episodes now play through Kestrel; internet streams (trailers,
+add-ons) stay in Kodi's own player.
+
+## Screen sharing
+
+Kodi and Kestrel take turns on the same screen. Run Kestrel's windowed output
+(`"output": {"sink": "window"}`) under the same X11 session as Kodi: Kestrel's
+window goes fullscreen while a film plays and away when it is idle. (The direct
+display output owns the screen exclusively and cannot share it with Kodi.)
+
+## While playing
+
+- **Resume:** `kestrel-play` remembers where each film was stopped
+  (`/var/lib/kestrel/resume.json`) and continues from there next time, except in
+  the first minute or the last 5 %.
+- **Remote:** play/pause, skip ±10 s / ±60 s and stop are handled by Kestrel's
+  window (keyboard / CEC keys). The phone web UI works too.
+- **Watched status:** Kodi marks a film watched after it has played for at least
+  `playcountminimumtime` seconds (5 minutes in the provided file).
+
+## Audio
+
+Kestrel plays the film's sound itself, so set Kodi's audio device to the same
+HDMI output. Lossless tracks (TrueHD, DTS-HD MA) are currently decoded to
+multichannel PCM; bitstream passthrough (Atmos objects) is in progress.

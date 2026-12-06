@@ -97,6 +97,7 @@ fi
 
 say "Installing to $PREFIX"
 install -Dm755 "$ROOT/build/kestreld" "$PREFIX/bin/kestreld"
+install -Dm755 "$ROOT/packaging/kestrel-play" "$PREFIX/bin/kestrel-play"
 install -d /etc/kestrel /opt/kestrel /var/lib/kestrel/profiles
 if [[ -f /etc/kestrel/kestrel.json ]]; then
     echo "keeping existing /etc/kestrel/kestrel.json"
@@ -122,6 +123,7 @@ if [[ $SERVICE -eq 1 ]]; then
     systemctl --no-pager --lines=5 status kestreld || true
     IP=$(hostname -I 2>/dev/null | awk '{print $1}')
     say "Done. Open http://${IP:-<this-box>}:8080/"
+    echo "Kodi: copy packaging/kodi/playercorefactory.xml to ~/.kodi/userdata/ (see docs/kodi.md)"
 else
     systemctl daemon-reload 2>/dev/null || true
     say "Installed. Start with: systemctl enable --now kestreld kestrel-ui"

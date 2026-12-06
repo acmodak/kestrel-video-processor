@@ -15,6 +15,7 @@ void ClockSync::reset(ClockMode m, double first_pts, double now, double out_hz, 
     out_hz_ = out_hz > 0 ? out_hz : 60;
     vframes_ = 0;
     have_offset_ = false;
+    paused_ = false;
 }
 
 void ClockSync::observe_arrival(double pts, double now)
@@ -43,8 +44,27 @@ void ClockSync::observe_arrival(double pts, double now)
     }
 }
 
+void ClockSync::pause(double now)
+{
+    if (paused_)
+        return;
+    paused_time_ = source_time(now, -1.0);
+    paused_ = true;
+    paused_at_ = now;
+}
+
+void ClockSync::resume(double now)
+{
+    if (!paused_)
+        return;
+    paused_ = false;
+    start_ += now - paused_at_; // wall clock continues where it stopped
+}
+
 double ClockSync::source_time(double now, double audio_clock)
 {
+    if (paused_ && st_.mode != ClockMode::Audio)
+        return paused_time_;
     switch (st_.mode) {
     case ClockMode::Virtual:
         return first_pts_ + double(vframes_) / out_hz_;

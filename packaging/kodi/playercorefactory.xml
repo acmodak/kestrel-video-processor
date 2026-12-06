@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Kodi: play films with Kestrel. Copy to ~/.kodi/userdata/playercorefactory.xml
+     (for the user Kodi runs as) and restart Kodi. See docs/kodi.md. -->
+<playercorefactory>
+  <players>
+    <player name="Kestrel" type="ExternalPlayer" audio="false" video="true">
+      <filename>/usr/local/bin/kestrel-play</filename>
+      <args>"{1}"</args>
+      <hidexbmc>true</hidexbmc>
+      <hideconsole>true</hideconsole>
+      <warpcursor>none</warpcursor>
+      <!-- Kodi marks a film watched only if it played at least this long (s). -->
+      <playcountminimumtime>300</playcountminimumtime>
+    </player>
+  </players>
+  <rules action="prepend">
+    <!-- Films and episodes go to Kestrel; trailers, music videos and streams stay in Kodi. -->
+    <rule internetstream="true" player="VideoPlayer"/>
+    <rule video="true" player="Kestrel"/>
+  </rules>
+</playercorefactory>

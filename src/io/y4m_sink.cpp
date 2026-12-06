@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 namespace kestrel {
 
@@ -52,13 +54,29 @@ protected:
 
 class NullSink final : public OffscreenSink {
 public:
-    using OffscreenSink::OffscreenSink;
-    const char *name() const override { return "null"; }
+    NullSink(GpuContext &ctx, DisplayMode m, bool paced) : OffscreenSink(ctx, m), paced_(paced) {}
+    const char *name() const override { return paced_ ? "null-paced" : "null"; }
+    // Paced: behaves like a display (one frame per refresh, runs until stopped),
+    // for testing real-time behaviour without a screen.
+    bool realtime() const override { return paced_; }
     bool present() override
     {
         pl_gpu_finish(ctx_.gpu());
+        if (paced_) {
+            using clk = std::chrono::steady_clock;
+            auto period = std::chrono::duration_cast<clk::duration>(
+                std::chrono::duration<double>(1.0 / std::max(mode_.refresh, 1.0)));
+            if (next_.time_since_epoch().count() == 0 || clk::now() > next_ + period * 4)
+                next_ = clk::now();
+            next_ += period;
+            std::this_thread::sleep_until(next_);
+        }
         return true;
     }
+
+private:
+    bool paced_;
+    std::chrono::steady_clock::time_point next_{};
 };
 
 class Y4mSink final : public OffscreenSink {
@@ -123,9 +141,9 @@ std::unique_ptr<OutputSink> make_y4m_sink(GpuContext &ctx, const std::string &pa
     return std::make_unique<Y4mSink>(ctx, path, m);
 }
 
-std::unique_ptr<OutputSink> make_null_sink(GpuContext &ctx, DisplayMode m)
+std::unique_ptr<OutputSink> make_null_sink(GpuContext &ctx, DisplayMode m, bool paced)
 {
-    return std::make_unique<NullSink>(ctx, m);
+    return std::make_unique<NullSink>(ctx, m, paced);
 }
 
 } // namespace kestrel

@@ -68,7 +68,8 @@ double snap_frame_rate(double fps)
 
 double choose_refresh(double src, double target, const std::vector<double> &avail)
 {
-    if (target <= 0)
+    const bool any_rate = target <= 0;
+    if (any_rate)
         target = 60;
     if (src <= 0)
         return avail.empty() ? target : avail.front();
@@ -87,7 +88,9 @@ double choose_refresh(double src, double target, const std::vector<double> &avai
     }
     if (best > 0)
         return best;
-    // No multiple available: the ideal one (the caller may still fall back).
+    // No list of modes: the source rate itself, or the multiple nearest the target.
+    if (any_rate)
+        return src;
     double k = std::max(1.0, std::round(target / src));
     return src * k;
 }

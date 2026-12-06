@@ -18,6 +18,7 @@ public:
     // Source time of the sample currently being heard (< 0 before playback starts).
     virtual double clock() const = 0;
     virtual void drop() = 0; // discard buffered audio (seek / stop)
+    virtual void pause(bool on) = 0;
 };
 
 #ifdef KESTREL_WITH_ALSA

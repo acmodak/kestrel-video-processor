@@ -166,6 +166,15 @@ private:
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
     bool reopen_ = false;          // input settings changed: switch source
+    // transport (set from the control thread, applied on the render thread)
+    std::atomic<bool> pause_req_{false}, paused_{false};
+    std::atomic<bool> seek_req_{false};
+    std::atomic<double> seek_to_{0};
+    std::atomic<double> position_{0};
+    std::atomic<bool> ended_{false};
+    bool idle_shown_ = false;
+    void apply_transport();
+    void show_black();
     InputSettings open_input_;     // the input currently open
     void restart_source();
 };

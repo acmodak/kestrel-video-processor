@@ -37,6 +37,10 @@ public:
     // Source time to show for the output frame at local time `now`
     // (`audio_clock` is the audio device clock, < 0 when not running yet).
     double source_time(double now, double audio_clock = -1.0);
+    // Hold the clock (wall / virtual modes; audio mode follows the paused device).
+    void pause(double now);
+    void resume(double now);
+    bool paused() const { return paused_; }
     // Virtual mode: advance by one output frame.
     void advance_frame() { vframes_++; }
 
@@ -46,6 +50,8 @@ private:
     ClockStatus st_;
     double first_pts_ = 0, start_ = 0, out_hz_ = 60;
     int64_t vframes_ = 0;
+    bool paused_ = false;
+    double paused_at_ = 0, paused_time_ = 0;
     // live estimator
     bool have_offset_ = false;
     double offset_ = 0;        // filtered (arrival - pts)

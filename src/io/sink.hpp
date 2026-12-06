@@ -34,7 +34,7 @@ public:
 };
 
 std::unique_ptr<OutputSink> make_y4m_sink(GpuContext &ctx, const std::string &path, DisplayMode m);
-std::unique_ptr<OutputSink> make_null_sink(GpuContext &ctx, DisplayMode m);
+std::unique_ptr<OutputSink> make_null_sink(GpuContext &ctx, DisplayMode m, bool paced = false);
 
 // Direct display output (VK_KHR_display, no window system). Two steps because
 // the Vulkan device must be created for the display's surface.

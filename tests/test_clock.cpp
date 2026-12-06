@@ -42,3 +42,14 @@ TEST(clock_live_follows_a_fast_source_without_buffer_creep)
     CHECK_NEAR(newest - c.source_time(now), latency, 0.005);
     CHECK_NEAR(c.status().drift_ppm, -100.0, 15.0);
 }
+
+TEST(clock_pause_freezes_and_resume_continues)
+{
+    ClockSync c;
+    c.reset(ClockMode::Wall, 100.0, 0.0, 24.0);
+    CHECK_NEAR(c.source_time(2.0), 102.0, 1e-9);
+    c.pause(2.0);
+    CHECK_NEAR(c.source_time(9.0), 102.0, 1e-9); // frozen while paused
+    c.resume(9.0);
+    CHECK_NEAR(c.source_time(10.0), 103.0, 1e-9); // continues, no jump
+}

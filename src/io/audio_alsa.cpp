@@ -93,6 +93,19 @@ public:
         return base_pts_ + double(written_ - delay) / rate_;
     }
 
+    void pause(bool on) override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        if (!pcm_)
+            return;
+        // Hardware pause keeps the buffered audio (and so the clock) in place.
+        if (snd_pcm_pause(pcm_, on ? 1 : 0) < 0 && on) {
+            snd_pcm_drop(pcm_);
+            snd_pcm_prepare(pcm_);
+            started_ = false;
+        }
+    }
+
     void drop() override
     {
         std::lock_guard<std::mutex> lk(m_);

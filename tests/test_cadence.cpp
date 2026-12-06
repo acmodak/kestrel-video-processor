@@ -55,6 +55,12 @@ TEST(choose_refresh_prefers_exact_multiples)
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, modes), 23.976, 1e-6);
 }
 
+TEST(choose_refresh_without_mode_list)
+{
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, {}), 24000.0 / 1001, 1e-9);
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 120, {}), 5 * 24000.0 / 1001, 1e-9);
+}
+
 TEST(snap_rates)
 {
     CHECK_NEAR(snap_frame_rate(23.976), 24000.0 / 1001, 1e-9);

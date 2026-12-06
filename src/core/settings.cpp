@@ -162,8 +162,8 @@ const std::vector<Choice> &choices()
          [](Settings &s) { return &s.scaling.downscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"cpu", "tensorrt", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
-        {"input.source", {"testpattern", "file", "decklink"}, [](Settings &s) { return &s.input.source; }},
-        {"output.sink", {"display", "y4m", "null"}, [](Settings &s) { return &s.output.sink; }},
+        {"input.source", {"testpattern", "file", "decklink", "idle"}, [](Settings &s) { return &s.input.source; }},
+        {"output.sink", {"display", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
     };
     return c;

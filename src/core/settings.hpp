@@ -80,7 +80,7 @@ struct CalibrationSettings {
 };
 
 struct InputSettings {
-    std::string source = "testpattern";  // testpattern | file | decklink
+    std::string source = "testpattern";  // testpattern | file | decklink | idle
     std::string path;                    // file to play
     int decklink_device = 0;
     bool loop = false;
