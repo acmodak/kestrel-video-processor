@@ -79,7 +79,9 @@ static void usage()
                  "      --gpu NAME         Vulkan device name to use\n"
                  "      --no-software      refuse software Vulkan drivers\n"
                  "  -v, --verbose          debug logging\n"
-                 "      --print-settings   print the effective settings and exit\n");
+                 "      --print-settings   print the effective settings and exit\n"
+                 "      --tap STAGE:PATH[@N]  save a debug capture after N frames (working, synth,\n"
+                 "                         synthset, flow, final; see docs/debugging.md)\n");
 }
 
 int main(int argc, char **argv)
@@ -110,6 +112,15 @@ int main(int argc, char **argv)
         else if (a == "--no-software") eo.allow_software_gpu = false;
         else if (a == "-v" || a == "--verbose") verbose = true;
         else if (a == "--print-settings") print = true;
+        else if (a == "--tap") {
+            // STAGE:PATH[@N]  e.g. synthset:/tmp/s@30
+            std::string v = next();
+            auto colon = v.find(':'), at = v.rfind('@');
+            if (colon == std::string::npos) { usage(); return 1; }
+            eo.tap_stage = v.substr(0, colon);
+            eo.tap_path = v.substr(colon + 1, at == std::string::npos || at < colon ? std::string::npos : at - colon - 1);
+            if (at != std::string::npos && at > colon) eo.tap_after = std::stoll(v.substr(at + 1));
+        }
 #ifdef KESTREL_WITH_FFMPEG
         else if (a == "--pack-audio" && i + 2 < argc) return pack_audio(argv[i + 1], argv[i + 2]);
 #endif

@@ -56,13 +56,49 @@ Open `http://<box>:8080/`.
 
 ## Motion interpolation with RIFE
 
+Kestrel uses RIFE (by hzwer, MIT licence) for motion estimation only: the
+network measures how things move between two frames at a reduced size, and
+Kestrel builds the in-between frames itself at full resolution
+(`docs/interpolation.md`). Two sources of RIFE models work:
+
+| Checkout | Models | Use it for |
+|---|---|---|
+| [Practical-RIFE](https://github.com/hzwer/Practical-RIFE) | v4.x (4.25 is the authors' current default) | Watching: the quality target |
+| [ECCV2022-RIFE](https://github.com/hzwer/ECCV2022-RIFE) | The paper's models | Its training code (`train.py`) is the base for fine-tuning on film |
+
 1. Try it offline first: `tools/interp_prototype.py` (see `docs/interpolation.md`).
-2. Export and build an engine for your GPU:
+2. Get a model. Practical-RIFE: download one from its README and put its `*.py`
+   files and `flownet.pkl` in `Practical-RIFE/train_log/`. ECCV2022-RIFE: put
+   the paper model's `flownet.pkl` in `ECCV2022-RIFE/train_log/`.
+3. Export it at the motion size Kestrel will use (`interp.flow_width` and the
+   matching height) and check the result (needs `pip install torch onnx
+   onnxruntime`):
    ```sh
-   python3 tools/export_rife_onnx.py --rife-dir Practical-RIFE --out rife.onnx
-   trtexec --onnx=rife.onnx --fp16 --saveEngine=/var/lib/kestrel/rife_1920x1080.engine \
-           --shapes=img0:1x3x1080x1920,img1:1x3x1080x1920
+   python3 tools/export_rife_onnx.py --rife-dir Practical-RIFE --out rife.onnx \
+           --width 1920 --height 1080 --check
    ```
-3. Settings: `interp.enabled = true`, `interp.flow_backend = "tensorrt"`,
+   The script recognises either checkout, takes the number of refinement
+   stages from the model itself (v4.25 has five, earlier v4 models four, the
+   paper's models three; `--scale-list` overrides), and prints the motion it
+   measures on a test picture moved by (+6, −3) pixels. `--check` compares the
+   ONNX model with PyTorch. The export has a fixed size (RIFE's warp layer
+   bakes in its sampling grid), so export again for another size.
+
+   Kestrel measures motion at `interp.flow_width` and the height that keeps
+   the file's frame shape. A 1920x1080 engine fits 16:9 files (including scope
+   films with black bars). A file encoded without bars, such as 3840x1600,
+   needs an engine of its own shape (1920x800); without one, Kestrel logs the
+   size it needs and uses the CPU estimator for that file.
+4. Build a TensorRT engine for your GPU:
+   ```sh
+   trtexec --onnx=rife.onnx --fp16 --saveEngine=/var/lib/kestrel/rife_1920x1080.engine
+   ```
+5. Settings: `interp.enabled = true`, `interp.flow_backend = "tensorrt"`,
    `interp.model_path = "/var/lib/kestrel/rife_1920x1080.engine"`,
    `interp.flow_width = 1920`.
+
+To fine-tune a model for film and for Kestrel's own frame building, see
+`docs/training.md`.
+
+`tests/tools/test_export_rife.py` checks the export against stand-in v4 and
+v4.25 models (run it where PyTorch and onnxruntime are installed).

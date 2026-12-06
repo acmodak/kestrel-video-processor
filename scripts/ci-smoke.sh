@@ -203,6 +203,24 @@ for lut in false true; do
 done
 
 # ---------------------------------------------------------------------------
+say "Training tools: PyTorch copy of the frame synthesis matches the engine"
+# Training scores models through tools/train/kestrel_synth.py, so it must stay
+# in step with src/gpu/synth.cpp. Needs PyTorch; skipped where it is missing.
+if python3 -c "import torch" 2>/dev/null; then
+    ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=640x360:r=24000/1001:d=4,scroll=h=0.02" \
+        -c:v libx264 -crf 12 -pix_fmt yuv420p "$WORK/scroll.mkv"
+    run synthset -i "file:$WORK/scroll.mkv" -o null -n 70 --tap "synthset:$WORK/ss@62" \
+        -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_width\":640}}" >/dev/null
+    if out=$(python3 "$ROOT/tools/train/check_synth.py" "$WORK/ss" 2>&1); then
+        pass "synthesis copy matches the engine: ${out%%$'\n'*}"
+    else
+        fail "synthesis copy differs from the engine: $out"
+    fi
+else
+    echo "skipped (no PyTorch)"
+fi
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.
