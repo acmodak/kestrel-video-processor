@@ -544,6 +544,13 @@ bool Engine::present_one()
 {
     auto t_frame = clk::now();
     apply_settings_if_changed();
+    // A capture asked for on the command line (offline runs are too quick for the socket).
+    if (!opt_.tap_stage.empty() && !tap_cli_done_ && counters_.presented >= opt_.tap_after) {
+        tap_stage_ = opt_.tap_stage;
+        tap_path_ = opt_.tap_path;
+        tap_pending_ = true;
+        tap_cli_done_ = true;
+    }
     const bool realtime = sink_->realtime();
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
 
@@ -695,6 +702,31 @@ bool Engine::present_one()
             do_tap("working", nearest->working.tex, nearest->working.width, nearest->working.height);
         else if (tap_stage_ == "synth" && synth)
             do_tap("synth", synth_out_.tex, synth_out_.width, synth_out_.height);
+        else if (tap_stage_ == "synthset" && synth && flow_used && A->flow && A->flow->valid() && B) {
+            // Everything one synthesis step used, for checking a reimplementation
+            // (tools/train/kestrel_synth.py): <path>.{a,b,out,fwd,bwd}.pfm + .json
+            const FlowField &f = *A->flow;
+            auto flow_pfm = [&](const std::vector<float> &v, const std::string &p) {
+                std::vector<float> rgb(size_t(f.width) * f.height * 3, 0.0f);
+                for (size_t i = 0; i < size_t(f.width) * f.height; i++) {
+                    rgb[i * 3] = v[i * 2];
+                    rgb[i * 3 + 1] = v[i * 2 + 1];
+                }
+                return write_pfm(p, f.width, f.height, rgb);
+            };
+            const std::string &base = tap_path_;
+            bool ok = save_tex(base + ".a.pfm", A->working.tex, A->working.width, A->working.height) &&
+                      save_tex(base + ".b.pfm", B->working.tex, B->working.width, B->working.height) &&
+                      save_tex(base + ".out.pfm", synth_out_.tex, synth_out_.width, synth_out_.height) &&
+                      flow_pfm(f.fwd, base + ".fwd.pfm") && flow_pfm(f.bwd, base + ".bwd.pfm");
+            if (FILE *j = std::fopen((base + ".json").c_str(), "w")) {
+                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s}\n", step.t,
+                             std::max(settings_.interp.confidence, 1e-3f), ctx_->flow_linear() ? "true" : "false");
+                std::fclose(j);
+            }
+            KLOGI("debug", "tap synthset (t=%.3f) -> %s.*: %s", step.t, base.c_str(), ok ? "ok" : "failed");
+            tap_pending_ = false;
+        }
         else if (tap_stage_ == "flow" && A->flow && A->flow->valid()) {
             const FlowField &f = *A->flow;
             std::vector<float> rgb(size_t(f.width) * f.height * 3, 0.0f);
@@ -1196,7 +1228,7 @@ int Engine::run()
 
 // ---- debug ----------------------------------------------------------------------
 
-void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
+bool Engine::save_tex(const std::string &path, pl_tex tex, int w, int h)
 {
     // Copy into a host-readable float texture without any conversion.
     pl_tex rb = ctx_->create_tex(w, h, ctx_->fmt_readback(), false, true, false);
@@ -1214,10 +1246,16 @@ void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
             for (size_t i = 0; i < size_t(w) * h; i++)
                 for (int c = 0; c < 3; c++)
                     rgb[i * 3 + c] = rgba[i * 4 + c];
-            ok = write_pfm(tap_path_, w, h, rgb);
+            ok = write_pfm(path, w, h, rgb);
         }
         pl_tex_destroy(ctx_->gpu(), &rb);
     }
+    return ok;
+}
+
+void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
+{
+    bool ok = save_tex(tap_path_, tex, w, h);
     KLOGI("debug", "tap %s (%dx%d) -> %s: %s", stage.c_str(), w, h, tap_path_.c_str(), ok ? "ok" : "failed");
     tap_pending_ = false;
 }
@@ -1445,8 +1483,8 @@ json Engine::handle(const json &req)
     }
     if (cmd == "tap") {
         std::string stage = req.value("stage", "final");
-        if (stage != "working" && stage != "synth" && stage != "flow" && stage != "final")
-            return {{"ok", false}, {"error", "stage must be working, synth, flow or final"}};
+        if (stage != "working" && stage != "synth" && stage != "flow" && stage != "final" && stage != "synthset")
+            return {{"ok", false}, {"error", "stage must be working, synth, synthset, flow or final"}};
         tap_stage_ = stage;
         tap_path_ = req.value("path", "/tmp/kestrel-" + stage + ".pfm");
         tap_pending_ = true;

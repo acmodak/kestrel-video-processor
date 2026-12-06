@@ -60,6 +60,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
+| Training tools (`tools/train/`): film-like examples from high-frame-rate footage, fine-tuning scored through a PyTorch copy of Kestrel's synthesis (checked against the engine), evaluation, export | done; whole chain run on synthetic clips on CPU; no real fine-tune yet |
 | Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
 | Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
 | Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
@@ -84,7 +85,7 @@ build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
 cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 ```
 
-More: [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+More: [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
 [capture](docs/capture.md)

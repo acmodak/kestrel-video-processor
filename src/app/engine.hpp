@@ -44,6 +44,9 @@ struct EngineOptions {
     std::string config_path;
     bool allow_software_gpu = true;
     std::string gpu_name;
+    // Offline captures: tap `stage` to `path` once `frames` frames have been shown.
+    std::string tap_stage, tap_path;
+    int64_t tap_after = 0;
 };
 
 // Everything known about one source frame, filled in by the lanes over time.
@@ -188,6 +191,8 @@ private:
     std::mutex keys_m_;
     std::vector<std::string> injected_keys_; // from the control socket
     void update_osd();
+    bool save_tex(const std::string &path, pl_tex tex, int w, int h);
+    bool tap_cli_done_ = false;
     void do_action(const std::string &a);
     LensFollower lens_;        // after a reopen (new audio track): continue here
     bool game_active_ = false;     // low-latency mode in effect

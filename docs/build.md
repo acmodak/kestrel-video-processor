@@ -97,5 +97,8 @@ Kestrel builds the in-between frames itself at full resolution
    `interp.model_path = "/var/lib/kestrel/rife_1920x1080.engine"`,
    `interp.flow_width = 1920`.
 
+To fine-tune a model for film and for Kestrel's own frame building, see
+`docs/training.md`.
+
 `tests/tools/test_export_rife.py` checks the export against stand-in v4 and
 v4.25 models (run it where PyTorch and onnxruntime are installed).

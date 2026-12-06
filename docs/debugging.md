@@ -24,8 +24,14 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | Per-stage time (ms/frame) | `{"cmd":"timings"}` |
 | Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
 | Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
+| Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |
 | Switch a stage off | `{"cmd":"bypass","interp":true}` (also `tonemap`, `warp`, `lut`) |
 | Hold the picture / step | `{"cmd":"freeze","on":true}`, `{"cmd":"step","n":1}` |
+
+For offline runs, which finish too quickly to tap over the socket, use
+`kestreld --tap STAGE:PATH@N` (taken once N frames have been shown), e.g.
+`--tap synthset:/tmp/ss@20`; `tools/train/check_synth.py /tmp/ss` then checks
+the training tools' copy of the synthesis against it (`docs/training.md`).
 
 Tapped images are linear float files in the working space (BT.2020 / PQ code
 values); the `flow` tap holds motion x / y (pixels at flow resolution) in red and

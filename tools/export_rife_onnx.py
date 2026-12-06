@@ -32,6 +32,9 @@ Kestrel uses (interp.flow_width and the matching height), then build:
 and set interp.flow_backend = "tensorrt", interp.model_path = that .engine file.
 Padding to RIFE's multiples of 64 happens inside the model.
 
+A model fine-tuned with tools/train/train.py is exported the same way, with
+--weights pointing at its flownet.pkl (the code still comes from --rife-dir).
+
 --check runs the ONNX model with onnxruntime (pip install onnxruntime) and
 compares it with PyTorch on a moving test picture.
 """
@@ -62,12 +65,12 @@ def detect(rife_dir):
     sys.exit(f"{rife_dir}: neither Practical-RIFE (train_log/RIFE_HDv3.py) nor ECCV2022-RIFE (model/IFNet.py)")
 
 
-def load_weights(kind, model, net, rife_dir):
+def load_weights(kind, model, net, rife_dir, weights=None):
     tl = os.path.join(rife_dir, "train_log")
-    if kind == "practical":
+    if kind == "practical" and not weights:
         model.load_model(tl, -1)
         return
-    path = os.path.join(tl, "flownet.pkl")
+    path = weights or os.path.join(tl, "flownet.pkl")
     if not os.path.isfile(path):
         sys.exit(f"no {path}: download the model and put flownet.pkl there (or use --random-weights to test)")
     state = torch.load(path, map_location="cpu")
@@ -134,13 +137,14 @@ def main():
     ap.add_argument("--height", type=int, default=1080)
     ap.add_argument("--width", type=int, default=1920)
     ap.add_argument("--scale-list", type=float, nargs="+", help="override the model's own scale list")
+    ap.add_argument("--weights", help="flownet.pkl to use instead of the checkout's (e.g. from tools/train/train.py)")
     ap.add_argument("--random-weights", action="store_true", help="skip loading weights (tests the export only)")
     ap.add_argument("--check", action="store_true", help="compare the ONNX model with PyTorch (needs onnxruntime)")
     a = ap.parse_args()
 
     kind, model, net = detect(a.rife_dir)
     if not a.random_weights:
-        load_weights(kind, model, net, a.rife_dir)
+        load_weights(kind, model, net, a.rife_dir, a.weights)
     net = net.float().eval().cpu()
     kw = call_spec(net, a.scale_list)
     print(f"{kind} RIFE, forward({', '.join(f'{k}={v}' for k, v in kw.items())})")
