@@ -44,3 +44,28 @@ jq -s 'map(.ms.frame) | max' /tmp/trace.jsonl
 - `ms.frame` above the refresh period — the present loop is too slow.
 
 When reporting a problem, attach a trace and a few taps from the moment.
+
+## Smoke tests and CI
+
+`scripts/ci-smoke.sh build` runs the engine end to end without a screen and
+prints PASS or FAIL per check: test pattern, HDR10 file with motion
+interpolation (counters must show no drops and four of five frames made),
+six output frames compared with `tests/data/ref_*.png` (PSNR of at least
+45 dB; same driver gives identical frames), a paced real-time run, the control
+socket, an X11 window under Xvfb, and Dolby Digital, DTS and DD+ bitstream
+round trips. Mismatching frames are saved to `out/got_N.png`.
+
+It runs on any Vulkan driver. On a machine without a GPU it uses Mesa's
+software driver (lavapipe), which is far too slow for real time: there the
+paced run is reported, not judged. GitHub Actions does exactly this on every
+push.
+
+## Known issue: contrast recovery on lavapipe
+
+With `tonemap.contrast_recovery` above 0, libplacebo's output on lavapipe
+changes from run to run, with blocky patches (plain FFmpeg with its libplacebo
+filter does the same, so it is not Kestrel's code). The smoke tests turn
+contrast recovery off for that reason. On a real GPU, if you see flickering
+blocks in bright detail, set contrast recovery to 0 and report it with a `tap`
+of the frame.
+

@@ -8,6 +8,7 @@
 
 #include <libplacebo/utils/upload.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -86,18 +87,47 @@ public:
 
 private:
     // Scenes of 48 frames: 0 dim interior, 1 bright exterior, 2 scope letterbox
-    // with subtitles, 3 night scene with a sudden explosion.
+    // with subtitles, 3 night scene with a sudden explosion. Each scene's static
+    // background is computed once (PQ per pixel is costly); a frame is a copy of
+    // it plus the moving highlight.
     void render(PatternFrame &f, int n)
     {
         const int scene = (n / 48) % 4;
         const float t = float(n % 48) / float(fps_);
-        f.rgba.assign(size_t(w_) * h_ * 4, 0);
-        const float bar = scene == 2 ? (h_ - w_ / 2.39f) / 2.0f : 0.0f;
-        const float base_nits[] = {40.0f, 400.0f, 120.0f, 5.0f};
+        const std::vector<uint16_t> &bg = background(scene);
+        f.rgba = bg;
+        const float bar = bar_height(scene);
         // A highlight disc moving left to right at ~ 1/3 screen per second.
         const float cx = w_ * (0.15f + 0.33f * t), cy = h_ * 0.5f, rad = h_ * 0.08f;
-        float hl_nits = scene == 1 ? 4000.0f : scene == 3 ? (n % 48 >= 24 ? 3000.0f : 0.0f) : 1000.0f;
+        const float hl_nits = scene == 1 ? 4000.0f : scene == 3 ? (n % 48 >= 24 ? 3000.0f : 0.0f) : 1000.0f;
+        if (hl_nits <= 0)
+            return;
+        const uint16_t v = uint16_t(std::lround(pq_from_nits(hl_nits) * 65535.0f));
+        const int y0 = std::max(0, int(std::floor(cy - rad))), y1 = std::min(h_ - 1, int(std::ceil(cy + rad)));
+        const int x0 = std::max(0, int(std::floor(cx - rad))), x1 = std::min(w_ - 1, int(std::ceil(cx + rad)));
+        for (int y = y0; y <= y1; y++) {
+            if (y < bar || y >= h_ - bar)
+                continue;
+            for (int x = x0; x <= x1; x++) {
+                const float dx = x - cx, dy = y - cy;
+                if (dx * dx + dy * dy < rad * rad) {
+                    uint16_t *p = &f.rgba[(size_t(y) * w_ + x) * 4];
+                    p[0] = p[1] = p[2] = v;
+                }
+            }
+        }
+    }
 
+    float bar_height(int scene) const { return scene == 2 ? (h_ - w_ / 2.39f) / 2.0f : 0.0f; }
+
+    const std::vector<uint16_t> &background(int scene)
+    {
+        std::vector<uint16_t> &bg = bg_[scene];
+        if (!bg.empty())
+            return bg;
+        bg.assign(size_t(w_) * h_ * 4, 0);
+        const float bar = bar_height(scene);
+        const float base_nits[] = {40.0f, 400.0f, 120.0f, 5.0f};
         for (int y = 0; y < h_; y++) {
             const bool in_bar = y < bar || y >= h_ - bar;
             for (int x = 0; x < w_; x++) {
@@ -107,21 +137,20 @@ private:
                     float g = 0.6f + 0.4f * float(x) / w_;
                     float tex = 0.9f + 0.1f * std::sin(x * 0.31f) * std::sin(y * 0.27f);
                     nits = base_nits[scene] * g * tex;
-                    float dx = x - cx, dy = y - cy;
-                    if (dx * dx + dy * dy < rad * rad && hl_nits > 0)
-                        nits = hl_nits;
                 } else if (scene == 2 && y >= h_ - bar * 0.6f && y < h_ - bar * 0.45f &&
                            x > w_ * 0.35f && x < w_ * 0.65f && (x / 5) % 3 == 0) {
                     nits = 180.0f; // sparse subtitle "text" in the bottom bar
                 }
                 uint16_t v = uint16_t(std::lround(pq_from_nits(nits) * 65535.0f));
-                uint16_t *p = &f.rgba[(size_t(y) * w_ + x) * 4];
+                uint16_t *p = &bg[(size_t(y) * w_ + x) * 4];
                 p[0] = p[1] = p[2] = v;
                 p[3] = 65535;
             }
         }
+        return bg;
     }
 
+    std::vector<uint16_t> bg_[4];
     int w_, h_;
     double fps_;
     int frames_;

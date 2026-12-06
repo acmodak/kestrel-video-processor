@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# End-to-end smoke tests for kestreld. Runs headless on any Vulkan driver,
+# including Mesa's software one (lavapipe), so it works on CI runners with no GPU.
+#
+#   scripts/ci-smoke.sh [BUILD_DIR]          # default: build
+#   scripts/ci-smoke.sh build --update-refs  # rewrite tests/data/ref_*.png after an intended change
+#
+# Needs: ffmpeg (with libx265 not required: the clip is in tests/data), python3.
+# Optional: xvfb-run for the window test (skipped if missing).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD="${1:-build}"
+[[ "$BUILD" = /* ]] || BUILD="$ROOT/$BUILD"
+UPDATE=0
+[[ "${2:-}" == "--update-refs" ]] && UPDATE=1
+
+K="$BUILD/kestreld"
+DATA="$ROOT/tests/data"
+CLIP="$DATA/hdr10_cut.mkv"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+
+say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
+pass() { printf '\033[1;32mPASS\033[0m %s\n' "$*"; }
+fail() { printf '\033[1;31mFAIL\033[0m %s\n' "$*"; FAILS=$((FAILS + 1)); }
+
+# Small, fast, reproducible output. Contrast recovery is off: on lavapipe,
+# libplacebo's contrast recovery is not deterministic (docs/debugging.md).
+BASE='"display":{"width":640,"height":360,"output":"sdr_bt709","refresh_hz":119.88},"tonemap":{"contrast_recovery":0},"input":{"loop":false}'
+
+# run NAME ARGS... : runs kestreld, keeps its log, prints the "done:" counters.
+run() {
+    local name="$1"; shift
+    if ! "$K" -c /dev/null --socket '' "$@" >"$WORK/$name.log" 2>&1; then
+        fail "$name: kestreld exited with an error"; tail -20 "$WORK/$name.log"; return 1
+    fi
+    grep -o 'done: .*' "$WORK/$name.log" || { fail "$name: no summary line"; tail -20 "$WORK/$name.log"; return 1; }
+}
+# counter NAME FIELD : a number from the summary line, e.g. counter interp dropped
+counter() { grep -o 'done: .*' "$WORK/$1.log" | grep -o "[0-9]* $2" | grep -o '^[0-9]*'; }
+
+[[ -x "$K" ]] || { echo "no kestreld in $BUILD (build first)" >&2; exit 1; }
+"$K" -c /dev/null --print-settings >/dev/null 2>&1 || { echo "kestreld --print-settings failed" >&2; exit 1; }
+
+say "Vulkan device"
+command -v vulkaninfo >/dev/null && vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName' | head -4 || true
+
+# ---------------------------------------------------------------------------
+say "Test pattern (1080p HDR10, built in), 48 frames"
+if run pattern -i testpattern -o null -n 48 -s "{$BASE}"; then
+    [[ "$(counter pattern presented)" == 48 && "$(counter pattern dropped)" == 0 ]] \
+        && pass "48 presented, none dropped" || fail "pattern counters wrong"
+fi
+
+# ---------------------------------------------------------------------------
+say "HDR10 file, 23.976 -> 119.88 Hz with motion interpolation"
+if run interp -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true}}"; then
+    pres=$(counter interp presented); syn=$(counter interp synthesised)
+    drop=$(counter interp dropped); late=$(counter interp "flow late")
+    # 60 source frames -> about 300 output frames, 4 of every 5 made by interpolation,
+    # less a few around the scene cut and the last frame.
+    if (( pres >= 290 && syn * 100 >= pres * 75 && drop == 0 && late == 0 )); then
+        pass "$pres presented, $syn synthesised, none dropped or late"
+    else
+        fail "interp counters: presented=$pres synthesised=$syn dropped=$drop late=$late"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+say "Picture matches the reference frames"
+# Output frames: two real, two made by interpolation, two either side of the scene cut.
+REF_FRAMES=(0 2 101 179 181 280)
+if run refs -i "file:$CLIP" -o "y4m:$WORK/out.y4m" -s "{$BASE,\"interp\":{\"enabled\":true}}"; then
+    for n in "${REF_FRAMES[@]}"; do
+        ref="$DATA/ref_$n.png"
+        if [[ $UPDATE -eq 1 ]]; then
+            ffmpeg -loglevel error -y -i "$WORK/out.y4m" -vf "select=eq(n\\,$n)" -frames:v 1 -pix_fmt rgb48be "$ref"
+            echo "wrote $ref"; continue
+        fi
+        [[ -f "$ref" ]] || { fail "missing $ref (run with --update-refs)"; continue; }
+        psnr=$(ffmpeg -hide_banner -i "$WORK/out.y4m" -i "$ref" -filter_complex \
+            "[0:v]select=eq(n\\,$n),setpts=0,format=rgb48le[a];[1:v]setpts=0,format=rgb48le[b];[a][b]psnr" \
+            -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | cut -d: -f2)
+        # Bit-identical on the same driver; allow for rounding on other drivers and versions.
+        if [[ "$psnr" == inf ]] || python3 -c "import sys; sys.exit(0 if float('$psnr') >= 45 else 1)" 2>/dev/null; then
+            pass "frame $n: PSNR $psnr dB"
+        else
+            fail "frame $n: PSNR ${psnr:-?} dB (want >= 45)"
+            mkdir -p "$ROOT/out" && ffmpeg -loglevel error -y -i "$WORK/out.y4m" -vf "select=eq(n\\,$n)" \
+                -frames:v 1 -pix_fmt rgb48be "$ROOT/out/got_$n.png" && echo "  saved out/got_$n.png"
+        fi
+    done
+fi
+
+# ---------------------------------------------------------------------------
+say "Real-time pacing (null-paced, wall clock) - report only"
+# A software GPU cannot keep up in real time, so this only shows the counters;
+# judge pacing on real hardware (docs/debugging.md). It must not hang or crash.
+LOOP="${BASE/\"loop\":false/\"loop\":true}"
+if timeout 60 "$K" -c /dev/null --socket '' -i "file:$CLIP" -o null-paced -n 120 \
+        -s "{$LOOP,\"interp\":{\"enabled\":true}}" >"$WORK/paced.log" 2>&1; then
+    echo "$(grep -o 'done: .*' "$WORK/paced.log")"
+    pass "paced run finished"
+else
+    fail "paced run hung or crashed"; tail -10 "$WORK/paced.log"
+fi
+
+# ---------------------------------------------------------------------------
+say "Control socket"
+SOCK="$WORK/k.sock"
+"$K" -c /dev/null --socket "$SOCK" -i "file:$CLIP" -o null-paced -s "{$LOOP}" >"$WORK/sock.log" 2>&1 &
+KPID=$!
+for _ in $(seq 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
+if python3 - "$SOCK" <<'EOF'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(req):
+    f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+st = ask({"cmd": "status"})
+assert st.get("ok") and "counters" in st["status"], st
+s = ask({"cmd": "get_settings"})
+assert s.get("ok") and "tonemap" in s["settings"], s
+r = ask({"cmd": "set_settings", "patch": {"tonemap": {"brightness": 0.5}}})
+s = ask({"cmd": "get_settings"})
+assert r.get("ok") and s["settings"]["tonemap"]["brightness"] == 0.5, ("set_settings did not apply", r, s)
+print("status, get_settings and set_settings ok")
+EOF
+then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/sock.log"; fi
+kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+say "Window output (X11)"
+if command -v xvfb-run >/dev/null; then
+    if xvfb-run -a -s "-screen 0 1280x720x24" timeout 60 "$K" -c /dev/null --socket '' -i "file:$CLIP" -o window -n 30 \
+            -s "{$LOOP}" >"$WORK/window.log" 2>&1 && grep -q 'done: 30 presented' "$WORK/window.log"; then
+        pass "30 frames to an X11 window"
+    else
+        fail "window output"; tail -10 "$WORK/window.log"
+    fi
+else
+    echo "skipped (no xvfb-run)"
+fi
+
+# ---------------------------------------------------------------------------
+say "Bitstream audio round trip (IEC 61937)"
+for pair in ac3:ac3 dca:dts eac3:eac3; do
+    enc=${pair%%:*}; ext=${pair##*:}
+    src="$WORK/a.$ext"
+    ffmpeg -loglevel error -y -f lavfi -i "sine=f=440:d=2:sample_rate=48000" -ac 6 -c:a "$enc" -strict -2 "$src"
+    if ! "$K" --pack-audio "$src" "$WORK/$ext.iec" >"$WORK/$ext.pack" 2>&1; then
+        fail "$ext: pack failed"; cat "$WORK/$ext.pack"; continue
+    fi
+    # The packer reports the carrier: 48 kHz x 2 for DD and DTS, 192 kHz x 2 for DD+.
+    read -r rate ch < <(grep -o '[0-9]* Hz x [0-9]* ch' "$WORK/$ext.pack" | awk '{print $1, $4}')
+    ffmpeg -loglevel error -y -f s16le -ar "$rate" -ac "$ch" -i "$WORK/$ext.iec" -c copy "$WORK/$ext.wav"
+    if [[ "$ext" == eac3 ]]; then
+        # FFmpeg reads DD+ bursts back too; compare the payload bytes.
+        ffmpeg -loglevel error -y -f spdif -i "$WORK/$ext.wav" -c copy -f eac3 "$WORK/back.$ext" || true
+    else
+        ffmpeg -loglevel error -y -f spdif -i "$WORK/$ext.wav" -c copy -f "$ext" "$WORK/back.$ext"
+    fi
+    if cmp -s "$src" "$WORK/back.$ext"; then
+        pass "$ext: bit-identical after packing ($rate Hz x $ch)"
+    else
+        fail "$ext: round trip differs"
+    fi
+done
+
+echo
+if (( FAILS )); then
+    printf '\033[1;31m%d check(s) failed\033[0m\n' "$FAILS"; exit 1
+fi
+printf '\033[1;32mall smoke checks passed\033[0m\n'
