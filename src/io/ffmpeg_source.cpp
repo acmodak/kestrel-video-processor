@@ -8,6 +8,7 @@
 #include "core/log.hpp"
 #include "io/audio.hpp"
 #include "io/source.hpp"
+#include "io/spdif.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -120,10 +121,12 @@ private:
 
 class FfmpegSource final : public VideoSource {
 public:
-    FfmpegSource(std::string path, bool loop, bool audio)
-        : path_(std::move(path)), loop_(loop), want_audio_(audio), vpq_(256), apq_(1024),
+    FfmpegSource(std::string path, bool loop, const AudioSettings *audio)
+        : path_(std::move(path)), loop_(loop), want_audio_(audio != nullptr), vpq_(256), apq_(1024),
           vfq_(12)
     {
+        if (audio)
+            audio_ = *audio;
     }
     ~FfmpegSource() override
     {
@@ -166,8 +169,26 @@ public:
         if (want_audio_) {
             aidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_AUDIO, -1, vidx_, nullptr, 0);
 #ifdef KESTREL_WITH_ALSA
-            if (aidx_ >= 0 && open_codec(aidx_, &actx_)) {
-                sink_ = make_alsa_sink("default");
+            // Bitstream when possible: the receiver decodes Dolby / DTS itself.
+            if (aidx_ >= 0 && audio_.passthrough) {
+                packer_ = std::make_unique<SpdifPacker>();
+                if (packer_->open(fmt_->streams[aidx_]->codecpar)) {
+                    sink_ = make_alsa_sink(audio_.device);
+                    const SpdifFormat &sf = packer_->format();
+                    if (sink_->open(sf.rate, sf.channels, true)) {
+                        info_.has_audio = true;
+                        bitstream_ = true;
+                    } else {
+                        KLOGW("ffmpeg", "the audio device refused the %s bitstream; decoding instead",
+                              sf.codec.c_str());
+                        sink_.reset();
+                    }
+                }
+                if (!bitstream_)
+                    packer_.reset();
+            }
+            if (aidx_ >= 0 && !bitstream_ && open_codec(aidx_, &actx_)) {
+                sink_ = make_alsa_sink(audio_.device);
                 int ch = std::min(actx_->ch_layout.nb_channels, 8);
                 if (sink_->open(actx_->sample_rate, ch)) {
                     AVChannelLayout out_layout;
@@ -227,7 +248,14 @@ public:
         }
     }
 
-    double clock() const override { return sink_ ? sink_->clock() : -1.0; }
+    double clock() const override
+    {
+        if (!sink_)
+            return -1.0;
+        double c = sink_->clock();
+        // Positive delay: the picture waits for the sound (lip sync).
+        return c < 0 ? c : c - audio_.delay_ms / 1000.0;
+    }
     double duration() const override
     {
         return fmt_ && fmt_->duration != AV_NOPTS_VALUE ? double(fmt_->duration) / AV_TIME_BASE : 0.0;
@@ -407,7 +435,12 @@ private:
                 pause_cv_.wait(lk, [&] { return !paused_ || abort_; });
             }
             if (gen != gen_.load()) {
-                avcodec_flush_buffers(actx_);
+                if (actx_)
+                    avcodec_flush_buffers(actx_);
+                if (bitstream_) { // TrueHD's MAT framing must restart cleanly
+                    packer_ = std::make_unique<SpdifPacker>();
+                    packer_->open(fmt_->streams[aidx_]->codecpar);
+                }
                 gen = gen_.load();
             }
             bool closed = false;
@@ -418,6 +451,17 @@ private:
                 continue;
             }
             if (reinterpret_cast<intptr_t>(p->opaque) != gen) {
+                av_packet_free(&p);
+                continue;
+            }
+            if (bitstream_) {
+                int64_t ts = p->pts != AV_NOPTS_VALUE ? p->pts : p->dts;
+                double pts = ts != AV_NOPTS_VALUE ? ts * av_q2d(as->time_base) - start_seconds() : 0.0;
+                if (pts >= skip_until_ - 0.05 && packer_->pack(p, iec_) && !iec_.empty()) {
+                    const int frame_bytes = 2 * packer_->format().channels;
+                    sink_->write(iec_.data(), int(iec_.size() / frame_bytes), pts);
+                }
+                iec_.clear();
                 av_packet_free(&p);
                 continue;
             }
@@ -456,6 +500,10 @@ private:
     int64_t frame_count_ = 0;
     pl_tex tex_[4] = {};
     std::unique_ptr<AudioSink> sink_;
+    AudioSettings audio_;
+    std::unique_ptr<SpdifPacker> packer_;
+    bool bitstream_ = false;
+    std::vector<uint8_t> iec_;
     std::mutex pause_m_;
     std::condition_variable pause_cv_;
     std::atomic<bool> paused_{false};
@@ -474,7 +522,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, bool audio)
+std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, const AudioSettings *audio)
 {
     return std::make_unique<FfmpegSource>(path, loop, audio);
 }

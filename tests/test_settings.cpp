@@ -36,3 +36,12 @@ TEST(settings_schema_lists_fields)
     CHECK(sc.contains("display.peak_nits"));
     CHECK(sc["interp.mode"]["type"] == "choice");
 }
+
+TEST(settings_audio_section)
+{
+    Settings s;
+    Settings m = merge_settings(s, {{"audio", {{"device", "hdmi:CARD=NVidia,DEV=0"}, {"delay_ms", 9000}}}});
+    CHECK(m.audio.device == "hdmi:CARD=NVidia,DEV=0");
+    CHECK(m.audio.passthrough);
+    CHECK_NEAR(m.audio.delay_ms, 500, 1e-6); // clamped
+}

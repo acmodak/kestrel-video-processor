@@ -29,6 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
                                                 confidence, scene_cut)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
                                                 max_frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
@@ -60,7 +61,8 @@ void to_json(json &j, const Settings &s)
 {
     j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"aspect", s.aspect},
              {"geometry", s.geometry}, {"scaling", s.scaling},         {"interp", s.interp},
-             {"calibration", s.calibration}, {"input", s.input},       {"output", s.output},
+             {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
+             {"output", s.output},
              {"server", s.server},     {"log_level", s.log_level}};
 }
 
@@ -76,6 +78,7 @@ void from_json(const json &j, Settings &s)
     s.interp = j.value("interp", d.interp);
     s.calibration = j.value("calibration", d.calibration);
     s.input = j.value("input", d.input);
+    s.audio = j.value("audio", d.audio);
     s.output = j.value("output", d.output);
     s.server = j.value("server", d.server);
     s.log_level = j.value("log_level", d.log_level);
@@ -128,6 +131,7 @@ const std::vector<Range<float>> &float_ranges()
         {"interp.strength", 0, 1, [](Settings &s) { return &s.interp.strength; }},
         {"interp.confidence", 0, 1, [](Settings &s) { return &s.interp.confidence; }},
         {"interp.scene_cut", 0.5f, 50, [](Settings &s) { return &s.interp.scene_cut; }},
+        {"audio.delay_ms", -500, 500, [](Settings &s) { return &s.audio.delay_ms; }},
     };
     return r;
 }
@@ -261,9 +265,10 @@ json settings_schema()
         out[c.path] = {{"type", "choice"}, {"options", c.options}};
     for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
                           "geometry.enabled", "scaling.deband", "interp.enabled",
-                          "calibration.enabled", "input.loop", "server.enabled"})
+                          "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path"})
+    for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path",
+                          "audio.device"})
         out[s] = {{"type", "string"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     return out;

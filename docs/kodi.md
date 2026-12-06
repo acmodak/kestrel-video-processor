@@ -43,6 +43,9 @@ display output owns the screen exclusively and cannot share it with Kodi.)
 
 ## Audio
 
-Kestrel plays the film's sound itself, so set Kodi's audio device to the same
-HDMI output. Lossless tracks (TrueHD, DTS-HD MA) are currently decoded to
-multichannel PCM; bitstream passthrough (Atmos objects) is in progress.
+Kestrel plays the film's sound itself. Set `audio.device` (Audio tab) to the
+HDMI output the receiver is on; `aplay -L` lists the names, for example
+`hdmi:CARD=NVidia,DEV=0`. With `audio.passthrough` on (the default), Dolby
+Digital, Dolby Digital Plus, Dolby TrueHD (with Atmos), DTS and DTS-HD Master
+Audio (with DTS:X) go to the receiver untouched, as IEC 61937 bitstreams; other
+formats are decoded to multichannel PCM. `audio.delay_ms` adjusts lip sync.

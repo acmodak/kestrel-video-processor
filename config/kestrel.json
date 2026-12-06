@@ -115,5 +115,10 @@
     "scene_high": 3.0,
     "scene_low": 1.0,
     "smoothing_frames": 20.0
+  },
+  "audio": {
+    "device": "default",
+    "passthrough": true,
+    "delay_ms": 0.0
   }
 }

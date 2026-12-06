@@ -39,7 +39,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
 | RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
-| Bitstream audio passthrough, Dolby Vision beyond libplacebo's mapping, HDMI 2.1 VRR | planned |
+| Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
+| Hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
 
 ## Quick start
 

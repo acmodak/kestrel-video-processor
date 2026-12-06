@@ -27,5 +27,6 @@ the box itself. Devices that strip HDCP may be unlawful in some countries
 
 For capture, route audio around the processor: source → AV receiver → Kestrel
 (video only) → display, and set the receiver's lip-sync delay to the latency shown
-in the UI. For file playback Kestrel outputs multichannel PCM over HDMI;
-bitstream passthrough (TrueHD / Atmos, DTS-HD) is planned.
+in the UI. For file playback Kestrel sends Dolby (DD, DD+, TrueHD/Atmos) and DTS (DTS,
+DTS-HD MA/DTS:X) to the receiver as bitstreams over the GPU's HDMI audio, and
+other formats as multichannel PCM.

@@ -2,6 +2,8 @@
 // Video inputs: file player, capture card, test pattern.
 #pragma once
 
+#include "core/settings.hpp"
+
 #include <libplacebo/gpu.h>
 #include <libplacebo/renderer.h>
 
@@ -52,7 +54,9 @@ public:
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
 #ifdef KESTREL_WITH_FFMPEG
-std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop, bool audio);
+// `audio` (nullptr: no sound) selects the device and bitstream passthrough.
+std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop,
+                                                const AudioSettings *audio);
 #endif
 #ifdef KESTREL_WITH_DECKLINK
 std::unique_ptr<VideoSource> make_decklink_source(int device_index);

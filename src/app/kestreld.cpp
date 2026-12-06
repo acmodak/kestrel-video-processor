@@ -4,6 +4,13 @@
 #include "control/control_socket.hpp"
 #include "core/log.hpp"
 
+#ifdef KESTREL_WITH_FFMPEG
+#include "io/spdif.hpp"
+extern "C" {
+#include <libavformat/avformat.h>
+}
+#endif
+
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +25,45 @@ static void on_signal(int)
     if (g_engine)
         g_engine->stop();
 }
+
+#ifdef KESTREL_WITH_FFMPEG
+// Test helper: pack a file's audio track as IEC 61937 (what goes to the receiver).
+static int pack_audio(const char *in, const char *out)
+{
+    AVFormatContext *fmt = nullptr;
+    if (avformat_open_input(&fmt, in, nullptr, nullptr) < 0 || avformat_find_stream_info(fmt, nullptr) < 0)
+        return 1;
+    int ai = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    SpdifPacker pk;
+    if (ai < 0 || !pk.open(fmt->streams[ai]->codecpar)) {
+        std::fprintf(stderr, "no audio track that can be passed through\n");
+        avformat_close_input(&fmt);
+        return 1;
+    }
+    FILE *f = std::fopen(out, "wb");
+    AVPacket *p = av_packet_alloc();
+    std::vector<uint8_t> buf;
+    size_t total = 0;
+    int packets = 0;
+    while (av_read_frame(fmt, p) >= 0) {
+        if (p->stream_index == ai && pk.pack(p, buf)) {
+            std::fwrite(buf.data(), 1, buf.size(), f);
+            total += buf.size();
+            packets++;
+            buf.clear();
+        }
+        av_packet_unref(p);
+    }
+    av_packet_free(&p);
+    std::fclose(f);
+    const auto &sf = pk.format();
+    double secs = double(total) / (2.0 * sf.channels * sf.rate);
+    std::printf("%s: %d packets -> %zu bytes, %d Hz x %d ch = %.3f s\n", sf.codec.c_str(), packets, total,
+                sf.rate, sf.channels, secs);
+    avformat_close_input(&fmt);
+    return 0;
+}
+#endif
 
 static void usage()
 {
@@ -64,6 +110,9 @@ int main(int argc, char **argv)
         else if (a == "--no-software") eo.allow_software_gpu = false;
         else if (a == "-v" || a == "--verbose") verbose = true;
         else if (a == "--print-settings") print = true;
+#ifdef KESTREL_WITH_FFMPEG
+        else if (a == "--pack-audio" && i + 2 < argc) return pack_audio(argv[i + 1], argv[i + 2]);
+#endif
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else { usage(); return 1; }
     }

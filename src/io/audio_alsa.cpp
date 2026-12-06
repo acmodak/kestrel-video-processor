@@ -29,18 +29,23 @@ public:
         }
     }
 
-    bool open(int rate, int channels) override
+    bool open(int rate, int channels, bool bitstream) override
     {
         // ALSA prints configuration noise to stderr on systems without a card; we log ourselves.
         snd_lib_error_set_handler(quiet_alsa);
-        int err = snd_pcm_open(&pcm_, dev_.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
+        // Bitstreams need the IEC 958 "non-audio" flag on HDMI / S/PDIF devices.
+        std::string dev = dev_;
+        if (bitstream && (dev.rfind("hdmi", 0) == 0 || dev.rfind("iec958", 0) == 0))
+            dev += (dev.find(':') == std::string::npos ? ":" : ",") + std::string("AES0=6");
+        int err = snd_pcm_open(&pcm_, dev.c_str(), SND_PCM_STREAM_PLAYBACK, 0);
         if (err < 0) {
             KLOGW("audio", "cannot open ALSA device '%s': %s", dev_.c_str(), snd_strerror(err));
             pcm_ = nullptr;
             return false;
         }
-        err = snd_pcm_set_params(pcm_, SND_PCM_FORMAT_S32_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                                 channels, rate, 1, 100000 /* 100 ms */);
+        err = snd_pcm_set_params(pcm_, bitstream ? SND_PCM_FORMAT_S16_LE : SND_PCM_FORMAT_S32_LE,
+                                 SND_PCM_ACCESS_RW_INTERLEAVED, channels, rate, bitstream ? 0 : 1,
+                                 100000 /* 100 ms */);
         if (err < 0) {
             KLOGW("audio", "ALSA %d Hz x %d: %s", rate, channels, snd_strerror(err));
             snd_pcm_close(pcm_);
@@ -49,11 +54,13 @@ public:
         }
         rate_ = rate;
         channels_ = channels;
-        KLOGI("audio", "ALSA '%s': %d Hz, %d channels", dev_.c_str(), rate, channels);
+        frame_bytes_ = channels * (bitstream ? 2 : 4);
+        KLOGI("audio", "ALSA '%s': %d Hz, %d channels%s", dev.c_str(), rate, channels,
+              bitstream ? ", bitstream" : "");
         return true;
     }
 
-    bool write(const int32_t *pcm, int frames, double pts) override
+    bool write(const void *samples, int frames, double pts) override
     {
         if (!pcm_)
             return false;
@@ -68,6 +75,7 @@ public:
                 base_pts_ = pts - double(written_) / rate_;
             }
         }
+        const uint8_t *pcm = static_cast<const uint8_t *>(samples);
         while (frames > 0) {
             snd_pcm_sframes_t n = snd_pcm_writei(pcm_, pcm, frames);
             if (n < 0) {
@@ -78,7 +86,7 @@ public:
                 }
                 continue;
             }
-            pcm += size_t(n) * channels_;
+            pcm += size_t(n) * frame_bytes_;
             frames -= int(n);
             std::lock_guard<std::mutex> lk(m_);
             written_ += n;
@@ -123,7 +131,7 @@ public:
 private:
     std::string dev_;
     snd_pcm_t *pcm_ = nullptr;
-    int rate_ = 48000, channels_ = 2;
+    int rate_ = 48000, channels_ = 2, frame_bytes_ = 8;
     mutable std::mutex m_;
     bool started_ = false;
     double base_pts_ = 0;

@@ -80,7 +80,7 @@ endif()
 
 if(KESTREL_WITH_FFMPEG)
   pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
-  list(APPEND KESTREL_APP_SOURCES src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c)
+  list(APPEND KESTREL_APP_SOURCES src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c src/io/spdif.cpp)
   list(APPEND KESTREL_APP_LIBS PkgConfig::LIBAV)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_FFMPEG=1)
   if(KESTREL_WITH_ALSA)

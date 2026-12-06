@@ -86,6 +86,12 @@ struct InputSettings {
     bool loop = false;
 };
 
+struct AudioSettings {
+    std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
+    bool passthrough = true;             // send DD / DD+ / DTS / TrueHD / DTS-HD as bitstream
+    float delay_ms = 0;                  // lip sync: positive delays the sound
+};
+
 struct OutputSettings {
     std::string sink = "display";        // display | y4m | null
     std::string path;                    // y4m output path
@@ -108,6 +114,7 @@ struct Settings {
     InterpSettings interp;
     CalibrationSettings calibration;
     InputSettings input;
+    AudioSettings audio;
     OutputSettings output;
     ServerSettings server;
     std::string log_level = "info";

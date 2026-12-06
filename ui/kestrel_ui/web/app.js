@@ -27,6 +27,9 @@ const TABS = [
     ["Mode", ["display.width", "display.height", "display.refresh_hz"]],
     ["Scaling", ["scaling.upscaler", "scaling.downscaler", "scaling.antiringing", "scaling.deband"]],
   ]},
+  { id: "audio", title: "Audio", groups: [
+    ["Output", ["audio.device", "audio.passthrough", "audio.delay_ms"]],
+  ]},
   { id: "cal", title: "Calibration", groups: [
     ["3D LUT", ["calibration.enabled", "calibration.lut3d_path"]],
   ]},
@@ -85,6 +88,9 @@ const LABELS = {
   "calibration.enabled": ["Use 3D LUT"], "calibration.lut3d_path": ["LUT file (.cube)"],
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
   "input.loop": ["Loop file"],
+  "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],
+  "audio.passthrough": ["Bitstream", "Send Dolby / DTS untouched for the receiver to decode (Atmos, DTS:X)"],
+  "audio.delay_ms": ["Lip sync", "Positive values delay the sound"],
 };
 
 // ---- state ------------------------------------------------------------------------
