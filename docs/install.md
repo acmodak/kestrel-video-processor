@@ -17,6 +17,14 @@ release (`0.1.0`) comes after that, and upgrades cleanly over any test build.
 To build from source instead (development, other distributions), see
 `docs/build.md`.
 
+## Before you start: a minimal box
+
+For direct output the box needs no desktop: start from **Ubuntu Server 24.04
+(minimized)** with OpenSSH. Kestrel gives its own timing threads real-time
+priority and holds the CPU out of deep sleep while a picture is shown; it does
+not need a real-time kernel. Details, optional box settings, Secure Boot and how
+to measure: `docs/realtime.md`.
+
 ## 1. NVIDIA driver
 
 ```sh
@@ -26,6 +34,19 @@ sudo reboot
 nvidia-smi                      # shows the GPU
 vulkaninfo --summary | grep deviceName   # (package vulkan-tools) shows it too
 ```
+
+The driver's kernel modules come in two kinds, and the card decides which:
+
+| Card | Package |
+|---|---|
+| GTX 10-series (Pascal) | `nvidia-driver-580` (closed modules only) |
+| RTX 20 / 30 / 40-series | `nvidia-driver-580-open` recommended (closed also works) |
+| RTX 50-series (Blackwell) | `nvidia-driver-580-open` (open modules only) |
+
+`ubuntu-drivers install` normally picks the right one. When you change cards,
+change the package too, before the reboot (`sudo apt install nvidia-driver-580-open`
+replaces the other). With Secure Boot on, enrol the module key on the next boot
+(`docs/realtime.md`).
 
 ## 2. Install Kestrel
 

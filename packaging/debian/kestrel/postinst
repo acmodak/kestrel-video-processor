@@ -28,6 +28,11 @@ if [ "$1" = configure ]; then
         fi
     done
 
+    # The udev rule names the kestrel group, which exists only now: apply it.
+    if command -v udevadm >/dev/null && [ -e /dev/cpu_dma_latency ]; then
+        udevadm trigger --action=change --sysname-match=cpu_dma_latency || true
+    fi
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
         # Upgrades: restart whatever was running; a first install starts nothing,

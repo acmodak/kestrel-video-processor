@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Kestrel holds a CPU wake-up latency limit (PM QoS) while it shows a picture,
+# so the CPU does not sleep in deep idle states between frames. The limit lasts
+# only while kestreld keeps the device open.
+KERNEL=="cpu_dma_latency", GROUP="kestrel", MODE="0660"

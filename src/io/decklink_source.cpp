@@ -13,6 +13,7 @@
 // - Frames are unpacked on the CPU into planar 16-bit and uploaded; a GPU
 //   unpack (compute shader on the raw v210/R12L buffer) is a later optimisation.
 #include "core/log.hpp"
+#include "core/realtime.hpp"
 #include "io/source.hpp"
 
 #include <DeckLinkAPI.h>
@@ -228,6 +229,10 @@ public:
 
     HRESULT VideoInputFrameArrived(IDeckLinkVideoInputFrame *frame, IDeckLinkAudioInputPacket *) override
     {
+        // The driver's callback thread: raised once (the card drops frames if
+        // the callback runs late).
+        static thread_local bool raised = (make_thread_realtime(RtRole::Capture), true);
+        (void)raised;
         if (!frame || (frame->GetFlags() & bmdFrameHasNoInputSource))
             return S_OK;
         auto f = std::make_unique<CapturedFrame>();

@@ -1336,8 +1336,13 @@ void Engine::apply_transport()
 
 int Engine::run()
 {
+    // This thread is the present lane: the one with a deadline every refresh.
+    if (sink_->realtime())
+        make_thread_realtime(RtRole::Present);
     while (!stop_) {
         apply_settings_if_changed();
+        // Keep the CPU out of deep sleep only while a picture is being shown.
+        cpu_latency_.hold(source_ && sink_->realtime() ? opt_.cpu_latency_us : -1);
         // A failed input (capture card absent, driver missing) is retried every 2 s.
         const auto now = std::chrono::steady_clock::now();
         if (reopen_ || (!source_ && settings_.input.source != "idle" && now >= next_open_try_)) {

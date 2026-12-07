@@ -114,6 +114,13 @@ if [[ $SERVICE -eq 1 ]]; then
     say "Creating the service user and starting Kestrel"
     id kestrel >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -G video,render,audio kestrel
     chown -R kestrel:kestrel /var/lib/kestrel /etc/kestrel
+    # CPU latency limit (needs the kestrel group). udev reads only /usr/lib and
+    # /etc, not /usr/local.
+    if [[ "$PREFIX" != /usr ]]; then
+        install -m644 "$ROOT/packaging/udev/60-kestrel.rules" /etc/udev/rules.d/60-kestrel.rules
+    fi
+    udevadm control --reload 2>/dev/null || true
+    udevadm trigger --action=change --sysname-match=cpu_dma_latency 2>/dev/null || true
     if [[ $KEEP_DESKTOP -eq 0 ]] && systemctl is-active --quiet display-manager 2>/dev/null; then
         warn "stopping the desktop so Kestrel can drive the display directly (undo: systemctl enable --now display-manager)"
         systemctl disable --now display-manager || true

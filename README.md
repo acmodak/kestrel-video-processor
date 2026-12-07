@@ -117,4 +117,4 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 More: [install](docs/install.md) · [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
-[capture](docs/capture.md)
+[capture](docs/capture.md) · [timing & real-time](docs/realtime.md)

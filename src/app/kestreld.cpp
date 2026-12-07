@@ -3,6 +3,7 @@
 #include "app/engine.hpp"
 #include "control/control_socket.hpp"
 #include "core/log.hpp"
+#include "core/realtime.hpp"
 
 #ifdef KESTREL_WITH_FFMPEG
 #include "io/source.hpp"
@@ -12,6 +13,7 @@ extern "C" {
 }
 #endif
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
@@ -79,6 +81,9 @@ static void usage()
                  "      --socket PATH      control socket (default /run/kestrel/kestreld.sock, '' = off)\n"
                  "      --gpu NAME         Vulkan device name to use\n"
                  "      --no-software      refuse software Vulkan drivers\n"
+                 "      --no-realtime      keep every thread at normal priority\n"
+                 "      --cpu-latency-us N CPU wake-up limit while showing a picture\n"
+                 "                         (default 50; 'off' = no limit)\n"
                  "  -V, --version          print the version and exit\n"
                  "  -v, --verbose          debug logging\n"
                  "      --print-settings   print the effective settings and exit\n"
@@ -113,6 +118,11 @@ int main(int argc, char **argv)
         else if (a == "--socket") socket_path = next();
         else if (a == "--gpu") eo.gpu_name = next();
         else if (a == "--no-software") eo.allow_software_gpu = false;
+        else if (a == "--no-realtime") set_realtime_enabled(false);
+        else if (a == "--cpu-latency-us") {
+            std::string v = next();
+            eo.cpu_latency_us = v == "off" ? -1 : std::max(0, std::stoi(v));
+        }
         else if (a == "-v" || a == "--verbose") verbose = true;
         else if (a == "--print-settings") print = true;
         else if (a == "--tap") {
