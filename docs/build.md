@@ -69,6 +69,28 @@ CI rebuilds it and fails when the committed build does not match `web/`. The
 UI talks only to the REST API (`docs/ui.md`), so a different front end can
 replace it without touching the server.
 
+### The server on Node (being ported)
+
+`kestrel-ui` is moving from Python to Node/TypeScript, in `server/`. Until the
+port is finished the packages and services still run the Python server;
+`server/src/server.ts` lists what the Node one does so far (the rest answers
+501). It runs the TypeScript sources directly on Node 22.18 or later (the box
+will use Node 24 LTS), with no build step and no runtime dependencies. The
+password file and sign-in cookies are the same as the Python server's, so the
+two can replace each other on a box.
+
+```sh
+cd server
+npm ci                # once: TypeScript and Node's types, for the type check only
+node src/main.ts --socket /run/kestrel/kestreld.sock --port 8081   # same options as kestrel-ui
+npm run typecheck
+npm test              # unit tests, plus the API contract tests against both
+                      # servers (KESTREL_SERVERS=node or =python for one)
+```
+
+The contract tests (`server/test/contract.test.ts`) start each server against a
+fake engine and run the same requests; every API change goes there first.
+
 ## Install as a service
 
 ```sh

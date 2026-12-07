@@ -97,6 +97,31 @@ jobs:
           path: out/
           if-no-files-found: ignore
 
+  node-server:
+    name: Node server (Node ${{ matrix.node }}), API contract against the Python server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Type check, unit tests, contract tests (Node and Python servers)
+        working-directory: server
+        env:
+          KESTREL_SERVERS: node,python   # fail rather than skip if python3 is missing
+        run: |
+          python3 --version
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+
   optional-backends:
     name: Compile check (DeckLink, TensorRT ${{ matrix.tensorrt }})
     runs-on: ubuntu-24.04
