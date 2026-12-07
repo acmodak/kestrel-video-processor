@@ -10,8 +10,8 @@ namespace {
 // Run a test at a known level and restore the old one.
 struct LevelScope {
     LogLevel old = log_level();
-    explicit LevelScope(LogLevel l) { set_log_level(l); reset_log_for_tests(); }
-    ~LevelScope() { set_log_level(old); reset_log_for_tests(); }
+    explicit LevelScope(LogLevel l) { set_log_level(l); reset_log_for_tests(); set_log_quiet_for_tests(true); }
+    ~LevelScope() { set_log_level(old); reset_log_for_tests(); set_log_quiet_for_tests(false); }
 };
 } // namespace
 
@@ -87,4 +87,21 @@ TEST(log_messages_stay_on_one_line)
     KLOGI("test", "first\nsecond\n");
     auto r = recent_log(s0);
     CHECK(r.size() == 1 && r[0].message == "first second");
+}
+
+TEST(log_floods_are_capped_per_module)
+{
+    LevelScope ls(LogLevel::Debug);
+    const uint64_t s0 = last_log_seq();
+    for (int i = 0; i < 1000; i++)
+        KLOGD("noisy", "different line %d", i); // not repeats: the rate limit applies
+    KLOGI("calm", "still heard");
+    auto r = recent_log(s0, 2000);
+    size_t noisy = 0;
+    for (auto &e : r)
+        noisy += e.module == "noisy";
+    CHECK(noisy >= 200 && noisy < 260); // the burst, plus what refilled meanwhile
+    CHECK(r.back().module == "calm");   // other modules are not held back
+    // Once it may log again, the count of dropped lines comes first.
+    reset_log_for_tests();
 }

@@ -2,10 +2,10 @@
 // Recent log lines of the engine and of the web UI server, newest first.
 // Polls /api/logs with a cursor per log, so only new lines travel.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api";
+import { api, post } from "../api";
 import { useStore } from "../store";
 import { errMsg } from "../util";
-import { Controls, Group, Note, Row, Seg, Switch } from "../ui";
+import { Controls, Group, Note, NumberBox, Row, Seg, Switch } from "../ui";
 
 interface Line { seq: number; time: number; level: string; module: string; message: string }
 interface Reply {
@@ -24,6 +24,82 @@ const clock = (t: number) => {
   const p = (n: number, w = 2) => String(n).padStart(w, "0");
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 };
+
+interface Files {
+  config: { folder: string; keep_days: number; compress: boolean };
+  today_bytes: number; waiting: string[]; dir: string;
+  last_move: { at: string; file: string; error: string };
+}
+
+const size = (b: number) => (b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
+
+// Daily log files: where yesterday's log goes (or that it is deleted).
+function DailyFiles() {
+  const { toast } = useStore();
+  const [info, setInfo] = useState<Files | null>(null);
+  const [folder, setFolder] = useState("");
+  const load = () => api<Files>("logs/files").then((r) => { setInfo(r); setFolder(r.config.folder); }).catch(() => setInfo(null));
+  useEffect(() => { load(); }, []);
+  if (!info) return null;
+  const save = async (patch: Partial<Files["config"]>) => {
+    try {
+      const r = await post<Files>("logs/files", { ...info.config, ...patch });
+      setInfo(r);
+      setFolder(r.config.folder);
+      toast(r.config.folder ? "Daily log files go to " + r.config.folder : "Daily log files are deleted after the day");
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  };
+  const test = async () => {
+    try {
+      const r = await post<{ error: string }>("logs/files/test", { folder });
+      toast(r.error || "Kestrel can write there");
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  };
+  const moveNow = async () => {
+    try {
+      const r = await post<Files & { done: string[] }>("logs/files/move");
+      setInfo(r);
+      toast(r.done.length ? r.done.join("; ") : "No finished days waiting");
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  };
+  const c = info.config;
+  const lm = info.last_move;
+  return (
+    <Group title="Daily log files">
+      <Note>
+        Every day's log (engine and web UI together) is written to a file. After midnight it is moved to the folder
+        below; with no folder it is deleted (the journal on the box keeps its own history).
+      </Note>
+      <Row name="Move them to" help="A full path, e.g. a NAS share mounted on the box: /mnt/nas/kestrel-logs. Empty: delete after the day.">
+        <input type="text" aria-label="Folder for daily log files" placeholder="(none: delete)" value={folder} onChange={(e) => setFolder(e.target.value)} />
+        <button type="button" className="btn ghost" disabled={!folder} onClick={test}>Test</button>
+        <button type="button" className="btn" disabled={folder === c.folder} onClick={() => save({ folder })}>Save</button>
+      </Row>
+      <Row name="Keep there for (days)" help="Kestrel's older files are removed from the folder; 0 keeps them all">
+        <NumberBox value={c.keep_days} min={0} max={3650} step={1} label="Days to keep" onCommit={(v) => save({ keep_days: Math.round(v) })} />
+      </Row>
+      <Row name="Compress" help="gzip: about a tenth of the size">
+        <Switch checked={c.compress} label="Compress" onChange={(v) => save({ compress: v })} />
+      </Row>
+      <Row name="Today so far" help={info.waiting.length ? `Waiting to be moved: ${info.waiting.join(", ")}` : undefined}>
+        <span>{size(info.today_bytes)}</span>
+        <button type="button" className="btn ghost" onClick={moveNow}>Move finished days now</button>
+      </Row>
+      {lm.file && (
+        <Note>
+          {lm.error ? `Last try (${lm.at}): ${lm.file} could not be moved: ${lm.error}. It waits on the box and is tried every hour for a week.`
+            : `Last moved: ${lm.file} at ${lm.at}.`}
+        </Note>
+      )}
+    </Group>
+  );
+}
 
 export function Logs() {
   const [lines, setLines] = useState<Shown[]>([]);
@@ -100,7 +176,7 @@ export function Logs() {
   return (
     <>
       <Group title="Engine logging">
-        <Controls paths={["log_level"]} />
+        <Controls paths={["log_level", "log_debug_hours"]} />
         <Note>
           Debug shows every decision (motion pairs, tone, FFmpeg's own messages) and is meant for chasing a problem;
           info is the everyday level. The change applies at once.
@@ -133,9 +209,13 @@ export function Logs() {
             </div>
           ))}
         </div>
+      </Group>
+      <DailyFiles />
+      <Group title="On the box">
         <Note>
-          On the box the full history is in the journal: <code>journalctl -u kestreld -u kestrel-ui</code>, and{" "}
-          <code>-p warning</code> shows only problems.
+          The full history is also in the journal: <code>journalctl -u kestreld -u kestrel-ui</code>, and{" "}
+          <code>-p warning</code> shows only problems. Each module may log 50 lines a second at most (extra lines are
+          counted, not written), and debug logging turns itself back to info after the hours set above.
         </Note>
       </Group>
     </>

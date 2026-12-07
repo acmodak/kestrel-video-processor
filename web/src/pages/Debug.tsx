@@ -35,6 +35,7 @@ export function Debug() {
           <button type="button" className="btn ghost" onClick={() => dbg("trace", { path }, () => "Tracing")}>Start</button>
           <button type="button" className="btn ghost" onClick={() => dbg("trace", { path: "" }, () => "Trace stopped")}>Stop</button>
         </Row>
+        <Note>About 40 MB an hour; it stops by itself at 256 MB.</Note>
       </Group>
       <Group title="Save a frame (PFM)">
         <Row name="Stage">

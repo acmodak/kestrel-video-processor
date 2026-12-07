@@ -44,6 +44,11 @@
                                 -> {"engine": [...], "ui": [...], "engine_last", "ui_last", "level"};
                                 each line {"seq", "time" (Unix s), "level", "module", "message"}
     GET  /api/logs/download     both logs and the status as text, for a bug report
+    GET  /api/logs/files        daily log files: {"config": {"folder", "keep_days", "compress"},
+                                "today_bytes", "waiting": [names], "last_move": {"at", "file", "error"}}
+    POST /api/logs/files        set the configuration (the folder is checked by writing to it)
+    POST /api/logs/files/test   {"folder"}: can Kestrel write there? -> {"error": "" or why not}
+    POST /api/logs/files/move   move (or delete) finished days now
     GET  /api/luts              calibration LUTs on the box
     POST /api/luts/<name>       upload a .cube (raw body, up to 64 MB)
     DELETE /api/luts/<name>
@@ -60,6 +65,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+from . import archive
 from . import backups as bk
 from . import logs
 from .auth import Auth
@@ -108,8 +114,10 @@ def _paths(patch, prefix=""):
 
 
 class Api:
-    def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None):
+    def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
+                 daily=None):
         self.engine = engine
+        self.daily = daily  # archive.DailyLogs (or None)
         self.profiles = profiles
         self.luts = luts
         self.store = store
@@ -176,6 +184,22 @@ class Api:
         head = parts[0]
         if method == "GET" and head == "logs" and len(parts) == 1:
             return 200, self.logs(_int(query, "engine_after"), _int(query, "ui_after"))
+        if head == "logs" and len(parts) >= 2 and parts[1] == "files":
+            if not self.daily:
+                return 404, {"error": "daily log files are not available here"}
+            if len(parts) == 2 and method == "GET":
+                return 200, self.daily.info()
+            if len(parts) == 2 and method == "POST":
+                self.daily.set_config(body)
+                return 200, self.daily.info()
+            if len(parts) == 3 and parts[2] == "test" and method == "POST":
+                folder = body.get("folder", "") if isinstance(body, dict) else ""
+                if not isinstance(folder, str) or not os.path.isabs(folder):
+                    return 400, {"error": "a full path is needed, e.g. /mnt/nas/kestrel-logs"}
+                return 200, {"error": self.daily.check_folder(folder)}
+            if len(parts) == 3 and parts[2] == "move" and method == "POST":
+                self.daily.collect()
+                return 200, dict(self.daily.info(), done=self.daily.roll())
         if method == "GET" and head == "status":
             return 200, self._engine("status")["status"]
         if method == "GET" and head == "scopes":
@@ -490,8 +514,11 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
     automation = AutomationService(room, bind, auth)
     automation.apply(room.config()["automation"])
     threading.Thread(target=room.watch, daemon=True).start()
+    # Daily log files: their own engine connection, like the room watcher.
+    daily = archive.DailyLogs(state_dir, EngineClient(socket_path))
+    threading.Thread(target=daily.run, daemon=True).start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation, auth)
+              room, automation, auth, daily)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)

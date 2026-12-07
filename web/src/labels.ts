@@ -33,6 +33,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "geometry.curve_smile": ["Curved screen: bend", "+ bends horizontal lines down at the sides"],
   "geometry.points": ["8-point keystone", "Move corners and edge centres (fraction of the screen)"],
   "log_level": ["Log level", "debug: everything; info: everyday; warn: problems only; error: failures only"],
+  "log_debug_hours": ["Debug turns off after", "Hours; debug writes a lot. 0: stays on"],
   "interp.enabled": ["Interpolation", "Create in-between frames for smooth motion"],
   "interp.mode": ["Method", "Flow: motion-compensated; blend: cross-fade; repeat: off"],
   "interp.target_hz": ["Output rate", "Nearest exact multiple of the source is used"],

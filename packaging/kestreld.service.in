@@ -14,6 +14,10 @@ SupplementaryGroups=video render audio
 RuntimeDirectory=kestrel
 RuntimeDirectoryMode=0750
 ExecStart=@KESTREL_BIN_DIR@/kestreld -c /etc/kestrel/kestrel.json --socket /run/kestrel/kestreld.sock
+# Kestrel limits its own logging (50 lines a second per module); this is the
+# journal's backstop for this service, so it can never crowd out the others.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=5000
 Restart=on-failure
 RestartSec=2
 # Real-time scheduling for the present loop (frame pacing).

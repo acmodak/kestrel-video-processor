@@ -199,7 +199,8 @@ void to_json(json &j, const Settings &s)
              {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
              {"subtitles", s.subtitles},       {"projector", s.projector},
              {"output", s.output},
-             {"server", s.server},     {"log_level", s.log_level}};
+             {"server", s.server},     {"log_level", s.log_level},
+             {"log_debug_hours", s.log_debug_hours}};
 }
 
 void from_json(const json &j, Settings &s)
@@ -220,6 +221,7 @@ void from_json(const json &j, Settings &s)
     s.output = j.value("output", d.output);
     s.server = j.value("server", d.server);
     s.log_level = j.value("log_level", d.log_level);
+    s.log_debug_hours = j.value("log_debug_hours", d.log_debug_hours);
 }
 
 // ---- ranges -------------------------------------------------------------------
@@ -285,6 +287,7 @@ const std::vector<Range<float>> &float_ranges()
         {"interp.still_px", 0, 4, [](Settings &s) { return &s.interp.still_px; }},
         {"interp.flow_fail", 5, 100, [](Settings &s) { return &s.interp.flow_fail; }},
         {"interp.adapt_seconds", 0, 30, [](Settings &s) { return &s.interp.adapt_seconds; }},
+        {"log_debug_hours", 0, 168, [](Settings &s) { return &s.log_debug_hours; }},
         {"audio.delay_ms", -500, 500, [](Settings &s) { return &s.audio.delay_ms; }},
         {"input.pattern_level", 0, 100, [](Settings &s) { return &s.input.pattern_level; }},
     };

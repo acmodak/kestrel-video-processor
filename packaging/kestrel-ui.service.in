@@ -12,6 +12,10 @@ StateDirectory=kestrel
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory=@KESTREL_DATA_DIR@/ui
 ExecStart=/usr/bin/python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080 --profiles /var/lib/kestrel/profiles
+# Kestrel limits its own logging (50 lines a second per module); this is the
+# journal's backstop for this service, so it can never crowd out the others.
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=5000
 Restart=on-failure
 RestartSec=2
 

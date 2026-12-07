@@ -795,8 +795,13 @@ The last lines of the engine and of the web UI server, newest first, every
 picks the lowest level (All includes debug lines; **Problems** = warnings
 and errors), **From** the program, **Containing** filters by text. **Log
 level** sets what the engine logs, at once. **Download for a bug report**
-saves both logs and the engine status as a text file. The full history stays
-in the journal on the box (`docs/debugging.md`, "Logs").
+saves both logs and the engine status as a text file. **Debug turns off
+after** puts debug logging back to info after that many hours (default 24).
+**Daily log files**: each day's log is written to a file and, after midnight,
+moved to the folder you set (e.g. a NAS share mounted on the box: **Test**
+checks that Kestrel can write there) or deleted when no folder is set; **Keep
+there for** removes Kestrel's older files from that folder. The full history
+stays in the journal on the box (`docs/debugging.md`, "Logs").
 
 ## Debug
 
@@ -920,6 +925,10 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/room/test/<n>` | Send trigger n now (counting from 0) |
 | `GET /api/logs` | Recent log lines of both programs: `?engine_after=SEQ&ui_after=SEQ` returns only newer ones; each line has `seq`, `time` (Unix seconds), `level`, `module`, `message` |
 | `GET /api/logs/download` | Both logs and the engine status as a text file, for a bug report |
+| `GET /api/logs/files` | Daily log files: configuration (`folder`, `keep_days`, `compress`), today's size, files waiting, last move |
+| `POST /api/logs/files` | Set that configuration (the folder is checked by writing to it) |
+| `POST /api/logs/files/test` | `{"folder": "/mnt/nas/kestrel-logs"}` → `{"error": ""}` or why Kestrel can't write there |
+| `POST /api/logs/files/move` | Move (or delete) finished days now |
 | `GET /api/luts` | Calibration LUTs on the box: name, path, points, size |
 | `POST /api/luts/<name>` | Upload a `.cube` (the file is the request body, up to 64 MB) |
 | `DELETE /api/luts/<name>` | Delete a LUT |

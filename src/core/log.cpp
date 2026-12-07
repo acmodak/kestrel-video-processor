@@ -6,9 +6,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <ctime>
 #include <deque>
+#include <map>
 #include <mutex>
 
 namespace kestrel {
@@ -17,6 +19,9 @@ namespace {
 
 constexpr size_t kRingSize = 2000;
 constexpr double kRepeatWindow = 5.0; // seconds
+// Per module: bursts of up to 200 lines, then 50 a second; the rest is
+// dropped and counted, so a runaway message cannot flood the journal.
+constexpr double kBurst = 200, kRate = 50;
 
 std::atomic<int> g_level{static_cast<int>(LogLevel::Info)};
 std::mutex g_mutex;
@@ -24,6 +29,12 @@ std::mutex g_mutex;
 // Everything below is guarded by g_mutex.
 std::deque<LogEntry> g_ring;
 uint64_t g_seq = 0;
+
+struct Bucket {
+    double tokens = kBurst, at = 0;
+    long dropped = 0;
+};
+std::map<std::string, Bucket> g_buckets;
 
 struct Repeat {
     LogLevel level = LogLevel::Info;
@@ -49,6 +60,7 @@ bool detect_journal()
 }
 
 int g_journal = -1; // -1: not detected yet
+bool g_quiet = false; // tests: keep lines in the ring only
 
 double now_epoch()
 {
@@ -61,8 +73,10 @@ void emit(LogLevel lvl, const std::string &module, const std::string &msg, doubl
 {
     if (g_journal < 0)
         g_journal = detect_journal() ? 1 : 0;
-    const std::string line = format_log_line(lvl, module.c_str(), msg, t, g_journal == 1);
-    std::fprintf(stderr, "%s\n", line.c_str());
+    if (!g_quiet) {
+        const std::string line = format_log_line(lvl, module.c_str(), msg, t, g_journal == 1);
+        std::fprintf(stderr, "%s\n", line.c_str());
+    }
     LogEntry e;
     e.seq = ++g_seq;
     e.time = t;
@@ -148,7 +162,22 @@ void log_msgv(LogLevel lvl, const char *module, const char *fmt, va_list ap)
         g_last.count++;
         return;
     }
+    Bucket &b = g_buckets[mod];
+    if (b.at > 0)
+        b.tokens = std::min(kBurst, b.tokens + (t - b.at) * kRate);
+    b.at = t;
+    if (b.tokens < 1) {
+        b.dropped++;
+        return;
+    }
+    b.tokens -= 1;
     flush_repeats(t);
+    if (b.dropped > 0) {
+        char note[96];
+        std::snprintf(note, sizeof note, "(%ld lines dropped: more than %d a second)", b.dropped, int(kRate));
+        emit(LogLevel::Warn, mod, note, t);
+        b.dropped = 0;
+    }
     emit(lvl, mod, msg, t);
     g_last.level = lvl;
     g_last.module = mod;
@@ -191,11 +220,18 @@ void flush_log()
     std::fflush(stderr);
 }
 
+void set_log_quiet_for_tests(bool quiet)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_quiet = quiet;
+}
+
 void reset_log_for_tests()
 {
     std::lock_guard<std::mutex> lk(g_mutex);
     g_ring.clear();
     g_last = Repeat{};
+    g_buckets.clear();
 }
 
 } // namespace kestrel

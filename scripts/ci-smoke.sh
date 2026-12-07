@@ -408,7 +408,27 @@ for _ in range(50):
 else:
     raise AssertionError(("log level did not change live", lg2))
 assert all(l["seq"] > lg["last"] for l in lg2["lines"])
-ask({"cmd": "set_settings", "patch": {"log_level": "info"}})
+# Debug logging turns itself off after log_debug_hours (here ~2 s).
+ask({"cmd": "set_settings", "patch": {"log_debug_hours": 0.0005}})
+for _ in range(80):
+    if ask({"cmd": "log", "after": lg2["last"]})["level"] == "info":
+        break
+    _t.sleep(0.1)
+else:
+    raise AssertionError("debug logging did not turn itself off")
+assert ask({"cmd": "get_settings"})["settings"]["log_level"] == "info"
+ask({"cmd": "set_settings", "patch": {"log_debug_hours": 24}})
+# A trace stops by itself at its size limit.
+import os as _os, tempfile as _tf
+tp = _os.path.join(_tf.mkdtemp(), "t.jsonl")
+assert ask({"cmd": "trace", "path": tp, "max_mb": 0.01})["tracing"]
+for _ in range(100):
+    if any("stopped at its size limit" in l["message"] for l in ask({"cmd": "log", "after": lg["last"]})["lines"]):
+        break
+    _t.sleep(0.1)
+else:
+    raise AssertionError("trace did not stop at its limit")
+assert 10000 <= _os.path.getsize(tp) < 12000, _os.path.getsize(tp)
 # The web UI's picture: its own copy at the asked width once frames come in.
 import base64, time
 for _ in range(50):

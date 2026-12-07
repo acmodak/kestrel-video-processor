@@ -45,6 +45,58 @@ time         level module    message
 Per-frame detail is not in the log (it would be 120 lines a second): use
 the trace below, the status counters and the Debug tab's timings.
 
+### Keeping the size down
+
+Kestrel runs for months, so nothing it logs can grow without end:
+
+| What | Limit |
+|---|---|
+| Lines per module | bursts of 200, then 50 a second; extra lines are counted (`(N lines dropped …)`), not written |
+| Repeated lines | printed once per 5 s with a count |
+| Debug level | turns itself back to info after `log_debug_hours` (default 24; 0 = stays on) |
+| The journal | per service at most 5,000 lines per 30 s (the units' `LogRateLimit…`); the journal's own size cap (Ubuntu: 10 % of the disk, at most 4 GB, oldest removed first) |
+| Web UI memory | the last 2,000 lines of each program |
+| Frame trace | stops by itself at 256 MB (`max_mb` in the trace command, up to 4 GB) |
+| Daily log files | at most 200 MB a day; moved away or deleted after the day (below) |
+
+To see or set the journal's size on the box:
+
+```sh
+journalctl --disk-usage
+sudo journalctl --vacuum-size=500M        # shrink it now
+# a lasting cap for the whole box (every service, not only Kestrel):
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=500M\n' | sudo tee /etc/systemd/journald.conf.d/size.conf
+sudo systemctl restart systemd-journald
+```
+
+### Daily log files
+
+kestrel-ui writes every day's lines of both programs to
+`/var/lib/kestrel/logs/kestrel-YYYY-MM-DD.log`. After midnight the day's file
+is compressed (`.gz`, unless switched off) and **moved to the folder set on
+the Logs page**; with no folder it is **deleted**. Days left over from a
+power-off are handled at the next start.
+
+- The folder is usually a NAS share mounted on the box, e.g. in
+  `/etc/fstab`: `//nas/logs /mnt/nas/kestrel-logs cifs credentials=/etc/nas.cred,uid=kestrel,gid=kestrel,_netdev,nofail 0 0`
+  (NFS works the same way). The `kestrel` user must be able to write there:
+  the page's **Test** button checks it, and saving checks it again.
+- If the folder can't be written (NAS off, share not mounted), the file waits
+  on the box and is tried every hour; after 7 days it is deleted and the log
+  says so.
+- **Keep there for** removes Kestrel's own `kestrel-YYYY-MM-DD.log[.gz]` files
+  older than that many days from the folder (0 keeps them all); nothing else
+  in the folder is touched.
+- Lines are collected while kestrel-ui runs; if it is stopped, the journal
+  still has them. API: `GET/POST /api/logs/files`, `POST /api/logs/files/test`,
+  `POST /api/logs/files/move`.
+
+Sending logs to another machine as they happen (a syslog server, Graylog,
+Loki) is a job for the box's own tools: rsyslog forwarding or
+`systemd-journal-upload`. Kestrel's lines arrive there with their journal
+priority.
+
 ## Offline runs
 
 File outputs never drop frames and wait for motion estimation, so runs are

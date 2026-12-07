@@ -8,6 +8,9 @@
 //
 // The same message repeated within a few seconds is printed once, then
 // "(repeated N times)" when something else is logged or the window ends.
+// Each module may log bursts of 200 lines, then 50 a second; beyond that
+// lines are dropped and counted ("(N lines dropped …)"), so a runaway message
+// cannot flood the journal.
 //
 // The last lines (those passing the level filter) are kept in a ring for the
 // control socket's "log" command and the web UI's Logs page.
@@ -53,8 +56,9 @@ void set_log_journal(bool on);
 // Print any pending "(repeated N times)" now (e.g. at exit).
 void flush_log();
 
-// For tests: forget the ring and the repeat state.
+// For tests: forget the ring, the repeat and rate state; keep lines off stderr.
 void reset_log_for_tests();
+void set_log_quiet_for_tests(bool quiet);
 
 #define KLOGD(mod, ...) ::kestrel::log_msg(::kestrel::LogLevel::Debug, mod, __VA_ARGS__)
 #define KLOGI(mod, ...) ::kestrel::log_msg(::kestrel::LogLevel::Info, mod, __VA_ARGS__)

@@ -298,6 +298,7 @@
   addLog("engine", "info", "engine", "clock: audio");
   addLog("ui", "info", "server", "web UI on http://0.0.0.0:8080/ (engine: /run/kestrel/kestreld.sock)");
   addLog("ui", "info", "automation", "listening on port 44077");
+  const logFiles = { folder: "", keep_days: 0, compress: true };
   let logTick = 0;
   setInterval(() => {
     logTick++;
@@ -313,6 +314,16 @@
     const parts = path.split("/").slice(2).map(decodeURIComponent); // "", "api", ...
     const head = parts[0];
     if (head === "status") return status();
+    if (head === "logs" && parts[1] === "files") {
+      const info = () => ({ config: logFiles, today_bytes: 184320, waiting: [], dir: "/var/lib/kestrel/logs",
+        last_move: logFiles.folder ? { at: "2026-12-07 00:00", file: "kestrel-2026-12-06.log.gz", error: "" } : { at: "", file: "", error: "" } });
+      if (method === "GET") return info();
+      if (parts[2] === "test") return { error: "demo: no folders here" };
+      if (parts[2] === "move") return { ...info(), done: [] };
+      if (body && body.folder && !body.folder.startsWith("/")) throw new Error("the folder must be a full path");
+      Object.assign(logFiles, body || {});
+      return info();
+    }
     if (head === "logs") {
       const ea = Number(query.get("engine_after") || 0), ua = Number(query.get("ui_after") || 0);
       return { engine: logLines.engine.filter((l) => l.seq > ea), ui: logLines.ui.filter((l) => l.seq > ua),
