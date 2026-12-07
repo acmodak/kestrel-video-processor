@@ -3,6 +3,8 @@
 #include "core/color.hpp"
 #include "test.hpp"
 
+#include <vector>
+
 using namespace kestrel;
 
 // A frame whose pixels are all at `nits`, except a `hl_share` of highlight pixels.
@@ -118,4 +120,210 @@ TEST(peak_tracker_brightness_and_limits)
     PeakTracker t2(p);
     auto d2 = t2.push(synth(0, 20));
     CHECK_NEAR(d2->target_peak_nits, 100.0, 1e-3); // floor
+}
+
+// ---- picture measurement --------------------------------------------------------
+
+// A 2.39:1 picture letterboxed in a 16:9 frame: 100x56 with 12-row bars and a
+// picture at pic_nits (a share hl_share of it at hl_nits), optionally with
+// white subtitle text in the bottom bar.
+static AnalysisImage letterboxed(float pic_nits, float hl_nits, float hl_share, bool subtitles = false)
+{
+    AnalysisImage im;
+    im.width = 100;
+    im.height = 56;
+    im.rgba.assign(size_t(im.width) * im.height * 4, 0.0f);
+    auto set = [&](int x, int y, float nits) {
+        float *p = &im.rgba[(size_t(y) * im.width + x) * 4];
+        p[0] = p[1] = p[2] = pq_from_nits(nits);
+    };
+    int n_hl = int(hl_share * im.width * 32), k = 0;
+    for (int y = 12; y < 44; y++)
+        for (int x = 0; x < im.width; x++)
+            set(x, y, (y >= 20 && k++ < n_hl) ? hl_nits : pic_nits);
+    if (subtitles)
+        for (int y = 48; y < 51; y++)
+            for (int x = 30; x < 70; x += 2)
+                set(x, y, 250);
+    return im;
+}
+
+TEST(measure_leaves_bars_out)
+{
+    // A dark scene with subtitles in the bottom bar.
+    AnalysisImage im = letterboxed(15, 0, 0, true);
+    FrameStats all = measure_frame(im);
+    MeasureOptions mo;
+    mo.bar_top = mo.bar_bottom = 12.0f / 56.0f;
+    FrameStats pic = measure_frame(im, mo);
+    // One more row dropped inside each bar: 30 picture rows.
+    CHECK(pic.pixels == uint64_t(100 * 30));
+    CHECK(all.pixels == uint64_t(100 * 56));
+    // The subtitles set the whole-frame peak; the picture's peak is the picture's.
+    CHECK(nits_from_pq(all.percentile_pq(99.9f)) > 200.0f);
+    CHECK_NEAR(nits_from_pq(pic.percentile_pq(99.9f)), 15.0, 1.5);
+    CHECK_NEAR(pic.lit_fraction, 1.0, 1e-6);
+    CHECK(all.lit_fraction < 0.6f);
+    // Whole-frame rows are still there for the bar detector.
+    CHECK(pic.row_max.size() == 56);
+    CHECK(pic.row_max[0] == 0.0f);
+    CHECK(pic.row_bright[49] > 0.0f);
+    // Zones cover the picture only: all lit.
+    for (float z : pic.zones)
+        CHECK(z > 0.1f);
+}
+
+TEST(measure_histogram_resolution)
+{
+    // 1000 and 1100 nits land in different bins, and the coarse copy sums up.
+    AnalysisImage im = letterboxed(1000, 1100, 0.5f);
+    MeasureOptions mo;
+    mo.bar_top = mo.bar_bottom = 12.0f / 56.0f;
+    FrameStats st = measure_frame(im, mo);
+    int used = 0;
+    for (uint32_t c : st.hist)
+        used += c > 0;
+    CHECK(used == 2);
+    auto c = st.coarse_hist(128);
+    CHECK(c.size() == 128);
+    uint64_t sum = 0;
+    for (uint32_t v : c)
+        sum += v;
+    CHECK(sum == st.pixels);
+    CHECK_NEAR(nits_from_pq(st.percentile_pq(100)), 1100.0, 40.0);
+}
+
+// ---- shot memory ----------------------------------------------------------------
+
+// A shot with a recognisable layout: the left and right halves at different
+// levels, a tint, and a share of highlight pixels at hl_nits.
+static FrameStats shot_frame(uint64_t idx, float left_nits, float right_nits, float hl_nits, float hl_share,
+                             float tint = 0.0f)
+{
+    AnalysisImage im;
+    im.width = 96;
+    im.height = 54;
+    im.rgba.assign(size_t(im.width) * im.height * 4, 0.0f);
+    int n_hl = int(hl_share * im.width * im.height), k = 0;
+    for (int y = 0; y < im.height; y++)
+        for (int x = 0; x < im.width; x++) {
+            float nits = k++ < n_hl ? hl_nits : (x < im.width / 2 ? left_nits : right_nits);
+            float v = pq_from_nits(nits);
+            float *p = &im.rgba[(size_t(y) * im.width + x) * 4];
+            p[0] = v;
+            p[1] = v;
+            p[2] = std::max(v - tint, 0.0f);
+        }
+    FrameStats st = measure_frame(im);
+    st.index = idx;
+    return st;
+}
+
+// Shot A: a window on the left (bright, 2000-nit highlights). Shot B: a face on
+// the right, nothing above 200 nits.
+static FrameStats shot_a(uint64_t i) { return shot_frame(i, 300, 30, 2000, 0.02f); }
+static FrameStats shot_b(uint64_t i) { return shot_frame(i, 5, 120, 0, 0, 0.03f); }
+
+static std::vector<ToneDecision> run(PeakTracker &t, const std::vector<FrameStats> &frames)
+{
+    std::vector<ToneDecision> out;
+    for (const auto &f : frames)
+        if (auto d = t.push(f))
+            out.push_back(*d);
+    while (auto d = t.flush())
+        out.push_back(*d);
+    return out;
+}
+
+static PeakTrackerParams memory_params(int memory_frames)
+{
+    PeakTrackerParams p;
+    p.lookahead = 4;
+    p.percentile = 99.5f;
+    p.memory_frames = memory_frames;
+    return p;
+}
+
+// A, B, A, B, B... 30 frames each: a conversation.
+static std::vector<FrameStats> conversation(int shots)
+{
+    std::vector<FrameStats> v;
+    uint64_t i = 0;
+    for (int s = 0; s < shots; s++)
+        for (int f = 0; f < 30; f++, i++)
+            v.push_back(s % 2 ? shot_b(i) : shot_a(i));
+    return v;
+}
+
+TEST(shot_memory_off_follows_every_shot)
+{
+    PeakTracker t(memory_params(0));
+    auto out = run(t, conversation(4));
+    CHECK(out.size() == 120);
+    CHECK(out[90].scene_cut);
+    CHECK(!out[90].shot_return);
+    CHECK(out[100].target_peak_nits < 300.0f); // the face shot gets its own curve
+    CHECK(out[100].scene_floor_nits == 0.0f);
+}
+
+TEST(shot_memory_keeps_the_conversation_together)
+{
+    PeakTracker t(memory_params(24 * 20));
+    auto out = run(t, conversation(5));
+    // The first B is new: nothing to remember yet.
+    CHECK(out[30].scene_cut);
+    CHECK(!out[30].shot_return);
+    CHECK(out[45].target_peak_nits < 300.0f);
+    // Back to A: recognised.
+    CHECK(out[60].scene_cut && out[60].shot_return);
+    // Back to B: recognised, and fitted to the conversation's peak (A's highlights)
+    // from its first frame to its last, without relaxing toward the face's level.
+    CHECK(out[90].scene_cut && out[90].shot_return);
+    for (int i = 90; i < 120; i++)
+        CHECK(out[size_t(i)].target_peak_nits > 1500.0f);
+    CHECK(out[119].scene_floor_nits > 1500.0f);
+    // A and B now get the same curve.
+    CHECK_NEAR(out[100].target_peak_nits, out[75].target_peak_nits, 0.1 * out[75].target_peak_nits);
+}
+
+TEST(shot_memory_new_scene_starts_fresh)
+{
+    PeakTracker t(memory_params(24 * 20));
+    auto frames = conversation(4);
+    // Then a new place: an even, dim room with a blue cast.
+    for (uint64_t i = 120; i < 160; i++)
+        frames.push_back(shot_frame(i, 60, 60, 0, 0, -0.05f));
+    auto out = run(t, frames);
+    CHECK(out[120].scene_cut);
+    CHECK(!out[120].shot_return);
+    CHECK(out[120].scene_floor_nits == 0.0f);
+    CHECK(out[130].target_peak_nits < 150.0f);
+}
+
+TEST(shot_memory_forgets_old_shots)
+{
+    PeakTracker t(memory_params(40)); // remember 40 frames only
+    std::vector<FrameStats> v;
+    uint64_t i = 0;
+    for (; i < 30; i++) v.push_back(shot_a(i));
+    for (; i < 130; i++) v.push_back(shot_b(i)); // 100 frames on B
+    for (; i < 160; i++) v.push_back(shot_a(i));
+    for (; i < 190; i++) v.push_back(shot_b(i));
+    auto out = run(t, v);
+    CHECK(out[130].scene_cut);
+    CHECK(!out[130].shot_return); // A ended 100 frames ago
+    CHECK(out[160].shot_return);  // B ended 30 frames ago
+}
+
+TEST(shot_memory_ignores_black)
+{
+    PeakTracker t(memory_params(24 * 20));
+    std::vector<FrameStats> v;
+    uint64_t i = 0;
+    for (; i < 30; i++) v.push_back(shot_frame(i, 0, 0, 0, 0));
+    for (; i < 60; i++) v.push_back(shot_a(i));
+    for (; i < 90; i++) v.push_back(shot_frame(i, 0, 0, 0, 0));
+    auto out = run(t, v);
+    for (const auto &d : out)
+        CHECK(!d.shot_return);
 }

@@ -13,6 +13,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "tonemap.smoothing_frames": ["Smoothing", "How slowly the curve relaxes after bright moments"],
   "tonemap.scene_low": ["Scene change from", "Average-light jump (% PQ) where blending starts"],
   "tonemap.scene_high": ["Hard cut at", "Average-light jump (% PQ) treated as a new scene"],
+  "tonemap.scene_memory_s": ["Scene memory", "Seconds; a cut back to a recent shot keeps the scene's curve (0 off)"],
   "aspect.screen_aspect": ["Screen shape", "1.78 for 16:9, 2.35 / 2.40 for scope"],
   "aspect.anamorphic_factor": ["Anamorphic lens", "1.0 without a lens; 1.25, 1.33 or 1.5 with one"],
   "aspect.mode": ["Fit", "How the picture fills the screen"],

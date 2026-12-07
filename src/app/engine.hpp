@@ -94,6 +94,7 @@ private:
 
     // helpers
     void apply_settings_if_changed();
+    int tracker_memory_frames() const; // tonemap.scene_memory_s in frames of the source
     double now() const;
     FrameRecord *find(int64_t idx);
     void drop_before(int64_t idx);

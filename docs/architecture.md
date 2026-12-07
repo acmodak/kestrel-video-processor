@@ -65,7 +65,20 @@ of its moment.
   cut's first frame;
 - within a scene, the target ramps up before a brighter frame arrives (instant
   attack, slow release), so highlights are never clipped while the curve catches up;
-- the next scene never influences the current one.
+- the next scene never influences the current one;
+- shot memory (`tonemap.scene_memory_s`): every hard cut starts a shot, and a
+  shot gets a fingerprint (mean max(R,G,B) in a 4 × 4 grid plus the mean tint,
+  over its first frames). A cut that lands on a shot seen within the memory
+  time joins the shots since then into one scene: the target never falls below
+  the brightest of them (each shot's 90th percentile of frame peaks) until a
+  cut to a shot that is not recognised.
+
+Frames are measured on a 384-pixel-wide copy (`src/analysis/frame_stats.cpp`),
+1024 PQ bins. The bar detector uses whole-frame rows and columns; the
+histogram, average and fingerprint are then measured again over the picture
+alone (bars plus one row / column of their edge left out), so subtitles in a
+bar never move the curve. The per-frame trace (the `trace` command) records
+`shot_return` and `scene_floor` next to the peak and target.
 
 The chosen peak is handed to libplacebo as the frame's HDR metadata; libplacebo
 applies the selected curve, contrast recovery and gamut mapping.

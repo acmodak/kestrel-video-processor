@@ -29,6 +29,7 @@ struct ToneMapSettings {
     float scene_low = 1.0f;            // scene change: blend toward the frame from here (% PQ)...
     float scene_high = 3.0f;           // ...fully at this difference
     int lookahead_frames = 4;          // frames held back so the curve knows what comes next
+    float scene_memory_s = 20.0f;      // a cut back to a shot seen this recently keeps the scene's peak (0 off)
     float contrast_recovery = 0.30f;   // libplacebo contrast recovery (0 off)
     float knee_offset = 1.0f;          // spline knee (libplacebo tone constant)
     float brightness = 0.0f;           // exposure offset in stops applied to the target peak

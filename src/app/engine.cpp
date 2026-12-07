@@ -302,6 +302,12 @@ void Engine::update_subtitles(double t)
         pipeline_->set_subtitles(img);
 }
 
+int Engine::tracker_memory_frames() const
+{
+    const double fps = src_info_.fps > 0 ? src_info_.fps : 24.0;
+    return int(std::lround(std::max(settings_.tonemap.scene_memory_s, 0.0f) * fps));
+}
+
 void Engine::apply_settings_if_changed()
 {
     uint64_t v = settings_version_.load();
@@ -384,6 +390,7 @@ void Engine::apply_settings_if_changed()
     pp.scene_high = t.scene_high;
     pp.lookahead = t.lookahead_frames;
     pp.brightness_stops = t.brightness;
+    pp.memory_frames = tracker_memory_frames();
     tracker_.set_params(pp);
 
     BarDetectorParams bp;
@@ -478,6 +485,21 @@ bool Engine::ingest_one(bool block)
         rec->stats.index = uint64_t(rec->index);
     }
     rec->area = settings_.aspect.auto_detect ? bars_.update(rec->stats) : ActiveArea{};
+    // Measure the picture only: black bars (and subtitles in them) would dilute
+    // the average and let fewer bright pixels set the peak.
+    if (rec->area.top > 0 || rec->area.bottom > 0 || rec->area.left > 0 || rec->area.right > 0) {
+        MeasureOptions mo;
+        mo.bar_top = rec->area.top;
+        mo.bar_bottom = rec->area.bottom;
+        mo.bar_left = rec->area.left;
+        mo.bar_right = rec->area.right;
+        measure_picture(img, mo, rec->stats);
+    }
+    if (tracker_.params().memory_frames != tracker_memory_frames()) { // the source's rate changed
+        PeakTrackerParams tp = tracker_.params();
+        tp.memory_frames = tracker_memory_frames();
+        tracker_.set_params(tp);
+    }
     if (auto d = tracker_.push(rec->stats)) {
         if (d->index == uint64_t(rec->index))
             rec->tone = *d;
@@ -1330,6 +1352,8 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
               {"peak", d.frame_peak_nits},
               {"target", d.target_peak_nits},
               {"cut", d.scene_cut},
+              {"shot_return", d.shot_return},
+              {"scene_floor", d.scene_floor_nits},
               {"ms", {{"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
                       {"frame", times_.frame}, {"flow", times_.flow}}}};
     if (fallback)
@@ -1343,7 +1367,7 @@ json Engine::status_json()
     const auto m = sink_ ? sink_->mode() : DisplayMode{};
     auto cs = clock_.status();
     json hist = json::array();
-    for (auto v : last_stats_.hist)
+    for (auto v : last_stats_.coarse_hist(128)) // the UI draws 128 bins
         hist.push_back(v);
     return {
         {"source", {{"description", src_info_.description}, {"width", src_info_.width},
@@ -1358,7 +1382,8 @@ json Engine::status_json()
                       {"render_errors", counters_.render_errors}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},
-                  {"avg_pq", last_tone_.avg_pq}, {"scene_cut", last_tone_.scene_cut}}},
+                  {"avg_pq", last_tone_.avg_pq}, {"scene_cut", last_tone_.scene_cut},
+                  {"shot_return", last_tone_.shot_return}, {"scene_floor_nits", last_tone_.scene_floor_nits}}},
         {"aspect", {{"top", last_area_.top}, {"bottom", last_area_.bottom}, {"left", last_area_.left},
                     {"right", last_area_.right},
                     {"ratio", last_area_.aspect(src_info_.height ? float(src_info_.width) / src_info_.height : 1.78f)},

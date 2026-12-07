@@ -179,7 +179,7 @@ can really show. SDR sources are not tone mapped.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Peak percentile | 90 to 100 | 99.99 | The brightest share of pixels ignored when measuring a frame, so a few specular glints don't dim the whole picture. 99.9 ignores more. |
+| Peak percentile | 90 to 100 | 99.99 | The brightest share of pixels ignored when measuring a frame, so a few specular glints don't dim the whole picture. 99.9 ignores more. Only the picture is measured: black bars, and subtitles in them, are left out while bar detection is on. |
 | Lowest peak | 50 to 1000 nits | 100 | Never fit a frame as if it were dimmer than this. Stops dark scenes being blown up. |
 | Highest peak | 400 to 10000 nits | 10000 | Treat anything brighter as this. 4000 keeps extreme highlights from pulling the whole curve down. |
 
@@ -191,6 +191,7 @@ can really show. SDR sources are not tone mapped.
 | Smoothing | 1 to 500 frames | 20 | How slowly the curve relaxes after a bright moment. Higher is calmer but slower to recover in dark scenes. |
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
+| Scene memory | 0 to 120 s | 20 | Brightness belongs to a scene, not to a shot. When a cut returns to a shot seen within this time (the other side of a conversation, say), the shots since then are fitted to the brightest of them, so the same face keeps the same brightness as the camera cuts back and forth. 0 fits every shot on its own. |
 
 **Tips.** Set Display → Display peak to your display's *measured* white first;
 everything here depends on it. Watch Peak over time while changing Smoothing:
