@@ -20,10 +20,12 @@ LogRateLimitIntervalSec=30s
 LogRateLimitBurst=5000
 Restart=on-failure
 RestartSec=2
-# Real-time scheduling for the present loop (frame pacing).
-LimitRTPRIO=50
-CPUSchedulingPolicy=fifo
-CPUSchedulingPriority=40
+# Soft real-time: the engine raises only its timing threads (present 40,
+# capture 35, audio 30, SCHED_FIFO); decoders and motion estimation stay at
+# normal priority so they can never starve the system. 49 keeps every Kestrel
+# thread below the kernel's interrupt threads (50). kestreld --no-realtime
+# turns it off.
+LimitRTPRIO=49
 Nice=-10
 
 [Install]

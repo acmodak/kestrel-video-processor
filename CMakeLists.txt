@@ -43,6 +43,7 @@ add_library(kestrel_core STATIC
   src/core/log.cpp
   src/core/settings.cpp
   src/core/color.cpp
+  src/core/realtime.cpp
   src/analysis/frame_stats.cpp
   src/analysis/peak_tracker.cpp
   src/analysis/bars.cpp
@@ -211,6 +212,8 @@ install(TARGETS kestreld RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}/packaging/kestrel-ui.service
         DESTINATION lib/systemd/system)
+# Lets the kestrel group hold a CPU latency limit (core/realtime.hpp).
+install(FILES packaging/udev/60-kestrel.rules DESTINATION lib/udev/rules.d)
 # The default settings; the first install copies them to /etc/kestrel/kestrel.json,
 # which the engine then owns (it saves changes there), so it is not a conffile.
 install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
@@ -219,7 +222,7 @@ install(DIRECTORY ui/kestrel_ui DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/ui
         PATTERN __pycache__ EXCLUDE)
 # Model tools (run with python3; they need PyTorch and a RIFE checkout).
 install(DIRECTORY tools/ DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/tools PATTERN __pycache__ EXCLUDE)
-install(FILES LICENSE LICENSE-EXCEPTION.md README.md docs/install.md docs/kodi.md docs/capture.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES LICENSE LICENSE-EXCEPTION.md README.md docs/install.md docs/kodi.md docs/capture.md docs/realtime.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 
 include(cmake/Packaging.cmake)
 
@@ -244,6 +247,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_cube.cpp
     tests/test_settings.cpp
     tests/test_clock.cpp
+    tests/test_realtime.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)

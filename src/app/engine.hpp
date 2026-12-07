@@ -17,6 +17,7 @@
 #include "control/projector.hpp"
 #include "osd/menu.hpp"
 #include "osd/osd_render.hpp"
+#include "core/realtime.hpp"
 #include "core/settings.hpp"
 #include "geometry/placement.hpp"
 #include "gpu/analyzer.hpp"
@@ -48,6 +49,9 @@ struct EngineOptions {
     // Offline captures: tap `stage` to `path` once `frames` frames have been shown.
     std::string tap_stage, tap_path;
     int64_t tap_after = 0;
+    // CPU wake-up latency limit (microseconds) held while showing a picture on
+    // a display; -1: no limit. See core/realtime.hpp.
+    int cpu_latency_us = 50;
 };
 
 // Everything known about one source frame, filled in by the lanes over time.
@@ -132,6 +136,7 @@ private:
     std::unique_ptr<Synthesizer> synth_;
     std::unique_ptr<OutputSink> sink_;
     std::unique_ptr<VideoSource> source_;
+    CpuLatencyHold cpu_latency_;   // held while a source plays on a display
     SourceInfo src_info_;
 
     PeakTracker tracker_;

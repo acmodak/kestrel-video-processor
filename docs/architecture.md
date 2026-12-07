@@ -50,6 +50,11 @@ present lane never waits in real-time mode: late motion falls back to the
 nearest real frame and is counted (`flow_late`); with file outputs it waits, so
 offline runs are deterministic.
 
+On a display, only the threads with a deadline get real-time priority
+(`src/core/realtime.hpp`): the present loop, the DeckLink callback and the
+audio writer. Decoding, motion estimation and everything else stay at normal
+priority. Kestrel runs on the normal kernel; see `docs/realtime.md`.
+
 ## Working format
 
 Every frame is converted once to RGBA16F, BT.2020 primaries, PQ. Measurements,

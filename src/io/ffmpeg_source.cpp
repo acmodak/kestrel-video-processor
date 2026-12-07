@@ -8,6 +8,7 @@
 // Decoding is on the CPU for now (portable); NVDEC/Vulkan hardware decoding is
 // a later step and only changes how frames are produced, not how they are used.
 #include "core/log.hpp"
+#include "core/realtime.hpp"
 #include "io/audio.hpp"
 #include "io/source.hpp"
 #include "io/spdif.hpp"
@@ -769,6 +770,9 @@ private:
 
     void audio_loop()
     {
+        // Feeds the receiver: an underrun is an audible click.
+        if (sink_)
+            make_thread_realtime(RtRole::Audio);
         AVFrame *f = av_frame_alloc();
         std::vector<int32_t> buf;
         AVStream *as = fmt_->streams[aidx_];
