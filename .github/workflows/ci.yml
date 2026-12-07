@@ -55,6 +55,9 @@ jobs:
         working-directory: ui
         run: python3 -m unittest discover -v tests
 
+      - name: Web demo builds (docs/demo.md)
+        run: node --check demo/mock.js && node demo/build.mjs
+
       - name: Smoke tests (engine end to end on lavapipe)
         run: scripts/ci-smoke.sh build   # no GPU on the runner: Vulkan falls back to lavapipe
 

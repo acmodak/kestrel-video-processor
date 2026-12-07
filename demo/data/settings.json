@@ -1,0 +1,174 @@
+{
+ "aspect": {
+  "anamorphic_factor": 1.0,
+  "auto_detect": true,
+  "detect_hold_frames": 12,
+  "detect_threshold": 0.03999999910593033,
+  "keep_subtitles": true,
+  "mask_bottom": 0.0,
+  "mask_left": 0.0,
+  "mask_right": 0.0,
+  "mask_top": 0.0,
+  "mode": "fit",
+  "nls_center": 0.6000000238418579,
+  "nls_strength": 0.5,
+  "screen_aspect": 1.7777777910232544,
+  "vertical_anchor": "center"
+ },
+ "audio": {
+  "delay_ms": 0.0,
+  "device": "default",
+  "languages": "",
+  "passthrough": true,
+  "track": -1
+ },
+ "calibration": {
+  "enabled": false,
+  "generator": "off",
+  "generator_host": "",
+  "generator_port": 20002,
+  "lut3d_path": "",
+  "lut3d_path_hdr": "",
+  "lut_on_patterns": false
+ },
+ "display": {
+  "black_nits": 0.004999999888241291,
+  "gamma": "bt1886",
+  "height": 2160,
+  "output": "sdr_bt2020",
+  "peak_nits": 100.0,
+  "primaries": "bt2020",
+  "refresh_hz": 0.0,
+  "width": 3840
+ },
+ "geometry": {
+  "barrel": 0.0,
+  "barrel_k2": 0.0,
+  "blue_x": 0.0,
+  "blue_y": 0.0,
+  "conv": [],
+  "conv_cols": 0,
+  "conv_rows": 0,
+  "curve_edge_height": 0.0,
+  "curve_smile": 0.0,
+  "enabled": false,
+  "grid": [],
+  "grid_cols": 0,
+  "grid_rows": 0,
+  "lens_center_y": 0.0,
+  "pattern": "off",
+  "pattern_focus": -1,
+  "points": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.0
+   ]
+  ],
+  "red_x": 0.0,
+  "red_y": 0.0
+ },
+ "input": {
+  "decklink_device": 0,
+  "game_mode": "auto",
+  "hwdec": "auto",
+  "loop": false,
+  "path": "",
+  "pattern": "black_clipping",
+  "pattern_level": 50.0,
+  "pattern_signal": "sdr",
+  "source": "testpattern"
+ },
+ "interp": {
+  "confidence": 0.5,
+  "enabled": false,
+  "flow_backend": "cpu",
+  "flow_width": 480,
+  "mode": "flow",
+  "model_path": "",
+  "scene_cut": 6.0,
+  "strength": 1.0,
+  "target_hz": 120.0
+ },
+ "log_level": "info",
+ "output": {
+  "display_index": 0,
+  "max_frames": 0,
+  "path": "",
+  "sink": "null-paced"
+ },
+ "projector": {
+  "follow": "film",
+  "hold_seconds": 5.0,
+  "host": "",
+  "memory_medium": 0,
+  "memory_narrow": 0,
+  "memory_wide": 0,
+  "password": "",
+  "picture_mode_hdr": "",
+  "picture_mode_sdr": "",
+  "port": 0,
+  "type": "none"
+ },
+ "scaling": {
+  "antiringing": 0.6000000238418579,
+  "deband": true,
+  "downscaler": "mitchell",
+  "upscaler": "ewa_lanczossharp"
+ },
+ "server": {
+  "bind": "0.0.0.0",
+  "enabled": true,
+  "port": 8080
+ },
+ "subtitles": {
+  "languages": "en",
+  "margin": 0.03999999910593033,
+  "mode": "auto",
+  "nits": 80.0,
+  "placement": "screen",
+  "scale": 1.0,
+  "track": -1
+ },
+ "tonemap": {
+  "brightness": 0.0,
+  "contrast_recovery": 0.30000001192092896,
+  "curve": "spline",
+  "enabled": true,
+  "knee_offset": 1.0,
+  "lookahead_frames": 4,
+  "max_peak_nits": 10000.0,
+  "min_peak_nits": 100.0,
+  "percentile": 99.98999786376953,
+  "scene_high": 3.0,
+  "scene_low": 1.0,
+  "smoothing_frames": 20.0
+ }
+}
