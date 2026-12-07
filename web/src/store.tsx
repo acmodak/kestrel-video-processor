@@ -5,6 +5,7 @@
 // as it applied them) replaces the local copy.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, post } from "./api";
+import { SignIn } from "./SignIn";
 import { errMsg, patchFor, setPath, type Obj } from "./util";
 
 export interface FieldSchema {
@@ -37,6 +38,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Obj | null>(null);
   const [connected, setConnected] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
+  const [signIn, setSignIn] = useState(false);
   const toastTimer = useRef<number>(0);
   const pending = useRef(new Map<string, number>());
 
@@ -46,12 +48,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toastTimer.current = window.setTimeout(() => setToastMsg(""), 2600);
   }, []);
 
+  // With a password set, any call answered "sign in needed" shows the sign-in page.
+  useEffect(() => {
+    const on = () => setSignIn(true);
+    addEventListener("kestrel-sign-in", on);
+    return () => removeEventListener("kestrel-sign-in", on);
+  }, []);
+
   // Schema and settings, retried until the engine answers.
   useEffect(() => {
     let stop = false;
     (async () => {
       while (!stop) {
         try {
+          const a = await api<{ required: boolean; signed_in: boolean }>("auth");
+          if (a.required && !a.signed_in) {
+            setSignIn(true);
+            return;
+          }
           const [sc, st] = await Promise.all([api<Schema>("schema"), api<Obj>("settings")]);
           if (stop) return;
           setSchema(sc);
@@ -72,7 +86,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let busy = false;
     const id = window.setInterval(async () => {
-      if (busy) return;
+      if (busy || signIn) return;
       busy = true;
       try {
         setStatus(await api<Obj>("status"));
@@ -83,7 +97,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       busy = false;
     }, 250);
     return () => clearInterval(id);
-  }, []);
+  }, [signIn]);
 
   const change = useCallback(
     (path: string, value: unknown) => {
@@ -113,6 +127,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     () => (schema ? { schema, settings, status, connected, setSettings, change, patch, toast, toastMsg } : null),
     [schema, settings, status, connected, change, patch, toast, toastMsg],
   );
+  if (signIn) return <SignIn />;
   if (!value)
     return (
       <div className="boot">

@@ -88,6 +88,7 @@ connecting, Kestrel sends `OK Kestrel ready`.
 | Command | Does | Reply |
 |---|---|---|
 | `HELLO` | Check the connection | `OK Kestrel 0.1.0` |
+| `AUTH <password>` | Sign in, once per connection (only when a password is set) | `OK` or `ERROR wrong password` |
 | `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976` (`-` when not known) |
 | `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` | `OK` |
 | `PLAY`, `PAUSE` | Playback | `OK` |
@@ -126,7 +127,11 @@ STATUS
 SET tonemap.brightness 0.3
 ```
 
-There is no password, as with the web UI: keep the box on a network you
+When a password is set on the Security tab of the web UI, send
+`AUTH <password>` first. Until then only `HELLO`, `HELP` and `AUTH` work,
+other commands answer `ERROR password needed: AUTH <password>`, and no events
+are pushed. Changing the password closes the way for connections signed in
+with the old one. The protocol is not encrypted: keep the box on a network you
 trust, or turn the server off on the Room tab.
 
 For anything beyond these commands, the REST API (`docs/ui.md`) offers every
