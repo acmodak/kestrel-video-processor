@@ -5,7 +5,8 @@ Kestrel comes as Debian packages for **Ubuntu 24.04** (x86-64):
 | Package | What it holds |
 |---|---|
 | `kestrel` | the engine (`kestreld`), web UI, `kestrel-play` for Kodi, services, model tools. Capture support is built in and works once Blackmagic's driver is installed. |
-| `kestrel-tensorrt` | optional: RIFE motion estimation on the GPU (a plugin; needs NVIDIA's TensorRT) |
+| `kestrel-tensorrt` | optional: RIFE motion estimation on RTX 20xx and newer (a plugin; needs NVIDIA's TensorRT) |
+| `kestrel-ncnn` | optional: RIFE motion estimation on any Vulkan GPU, e.g. GTX 10xx (a plugin; nothing else needed) |
 
 **Only test builds exist so far.** Every change that passes the automated tests
 on `main` is published as a GitHub *pre-release* named like
@@ -48,7 +49,7 @@ Installing creates the `kestrel` service user and these files:
 | `/etc/kestrel/kestrel.json` | settings (the web UI saves here; kept on upgrade) |
 | `/var/lib/kestrel/` | profiles, LUTs, resume positions (kept on upgrade) |
 | `/usr/share/kestrel/` | web UI, default settings, Kodi file, model tools |
-| `/usr/lib/kestrel/` | plugins (`kestrel-tensorrt`) |
+| `/usr/lib/kestrel/` | plugins (`kestrel-tensorrt`, `kestrel-ncnn`) |
 | `kestreld.service`, `kestrel-ui.service` | the engine and the web UI (port 8080) |
 
 The services are **not started** by the install, because the next step decides
@@ -111,25 +112,61 @@ installed" and Kestrel keeps retrying every 2 s.
 
 ## 5. Optional: RIFE motion on the GPU
 
+Without a RIFE model Kestrel measures motion with its CPU estimator. RIFE is
+better (fewer tears at edges, steadier on fine detail) and runs on the GPU
+through one of two plugins. `interp.flow_backend = "auto"` (the default) uses
+TensorRT when its engine is set and works, else ncnn when its model is set,
+else the CPU, so one set-up works if you change cards.
+
+| GPU | Driver | Use | Notes |
+|---|---|---|---|
+| GTX 1070 (Pascal) | 580 branch | `kestrel-ncnn` | TensorRT 10 and later do not support Pascal. 580 is the last driver branch for GTX 10xx cards: stay on it. |
+| RTX 2070 (Turing) | 580 or newer | `kestrel-tensorrt` | ncnn also works. |
+| RTX 3070 (Ampere) | 580 or newer | `kestrel-tensorrt` | ncnn also works. |
+| RTX 4070 (Ada) | 580 or newer | `kestrel-tensorrt` | ncnn also works. |
+| RTX 5070 (Blackwell) | 580 or newer | `kestrel-tensorrt` | needs **TensorRT 10.8 or later with CUDA 12.8 or later** (earlier versions do not know these cards). ncnn also works. |
+
+Both plugins can be installed together. The motion size is the same for both:
+`interp.flow_width` (default 480) and the height that keeps the film's shape
+(270 for 16:9).
+
+### On any GPU: RIFE on Vulkan (`kestrel-ncnn`)
+
+1. `sudo apt install ./kestrel-ncnn_*_amd64.deb`. Nothing else to install:
+   ncnn is built in and uses the NVIDIA (or Mesa) Vulkan driver you already have.
+2. Make the model on any computer with Python (a GPU is not needed), from a
+   RIFE checkout as in `docs/build.md` ("Motion interpolation with RIFE"):
+   ```sh
+   pip install torch pnnx ncnn
+   python3 /usr/share/kestrel/tools/export_rife_ncnn.py --rife-dir Practical-RIFE \
+       --width 480 --height 270 --out /var/lib/kestrel/rife_480 --check
+   ```
+   This writes `rife_480.ncnn.param` and `rife_480.ncnn.bin`; `--check`
+   compares the result with PyTorch.
+3. Web UI, Motion tab: ncnn model = `/var/lib/kestrel/rife_480.ncnn.param`.
+
+### RTX 20xx and newer: RIFE on TensorRT (`kestrel-tensorrt`)
+
 1. Install the plugin: `sudo apt install ./kestrel-tensorrt_*_amd64.deb`.
 2. Install NVIDIA's **TensorRT 10** with the **CUDA 12** runtime, from NVIDIA's
-   apt repository (TensorRT installation guide, "Debian/Ubuntu" section).
+   apt repository (TensorRT installation guide, "Debian/Ubuntu" section);
+   for an RTX 50xx card, TensorRT 10.8 or later and CUDA 12.8 or later.
    Include `trtexec` (package `libnvinfer-bin`) to build engines. Check:
    ```sh
    ldconfig -p | grep -E 'libnvinfer\.so\.10|libcudart\.so\.12'
    ```
    The release plugin is built for these versions. For another TensorRT
-   version, build the plugin from source (`docs/build.md`). TensorRT needs an
-   RTX 20-series (Turing) or newer GPU; GTX 10-series cards use the CPU
-   estimator.
-3. Export a RIFE model and build an engine for your GPU, as in
-   `docs/build.md` ("Motion interpolation with RIFE"); the export tool is
-   installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
-4. Web UI, Motion tab: estimator `tensorrt`, model file = the engine.
+   version, build the plugin from source (`docs/build.md`).
+3. Export a RIFE model and build an engine **on the PC with the card** (an
+   engine only runs on the GPU model it was built for), as in `docs/build.md`;
+   the export tool is installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
+4. Web UI, Motion tab: TensorRT engine = the engine file. Rebuild it after
+   changing cards; until then `auto` falls back to ncnn (if set) or the CPU.
 
-If the plugin cannot load, the engine log says why (for example
-`libnvinfer.so.10: cannot open shared object file`) and Kestrel uses its CPU
-motion estimator: `journalctl -u kestreld | grep flow`.
+If a plugin cannot load, the engine log says why (for example
+`libnvinfer.so.10: cannot open shared object file`, or a model made for
+another size) and Kestrel moves on to the next choice:
+`journalctl -u kestreld | grep -E 'flow|ncnn|tensorrt'`.
 
 ## Update
 
@@ -146,7 +183,7 @@ Every test build stays on the
 them allowing a downgrade:
 
 ```sh
-sudo apt install --allow-downgrades ./kestrel_<version>_amd64.deb ./kestrel-tensorrt_<version>_amd64.deb
+sudo apt install --allow-downgrades ./kestrel_<version>_amd64.deb ./kestrel-tensorrt_<version>_amd64.deb ./kestrel-ncnn_<version>_amd64.deb
 ```
 
 Settings, profiles, base settings, backups and LUTs stay. If the older version
@@ -157,8 +194,8 @@ Restore base.
 ## Remove
 
 ```sh
-sudo apt remove kestrel kestrel-tensorrt   # keeps settings, profiles, LUTs
-sudo apt purge kestrel kestrel-tensorrt    # deletes them too
+sudo apt remove kestrel kestrel-tensorrt kestrel-ncnn   # keeps settings, profiles, LUTs
+sudo apt purge kestrel kestrel-tensorrt kestrel-ncnn    # deletes them too
 ```
 
 ## Moving from a source install

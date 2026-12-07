@@ -59,6 +59,8 @@ std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const s
                                                 int width, int height, std::string *why);
 
 // Chooses the backend from settings, falling back to the CPU estimator.
+// "auto" tries TensorRT (when interp.model_path is set), then ncnn (when
+// interp.ncnn_model_path is set), then the CPU.
 std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int width, int height);
 
 // How far one motion estimate can be trusted, measured on the CPU in the

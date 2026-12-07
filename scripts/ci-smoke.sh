@@ -322,6 +322,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "RIFE on ncnn (Vulkan): plugin, model loading, motion, auto choice"
+# The plugin for GPUs TensorRT does not support (GTX 10xx). A tiny model with
+# the same inputs and outputs as a RIFE export reports a constant motion of
+# (+2, -1) px (tests/tools/make_ncnn_flow_model.py); it runs on lavapipe here.
+if [[ -f "$BUILD/libkestrel-rife-ncnn.so" ]]; then
+    python3 "$ROOT/tests/tools/make_ncnn_flow_model.py" "$WORK/const" >/dev/null
+    if run ncnn -i "file:$CLIP" -o null -n 40 --tap "flow:$WORK/ncnn_flow.pfm@20" \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_backend\":\"auto\",\"ncnn_model_path\":\"$WORK/const.ncnn.param\"}}" >/dev/null; then
+        motion=$(python3 - "$WORK/ncnn_flow.pfm" <<'PY'
+import struct, sys
+f = open(sys.argv[1], "rb"); f.readline(); w, h = map(int, f.readline().split()); s = float(f.readline())
+v = struct.unpack(("<" if s < 0 else ">") + "%df" % (w * h * 3), f.read())
+print("%.3f %.3f" % (sum(v[0::3]) / (w * h), sum(v[1::3]) / (w * h)))
+PY
+)
+        grep -q "motion estimator: rife-ncnn" "$WORK/ncnn.log" && [[ "$motion" == "2.000 -1.000" ]] \
+            && (( $(counter ncnn synthesised) >= 30 )) \
+            && pass "auto chose ncnn, motion $motion px, $(counter ncnn synthesised) synthesised" \
+            || { fail "ncnn plugin: motion '$motion'"; grep -E "ncnn|flow" "$WORK/ncnn.log" | head -5; }
+    fi
+    # A missing model is explained, and motion falls back to the CPU estimator.
+    if run ncnn_size -i "file:$CLIP" -o null -n 8 \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_backend\":\"ncnn\",\"ncnn_model_path\":\"$WORK/none.ncnn.param\"}}" >/dev/null; then
+        grep -q "cannot read model" "$WORK/ncnn_size.log" && grep -q "motion estimator: cpu-lk" "$WORK/ncnn_size.log" \
+            && pass "missing model explained, CPU estimator used" || fail "ncnn missing-model message"
+    fi
+else
+    echo "skipped (built without -DKESTREL_WITH_NCNN=ON)"
+fi
+
+# ---------------------------------------------------------------------------
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.

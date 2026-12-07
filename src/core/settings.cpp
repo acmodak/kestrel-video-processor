@@ -28,7 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, scr
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscaler, downscaler, antiringing,
                                                 deband)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
-                                                model_path, flow_width, target_hz, strength,
+                                                model_path, ncnn_model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut, still_px, flow_fail, adapt_seconds)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
@@ -329,7 +329,7 @@ const std::vector<Choice> &choices()
         {"scaling.downscaler", {"mitchell", "hermite", "lanczos", "ewa_lanczos", "bicubic", "bilinear"},
          [](Settings &s) { return &s.scaling.downscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
-        {"interp.flow_backend", {"cpu", "tensorrt", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
+        {"interp.flow_backend", {"auto", "cpu", "tensorrt", "ncnn", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
         {"input.source", {"testpattern", "file", "decklink", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
         {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
@@ -497,7 +497,7 @@ json settings_schema()
                           "geometry.enabled", "scaling.deband", "interp.enabled", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path",
+    for (const char *s : {"input.path", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
                           "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})

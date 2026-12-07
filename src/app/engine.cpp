@@ -400,8 +400,10 @@ void Engine::apply_settings_if_changed()
 
     {
         std::lock_guard<std::mutex> lk(flow_m_);
-        if (flow_backend_ != settings_.interp.flow_backend + settings_.interp.model_path) {
-            flow_backend_ = settings_.interp.flow_backend + settings_.interp.model_path;
+        const std::string backend = settings_.interp.flow_backend + "|" + settings_.interp.model_path + "|" +
+                                    settings_.interp.ncnn_model_path;
+        if (flow_backend_ != backend) {
+            flow_backend_ = backend;
             flow_est_.reset(); // the worker recreates it
         }
     }

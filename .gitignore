@@ -6,3 +6,6 @@ __pycache__/
 /out/
 build-pkg/
 demo/dist/
+deps/
+*.ncnn.param
+*.ncnn.bin

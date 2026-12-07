@@ -20,16 +20,19 @@ apt-get update -qq
 apt-get install -y -qq mesa-vulkan-drivers curl >/dev/null
 
 echo "== install"
-apt-get install -y -qq "$DEBS"/kestrel_*.deb "$DEBS"/kestrel-tensorrt_*.deb
-dpkg -s kestrel kestrel-tensorrt | grep -E '^(Package|Version|Status):'
+apt-get install -y -qq "$DEBS"/kestrel_*.deb "$DEBS"/kestrel-tensorrt_*.deb "$DEBS"/kestrel-ncnn_*.deb
+dpkg -s kestrel kestrel-tensorrt kestrel-ncnn | grep -E '^(Package|Version|Status):'
 
 echo "== files and user"
 for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rife-trt.so \
+         /usr/lib/kestrel/libkestrel-rife-ncnn.so /usr/share/doc/kestrel-ncnn/copyright \
+         /usr/share/kestrel/tools/export_rife_ncnn.py \
          /usr/lib/systemd/system/kestreld.service /usr/lib/systemd/system/kestrel-ui.service \
          /usr/share/kestrel/ui/kestrel_ui/web/index.html /usr/share/kestrel/kodi/playercorefactory.xml \
          /usr/share/kestrel/tools/export_rife_onnx.py /etc/kestrel/kestrel.json /usr/share/doc/kestrel/copyright; do
     [[ -e "$f" ]] || fail "missing $f"
 done
+grep -q "Tencent" /usr/share/doc/kestrel-ncnn/copyright && pass "ncnn licence shipped" || fail "ncnn licence missing"
 getent passwd kestrel >/dev/null && pass "kestrel user" || fail "no kestrel user"
 [[ "$(stat -c %U /etc/kestrel/kestrel.json)" == kestrel ]] && pass "settings owned by kestrel" || fail "settings owner"
 grep -q "ExecStart=/usr/bin/kestreld" /usr/lib/systemd/system/kestreld.service && pass "unit points at /usr/bin" || fail "unit path"
@@ -48,6 +51,15 @@ else
     fail "engine failed"; tail -20 "$log"
 fi
 
+# The ncnn plugin loads (it needs nothing from NVIDIA) and explains a missing model.
+if as_kestrel kestreld -c /etc/kestrel/kestrel.json --socket '' -i testpattern -o null -n 12 \
+        -s '{"display":{"width":640,"height":360},"interp":{"enabled":true,"flow_backend":"ncnn","ncnn_model_path":"/none.ncnn.param"}}' >"$log" 2>&1; then
+    grep -q "cannot read model /none.ncnn.param" "$log" && pass "ncnn plugin loads; missing model explained" \
+        || { fail "ncnn plugin message"; grep -E "flow|ncnn" "$log" | head -3; }
+else
+    fail "engine failed (ncnn)"; tail -20 "$log"
+fi
+
 echo "== web UI"
 (cd /usr/share/kestrel/ui && PYTHONDONTWRITEBYTECODE=1 as_kestrel timeout 8 python3 -m kestrel_ui \
     --socket /run/none.sock --port 18080 --profiles /var/lib/kestrel/profiles >/dev/null 2>&1 &)
@@ -60,7 +72,7 @@ done
 kestrel-play --help >/dev/null && pass "kestrel-play runs" || fail "kestrel-play"
 
 echo "== purge"
-apt-get purge -y -qq kestrel-tensorrt kestrel
+apt-get purge -y -qq kestrel-ncnn kestrel-tensorrt kestrel
 for d in /etc/kestrel /var/lib/kestrel /usr/share/kestrel /usr/lib/kestrel /usr/bin/kestreld; do
     [[ -e "$d" ]] && fail "left behind: $d"
 done

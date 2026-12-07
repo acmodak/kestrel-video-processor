@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+# The engine looks for the plugin when motion estimation starts; restart a
+# running engine so it is picked up now.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl try-restart kestreld.service || true
+fi
+exit 0

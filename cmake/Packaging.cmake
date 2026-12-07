@@ -19,10 +19,12 @@ set(CPACK_OUTPUT_FILE_PREFIX "${CMAKE_BINARY_DIR}/packages")
 set(CPACK_STRIP_FILES ON)
 
 set(CPACK_DEB_COMPONENT_INSTALL ON)
+set(CPACK_COMPONENTS_ALL kestrel)
 if(KESTREL_WITH_TENSORRT)
-  set(CPACK_COMPONENTS_ALL kestrel tensorrt)
-else()
-  set(CPACK_COMPONENTS_ALL kestrel)
+  list(APPEND CPACK_COMPONENTS_ALL tensorrt)
+endif()
+if(KESTREL_WITH_NCNN)
+  list(APPEND CPACK_COMPONENTS_ALL ncnn)
 endif()
 
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)   # name_version_arch.deb
@@ -40,7 +42,7 @@ set(CPACK_DEBIAN_KESTREL_PACKAGE_NAME kestrel)
 set(CPACK_DEBIAN_KESTREL_PACKAGE_SHLIBDEPS ON)   # library dependencies worked out from kestreld
 set(CPACK_DEBIAN_KESTREL_PACKAGE_DEPENDS "python3, fonts-dejavu-core, passwd")
 set(CPACK_DEBIAN_KESTREL_PACKAGE_RECOMMENDS "python3-pil")  # smaller previews in the web UI (JPEG)
-set(CPACK_DEBIAN_KESTREL_PACKAGE_SUGGESTS "kestrel-tensorrt, kodi")
+set(CPACK_DEBIAN_KESTREL_PACKAGE_SUGGESTS "kestrel-tensorrt, kestrel-ncnn, kodi")
 set(CPACK_DEBIAN_KESTREL_DESCRIPTION "Real-time HDR video processor for projectors
 Kestrel plays films (launched from Kodi) and processes HDMI capture
 (Blackmagic DeckLink) on an NVIDIA GPU: look-ahead tone mapping, aspect
@@ -64,7 +66,34 @@ installed from NVIDIA. See /usr/share/doc/kestrel/install.md.")
 set(CPACK_DEBIAN_TENSORRT_PACKAGE_CONTROL_EXTRA
   "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-tensorrt/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-tensorrt/postrm")
 
+set(CPACK_DEBIAN_NCNN_PACKAGE_NAME kestrel-ncnn)
+set(CPACK_DEBIAN_NCNN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_NCNN_PACKAGE_DEPENDS "kestrel (= ${KESTREL_PACKAGE_VERSION}), libvulkan1")
+set(CPACK_DEBIAN_NCNN_DESCRIPTION "RIFE motion estimation on Vulkan (ncnn) for Kestrel
+Plugin that lets Kestrel measure motion with a RIFE model on any GPU with a
+Vulkan driver, including NVIDIA GTX 9xx/10xx cards that TensorRT no longer
+supports. ncnn (BSD 3-Clause) is built in; nothing else to install.
+See /usr/share/doc/kestrel/install.md.")
+set(CPACK_DEBIAN_NCNN_PACKAGE_CONTROL_EXTRA
+  "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postrm")
+
 install(FILES packaging/debian/copyright DESTINATION share/doc/kestrel COMPONENT kestrel)
 install(FILES packaging/debian/copyright DESTINATION share/doc/kestrel-tensorrt COMPONENT tensorrt)
+if(KESTREL_WITH_NCNN)
+  # ncnn and glslang are linked into the plugin: their licences go into its
+  # copyright file (minimal Ubuntu installs keep only that file of /usr/share/doc).
+  file(READ "${CMAKE_SOURCE_DIR}/packaging/debian/copyright" _cr)
+  foreach(_part ncnn glslang)
+    set(_lic "${NCNN_DIR}/share/licenses/${_part}-LICENSE.txt")
+    if(NOT EXISTS "${_lic}")
+      message(FATAL_ERROR "${_lic} missing: build ncnn with scripts/build-ncnn.sh")
+    endif()
+    file(READ "${_lic}" _text)
+    string(APPEND _cr "\n\nThe kestrel-ncnn plugin contains ${_part}, under these terms:\n\n${_text}")
+  endforeach()
+  file(WRITE "${CMAKE_BINARY_DIR}/kestrel-ncnn-copyright" "${_cr}")
+  install(FILES "${CMAKE_BINARY_DIR}/kestrel-ncnn-copyright" DESTINATION share/doc/kestrel-ncnn
+          RENAME copyright COMPONENT ncnn)
+endif()
 
 include(CPack)

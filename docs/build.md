@@ -139,6 +139,29 @@ Kestrel builds the in-between frames itself at full resolution
    `interp.model_path = "/var/lib/kestrel/rife_1920x1080.engine"`,
    `interp.flow_width = 1920`.
 
+### RIFE on ncnn (Vulkan), for GPUs without TensorRT
+
+The same RIFE models also run through ncnn on any Vulkan GPU (GTX 10xx
+included). Build ncnn once (static, with Vulkan; Ubuntu has no package), then
+the plugin:
+
+```sh
+scripts/build-ncnn.sh deps/ncnn
+cmake -S . -B build -G Ninja -DKESTREL_WITH_NCNN=ON -DNCNN_DIR="$PWD/deps/ncnn"
+cmake --build build        # build/libkestrel-rife-ncnn.so
+```
+
+Export the model with `tools/export_rife_ncnn.py` (same checkouts and
+`--weights` as the ONNX export; needs `pip install pnnx`, and `ncnn` for
+`--check`). ncnn cannot take RIFE's padding inside the model, so the model is
+exported at the motion size rounded up to multiples of 64 and the plugin pads
+the pictures itself. Settings: `interp.flow_backend = "ncnn"` (or `auto`),
+`interp.ncnn_model_path` = the `.ncnn.param` file.
+
+`tests/tools/make_ncnn_flow_model.py` writes a tiny model with the same inputs
+and outputs and a known constant motion; the smoke tests use it to check the
+plugin on lavapipe.
+
 To fine-tune a model for film and for Kestrel's own frame building, see
 `docs/training.md`.
 

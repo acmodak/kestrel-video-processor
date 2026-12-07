@@ -49,6 +49,12 @@ jobs:
             libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev \
             libass-dev python3 python3-pip
 
+      - name: Cache ncnn (built from source for the kestrel-ncnn plugin)
+        uses: actions/cache@v4
+        with:
+          path: build-pkg/deps/ncnn
+          key: ncnn-${{ runner.os }}-${{ hashFiles('scripts/build-ncnn.sh') }}
+
       - name: Build packages
         id: pkg
         run: |
@@ -114,7 +120,8 @@ jobs:
 
           \`\`\`sh
           sudo apt install ./kestrel_${VERSION}_amd64.deb
-          sudo apt install ./kestrel-tensorrt_${VERSION}_amd64.deb   # optional: RIFE motion on TensorRT
+          sudo apt install ./kestrel-tensorrt_${VERSION}_amd64.deb   # optional: RIFE motion on TensorRT (RTX 20xx and newer)
+          sudo apt install ./kestrel-ncnn_${VERSION}_amd64.deb       # optional: RIFE motion on Vulkan (any GPU, e.g. GTX 10xx)
           \`\`\`
 
           Changes: https://github.com/$GH_REPO/commits/$SHA
