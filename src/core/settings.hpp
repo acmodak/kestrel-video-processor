@@ -137,7 +137,7 @@ struct InputSettings {
     // hdr10, hlg override it (for receivers that do not report HDR).
     std::string capture_signal = "auto";
     bool loop = false;
-    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | no
+    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.
     // auto: on for capture input above 30 fps.
     std::string game_mode = "auto";      // off | on | auto

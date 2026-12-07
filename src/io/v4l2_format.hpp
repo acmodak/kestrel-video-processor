@@ -29,6 +29,7 @@ struct CapturePlane {
 enum class CaptureLayout {
     Direct,     // planes uploaded as they are
     Packed422,  // YUYV-style macropixels: unpacked on the CPU (repack_packed422)
+    Packed10,   // Rockchip NV15 / NV20 / NV30: 4 samples in 5 bytes, unpacked on the CPU
 };
 
 struct CaptureFormat {
@@ -79,6 +80,26 @@ struct CaptureColor {
 CaptureColor capture_color(uint32_t colorspace, uint32_t xfer_func, uint32_t ycbcr_enc, uint32_t quantization,
                            bool rgb, int height, const std::string &signal = "auto");
 const char *capture_color_name(const CaptureColor &c);
+
+// Rockchip's packed 10-bit formats (NV15 4:2:0, NV20 4:2:2, NV30 4:4:4):
+// semi-planar like NV12, but 4 samples in 5 bytes, least significant bits
+// first. Older kernel headers do not name them.
+constexpr uint32_t kFourccNV15 = uint32_t('N') | uint32_t('V') << 8 | uint32_t('1') << 16 | uint32_t('5') << 24;
+constexpr uint32_t kFourccNV20 = uint32_t('N') | uint32_t('V') << 8 | uint32_t('2') << 16 | uint32_t('0') << 24;
+constexpr uint32_t kFourccNV30 = uint32_t('N') | uint32_t('V') << 8 | uint32_t('3') << 16 | uint32_t('0') << 24;
+
+// Unpack `n` packed 10-bit samples into 16-bit values with the 10 bits at the
+// top (P010 style). `n` need not be a multiple of 4.
+void unpack_packed10(const uint8_t *src, size_t n, uint16_t *dst);
+
+// Packed10 formats: bytes per row of the captured plane `i`, given the first's.
+size_t packed10_source_stride(const CaptureFormat &f, int plane, size_t first_stride);
+
+// Unpack a whole Packed10 picture (planes one after another in `src`, the
+// first plane's rows `stride` bytes long) into P010-style planes: Y, then
+// interleaved CbCr.
+void repack_packed10(const CaptureFormat &f, const uint8_t *src, int w, int h, size_t stride,
+                     std::vector<uint16_t> planes[3]);
 
 // Unpack YUYV / UYVY / Y210 rows into planar 16-bit Y, Cb, Cr (values in the
 // top bits, like the DeckLink path). Chroma planes are w/2 wide.

@@ -671,7 +671,7 @@ menu. Turning it off carries on with the film. It is never saved as on.
 | Source | testpattern, file, decklink, v4l2, idle, patterns | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **v4l2**: any Video4Linux2 capture device, such as the HDMI input of RK3588 boards (see `docs/capture.md`). **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
 | File | path | (empty) | The file to play, as a path on the box. |
 | Loop file | on / off | off | Start the file again at its end. |
-| Hardware decoding | auto, cuda, vaapi, vulkan, no | auto | **auto** tries the Nvidia decoder and falls back to the CPU. |
+| Hardware decoding | auto, cuda, vaapi, vulkan, v4l2request, no | auto | **auto** tries the Nvidia decoder, then VA-API, Vulkan and V4L2 request (ARM boards; needs an FFmpeg built with it, see `docs/build.md`), and falls back to the CPU. |
 | DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
 | V4L2 device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |
 | Capture signal | auto, sdr, hdr10, hlg | auto | What a capture input carries. **auto:** as the device reports it. Some HDMI receivers do not report HDR; if HDR looks washed out, set **hdr10** (or **hlg**). |

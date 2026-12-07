@@ -3,7 +3,8 @@
 [![CI](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml/badge.svg)](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml)
 
 An open-source, real-time HDR video processor and player for Linux x86 with an
-Nvidia GPU. Two inputs: films played on the box (launched from Kodi or the web
+Nvidia GPU (64-bit ARM boards such as RK3588 also build and run, without
+motion interpolation; `docs/build.md`). Two inputs: films played on the box (launched from Kodi or the web
 UI), and HDMI sources through a Blackmagic DeckLink capture card or any
 Video4Linux2 capture device (such as the HDMI input of RK3588 boards). Everything is
 processed on the GPU and sent straight to the projector or TV.

@@ -165,3 +165,50 @@ TEST(v4l2_settings)
     s.sanitize();
     CHECK(s.input.capture_signal == "auto");
 }
+
+TEST(v4l2_unpack_packed10)
+{
+    // 4 samples in 5 bytes, least significant bits first: 1, 2, 1023, 512.
+    const uint64_t v = 1ull | 2ull << 10 | 1023ull << 20 | 512ull << 30;
+    uint8_t raw[10];
+    for (int i = 0; i < 5; i++)
+        raw[i] = uint8_t(v >> (8 * i));
+    // A second group of 3 samples (64, 940, 0), as at the end of a row.
+    const uint64_t w = 64ull | 940ull << 10;
+    for (int i = 0; i < 5; i++)
+        raw[5 + i] = uint8_t(w >> (8 * i));
+    uint16_t out[7] = {};
+    unpack_packed10(raw, 7, out);
+    CHECK(out[0] == 1 << 6 && out[1] == 2 << 6 && out[2] == 1023 << 6 && out[3] == 512 << 6);
+    CHECK(out[4] == 64 << 6 && out[5] == 940 << 6 && out[6] == 0);
+}
+
+TEST(v4l2_nv15_capture)
+{
+    // NV15 is a usable 10-bit capture format, preferred over 8-bit NV24.
+    auto *nv15 = find_capture_format(kFourccNV15);
+    CHECK(nv15 && nv15->layout == CaptureLayout::Packed10 && nv15->depth == 10);
+    CHECK(pick_capture_format({V4L2_PIX_FMT_NV24, kFourccNV15}) == nv15);
+    CHECK(fourcc_name(kFourccNV20) == "NV20");
+    // 8x2 picture: luma rows of 10 bytes, padded to 12; chroma (4 CbCr pairs
+    // = 8 samples) one row, also 12 bytes.
+    CHECK(packed10_source_stride(*nv15, 1, 12) == 12);
+    CHECK(packed10_source_stride(*find_capture_format(kFourccNV30), 1, 12) == 24);
+    std::vector<uint8_t> buf(12 * 2 + 12, 0);
+    auto put4 = [](uint8_t *d, int a, int b, int c, int e) {
+        const uint64_t v = uint64_t(a) | uint64_t(b) << 10 | uint64_t(c) << 20 | uint64_t(e) << 30;
+        for (int i = 0; i < 5; i++)
+            d[i] = uint8_t(v >> (8 * i));
+    };
+    put4(&buf[0], 100, 101, 102, 103);
+    put4(&buf[5], 104, 105, 106, 107);
+    put4(&buf[12], 200, 201, 202, 203);
+    put4(&buf[17], 204, 205, 206, 207);
+    put4(&buf[24], 512, 300, 513, 301); // Cb Cr Cb Cr
+    put4(&buf[29], 514, 302, 515, 303);
+    std::vector<uint16_t> p[3];
+    repack_packed10(*nv15, buf.data(), 8, 2, 12, p);
+    CHECK(p[0].size() == 16 && p[1].size() == 8);
+    CHECK(p[0][0] == 100 << 6 && p[0][7] == 107 << 6 && p[0][8] == 200 << 6 && p[0][15] == 207 << 6);
+    CHECK(p[1][0] == 512 << 6 && p[1][1] == 300 << 6 && p[1][7] == 303 << 6);
+}

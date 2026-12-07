@@ -118,6 +118,15 @@ CaptureFormat packed(uint32_t cc, const char *name, int depth, int bytes, std::i
     return f;
 }
 
+// Rockchip packed 10-bit: as uploaded after unpacking, the same planes as
+// P010 (4:2:0), P210 (4:2:2) or a 4:4:4 equivalent.
+CaptureFormat packed10(uint32_t cc, const char *name, int xs, int ys)
+{
+    CaptureFormat f = semi(cc, name, 10, 2, false, xs, ys, false);
+    f.layout = CaptureLayout::Packed10;
+    return f;
+}
+
 std::vector<CaptureFormat> build_formats()
 {
     std::vector<CaptureFormat> v = {
@@ -127,6 +136,9 @@ std::vector<CaptureFormat> build_formats()
         packed(V4L2_PIX_FMT_Y210, "Y210", 10, 2, {0, 1, 2, 3}),
         packed(V4L2_PIX_FMT_Y212, "Y212", 12, 2, {0, 1, 2, 3}),
         packed(V4L2_PIX_FMT_Y216, "Y216", 16, 2, {0, 1, 2, 3}),
+        packed10(kFourccNV30, "NV30", 0, 0),
+        packed10(kFourccNV20, "NV20", 1, 0),
+        packed10(kFourccNV15, "NV15", 1, 1),
         // 8-bit semi-planar (what the RK3588 HDMI receiver delivers)
         semi(V4L2_PIX_FMT_NV24, "NV24", 8, 1, false, 0, 0, false),
         semi(V4L2_PIX_FMT_NV42, "NV42", 8, 1, true, 0, 0, false),
@@ -274,6 +286,52 @@ const char *capture_color_name(const CaptureColor &c)
     if (c.trc == T::HLG)
         return "HLG (BT.2020)";
     return c.prim == P::BT2020 ? "SDR BT.2020" : c.prim == P::BT601 ? "SDR BT.601" : "SDR BT.709";
+}
+
+void unpack_packed10(const uint8_t *src, size_t n, uint16_t *dst)
+{
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4, src += 5) {
+        const uint64_t v = uint64_t(src[0]) | uint64_t(src[1]) << 8 | uint64_t(src[2]) << 16 |
+                           uint64_t(src[3]) << 24 | uint64_t(src[4]) << 32;
+        dst[i] = uint16_t((v & 0x3FF) << 6);
+        dst[i + 1] = uint16_t(((v >> 10) & 0x3FF) << 6);
+        dst[i + 2] = uint16_t(((v >> 20) & 0x3FF) << 6);
+        dst[i + 3] = uint16_t(((v >> 30) & 0x3FF) << 6);
+    }
+    // A last group of fewer than 4 samples still occupies its bytes.
+    uint64_t v = 0;
+    const size_t left = n - i, bytes = (left * 10 + 7) / 8;
+    for (size_t b = 0; b < bytes; b++)
+        v |= uint64_t(src[b]) << (8 * b);
+    for (size_t k = 0; k < left; k++)
+        dst[i + k] = uint16_t(((v >> (10 * k)) & 0x3FF) << 6);
+}
+
+size_t packed10_source_stride(const CaptureFormat &f, int i, size_t first_stride)
+{
+    if (i == 0)
+        return first_stride;
+    // Samples per row relative to the first plane: interleaved CbCr has 2
+    // components at the chroma width.
+    const CapturePlane &p = f.planes[i];
+    return (first_stride * size_t(p.comps)) >> p.x_shift;
+}
+
+void repack_packed10(const CaptureFormat &f, const uint8_t *src, int w, int h, size_t stride,
+                     std::vector<uint16_t> planes[3])
+{
+    size_t off = 0;
+    for (int i = 0; i < f.num_planes; i++) {
+        const CapturePlane &p = f.planes[i];
+        const size_t samples = size_t((w + (1 << p.x_shift) - 1) >> p.x_shift) * size_t(p.comps);
+        const int rows = capture_plane_rows(f, i, h);
+        const size_t s = packed10_source_stride(f, i, stride);
+        planes[i].resize(samples * size_t(rows));
+        for (int y = 0; y < rows; y++)
+            unpack_packed10(src + off + size_t(y) * s, samples, &planes[i][size_t(y) * samples]);
+        off += s * size_t(rows);
+    }
 }
 
 void repack_packed422(const CaptureFormat &f, const uint8_t *src, int w, int h, size_t stride,

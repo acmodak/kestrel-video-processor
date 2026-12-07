@@ -97,7 +97,8 @@ Limits to know:
   far slower than the Nvidia cards Kestrel is built around. Expect tone
   mapping and geometry at 1080p, perhaps 4K; motion interpolation is out of
   reach. Kestrel is packaged for x86 only so far; on ARM build it from
-  source (`docs/build.md`).
+  source (`docs/build.md`, ARM boards). Rockchip's packed 10-bit formats
+  (NV15, NV20, NV30) are taken too, should a receiver driver offer them.
 - **HDCP:** same as DeckLink, protected signals show no picture.
 
 ## Status
