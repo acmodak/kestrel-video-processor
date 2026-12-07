@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Records the demo's material from a local build: the HDR10 test clip and the
+# Records the demo's material from a local build: the demo film (rendered by
+# tools/make_demo_clip.py, needs numpy and ffmpeg with libx265) and the
 # built-in test material. Needs a build in ./build (and Pillow for JPEG previews).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,8 +16,10 @@ record() { # INPUT OUT FRAMES EVERY TITLE EXTRA
     python3 tools/record_demo.py --socket "$SOCK" --frames "$3" --every "$4" --title "$5" "$2"
     kill "$pid"; wait "$pid" 2>/dev/null || true
 }
-record file:tests/data/hdr10_cut.mkv demo/data/clip.json 60 0.042 "HDR10 test clip" ',"input":{"loop":true}'
-record testpattern demo/data/testpattern.json 96 0.083 "Built-in test material" ''
+FILM=build/demo_film.mkv
+[[ -f $FILM ]] || python3 tools/make_demo_clip.py "$FILM"
+record "file:$FILM" demo/data/clip.json 60 0.083 "Lake at sunset" ',"input":{"loop":true}'
+record testpattern demo/data/testpattern.json 48 0.083 "Built-in test material" ''
 
 # Default settings and the settings schema, as the engine reports them.
 "$K" -c /dev/null --socket "$SOCK" -i testpattern -o null-paced >/dev/null 2>&1 &

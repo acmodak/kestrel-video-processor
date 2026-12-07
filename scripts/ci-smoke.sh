@@ -339,7 +339,18 @@ r = ask({"cmd": "revert"})
 assert r["settings"]["tonemap"]["brightness"] != 0.5 and not r["unsaved"], ("revert", r)
 assert r["settings"]["geometry"]["pattern"] == "grid", "revert must leave a live pattern alone"
 assert ask({"cmd": "get_saved"})["settings"]["geometry"]["pattern"] == "off"
-print("status, get_settings, set_settings, unsaved and revert ok")
+# The web UI's picture: its own copy at the asked width once frames come in.
+import base64, time
+for _ in range(50):
+    sc = ask({"cmd": "scopes", "preview_width": 640, "preview_every_ms": 0})
+    if sc.get("preview", {}).get("source_width") == 640:
+        break
+    time.sleep(0.1)
+pv = sc["preview"]
+assert pv["source_width"] == 640 and pv["width"] == 640, ("no sharp preview", {k: pv[k] for k in pv if k != "rgb_b64"})
+rgb = base64.b64decode(pv["rgb_b64"])
+assert len(rgb) == pv["width"] * pv["height"] * 3 and max(rgb) > 0, "empty preview"
+print("status, get_settings, set_settings, unsaved, revert and preview ok")
 EOF
 then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/sock.log"; fi
 kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true

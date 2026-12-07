@@ -37,18 +37,24 @@ python3 -m http.server -d demo/dist 8000   # then open http://localhost:8000
 
 ## Recording new material
 
-`demo/record.sh` runs the local build (`build/kestreld`) on the HDR10 test
-clip and on the built-in test material, records frames over the control
+`demo/record.sh` runs the local build (`build/kestreld`) on the demo film and
+on the built-in test material, records frames over the control
 socket with `tools/record_demo.py`, and saves the default settings and the
 settings schema. Pillow, if installed, keeps the previews small (JPEG). Run
-it again after changes to the engine's settings, so the demo's controls match:
+it again after changes to the engine's settings, so the demo's controls match.
+
+The demo film, a lake at sunset, is made by `tools/make_demo_clip.py`: an
+original HDR10 scene rendered in code (sun near 4,000 nits, glints on the
+water, dark ridges), so it can be shared freely under the project's licence.
+It needs numpy and ffmpeg with libx265; `record.sh` renders it into
+`build/demo_film.mkv` when it isn't there.
 
 ```sh
 demo/record.sh
 ```
 
 Each recording (`demo/data/*.json`) holds, per frame: the live state, the
-tone curve, the preview picture, and the measured source picture (PQ,
+tone curve, the preview picture (960 pixels wide), and the measured source picture (PQ,
 BT.2020, as an 8-bit PNG). The source picture comes from
-`GET /api/scopes?analysis=160`, which tools can also use to draw their own
+`GET /api/scopes?analysis=192`, which tools can also use to draw their own
 scopes.

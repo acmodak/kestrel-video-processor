@@ -41,7 +41,7 @@
 
   function boot() {
     settings = clone(data.defaults);
-    Object.assign(settings.input, { source: "file", path: "/films/HDR10 test clip.mkv", loop: true });
+    Object.assign(settings.input, { source: "file", path: "/films/Lake at sunset.mkv", loop: true });
     settings.display.peak_nits = 150;
     settings.tonemap.contrast_recovery = 0;
     saved = clone(settings);
@@ -185,7 +185,7 @@
 
   function waveform(frame, mode, scale, colour) {
     const img = pqImage(frame);
-    const C = 192, L = 128, display = scale === "display";
+    const C = Math.min(192, img.w || 192), L = 128, display = scale === "display";
     mode = ["max", "luma", "rgb", "parade"].includes(mode) ? mode : "max";
     const ntr = mode === "rgb" || mode === "parade" ? 3 : 1;
     const top = display ? frame.curve.display_peak_nits : 10000, topPq = pqFromNits(top);
@@ -296,7 +296,7 @@
     }
     if (head === "scopes") {
       const fr = currentFrame();
-      const out = { curve: fr.curve, preview: { width: 320, height: 180, src: fr.preview } };
+      const out = { curve: fr.curve, preview: { width: 960, height: 540, src: fr.preview } };
       const wf = waveform(fr, query.get("waveform"), query.get("scale"), query.get("colour") === "1");
       if (wf) out.waveform = wf;
       return out;
