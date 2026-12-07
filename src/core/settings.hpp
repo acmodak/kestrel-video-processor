@@ -93,8 +93,11 @@ struct ScalingSettings {
 struct InterpSettings {
     bool enabled = false;
     std::string mode = "flow";           // repeat | blend | flow
-    std::string flow_backend = "cpu";    // cpu | tensorrt | nvof
-    std::string model_path;              // ONNX model for tensorrt
+    // auto: TensorRT if it works on this GPU (RTX 20xx and newer), else ncnn
+    // on Vulkan (any GPU, e.g. GTX 10xx), else the CPU estimator.
+    std::string flow_backend = "auto";   // auto | cpu | tensorrt | ncnn | nvof
+    std::string model_path;              // TensorRT engine (.engine) for tensorrt
+    std::string ncnn_model_path;         // ncnn model (.ncnn.param, .bin next to it) for ncnn
     int flow_width = 480;                // resolution motion is estimated at
     float target_hz = 120.0f;            // output rate when interpolating (0: display refresh)
     float strength = 1.0f;               // 1: full motion; lower keeps frames nearer the originals

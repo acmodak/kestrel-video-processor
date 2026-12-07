@@ -137,18 +137,36 @@ std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const s
             *why = "the plugin could not load model '" + model + "' (see the messages above)";
         return e;
     }
-    *why = file + " is not installed (package kestrel-tensorrt, or build with -DKESTREL_WITH_TENSORRT=ON)";
+    if (file.find("ncnn") != std::string::npos)
+        *why = file + " is not installed (package kestrel-ncnn, or build with -DKESTREL_WITH_NCNN=ON)";
+    else
+        *why = file + " is not installed (package kestrel-tensorrt, or build with -DKESTREL_WITH_TENSORRT=ON)";
     return nullptr;
 }
 
 std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int w, int h)
 {
-    if (s.flow_backend == "tensorrt") {
+    const bool any = s.flow_backend == "auto";
+    // RIFE on TensorRT: RTX 20xx and newer (TensorRT 10 dropped GTX 9xx / 10xx).
+    if (s.flow_backend == "tensorrt" || (any && !s.model_path.empty())) {
         std::string why;
         if (auto e = load_flow_plugin("libkestrel-rife-trt.so", s.model_path, w, h, &why))
             return e;
-        KLOGW("flow", "RIFE on TensorRT unavailable: %s; using the CPU estimator", why.c_str());
+        KLOGW("flow", "RIFE on TensorRT unavailable: %s%s", why.c_str(),
+              any ? "" : "; using the CPU estimator");
     }
+    // RIFE on ncnn (Vulkan): any GPU with a Vulkan driver.
+    if (s.flow_backend == "ncnn" || (any && !s.ncnn_model_path.empty())) {
+        std::string why;
+        if (auto e = load_flow_plugin("libkestrel-rife-ncnn.so", s.ncnn_model_path, w, h, &why))
+            return e;
+        KLOGW("flow", "RIFE on ncnn unavailable: %s%s", why.c_str(), any ? "" : "; using the CPU estimator");
+    }
+    if (any)
+        KLOGI("flow", "%s: using the CPU estimator",
+              s.model_path.empty() && s.ncnn_model_path.empty()
+                  ? "no RIFE model set (interp.model_path / interp.ncnn_model_path)"
+                  : "no RIFE back end could start");
     if (s.flow_backend == "nvof")
         KLOGW("flow", "Nvidia optical flow backend not built yet; using the CPU estimator");
     return make_cpu_flow();

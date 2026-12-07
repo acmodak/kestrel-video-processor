@@ -71,7 +71,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | Calibration: Resolve-protocol pattern generator, LUT upload, SDR/HDR10 LUTs | done; exact patch values checked end to end; not yet run against real calibration software |
 | Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 16 UI tests; guide in `docs/ui.md` |
 | DeckLink capture | built into the packages (driver found at run time); not run on a card |
-| RIFE on TensorRT (plugin, package `kestrel-tensorrt`) | builds against TensorRT 10 and 11 headers; plugin loading tested with a stand-in; not run on a GPU |
+| RIFE on TensorRT (plugin, package `kestrel-tensorrt`; RTX 20xx–50xx) | builds against TensorRT 10 and 11 headers; plugin loading tested with a stand-in; not run on a GPU |
+| RIFE on ncnn/Vulkan (plugin, package `kestrel-ncnn`; any Vulkan GPU, e.g. GTX 10xx) | done; run end to end on lavapipe (test model with known motion; RIFE graph checked against PyTorch); not run on a real GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
 | Training tools (`tools/train/`): film-like examples from high-frame-rate footage, fine-tuning scored through a PyTorch copy of Kestrel's synthesis (checked against the engine), evaluation, export | done; whole chain run on synthetic clips on CPU; no real fine-tune yet |
 | Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |

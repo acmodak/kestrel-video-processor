@@ -6,14 +6,16 @@
 #
 # VERSION defaults to a pre-release version from the date and commit:
 #   0.1.0~alpha20261206.77bf798
-# Output: build-pkg/packages/kestrel_<version>_amd64.deb and
-#         build-pkg/packages/kestrel-tensorrt_<version>_amd64.deb
+# Output: build-pkg/packages/kestrel_<version>_amd64.deb,
+#         build-pkg/packages/kestrel-tensorrt_<version>_amd64.deb and
+#         build-pkg/packages/kestrel-ncnn_<version>_amd64.deb
 #
 # Needs only public headers, fetched from GitHub and PyPI into build-pkg/deps:
 # the DeckLink SDK headers (carried by OBS Studio), TensorRT's headers (NVIDIA's
 # TensorRT repository) and the CUDA runtime headers (NVIDIA's Python wheel). The
 # TensorRT plugin is linked against stand-ins carrying NVIDIA's library names;
-# the real libraries are found on the user's machine. Nothing is committed.
+# the real libraries are found on the user's machine. ncnn (for the Vulkan
+# plugin) is built from source into build-pkg/deps/ncnn. Nothing is committed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,6 +62,8 @@ if [[ ! -f "$DEPS/cuda/nvidia/cuda_nvcc/include/crt/host_defines.h" ]]; then
     done
 fi
 
+"$ROOT/scripts/build-ncnn.sh" "$DEPS/ncnn"
+
 cmake -S "$ROOT" -B "$OUT" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DKESTREL_PACKAGE_VERSION="$VERSION" \
@@ -67,7 +71,8 @@ cmake -S "$ROOT" -B "$OUT" -G Ninja \
     -DKESTREL_WITH_DECKLINK=ON -DDECKLINK_SDK_DIR="$DEPS/obs/plugins/decklink/linux/decklink-sdk" \
     -DKESTREL_WITH_TENSORRT=ON -DKESTREL_TENSORRT_STUBS=ON \
     -DTENSORRT_DIR="$DEPS/trt-$TRT_TAG" -DCUDA_INCLUDE_DIR="$CUDA_INC" \
-    -DKESTREL_TENSORRT_MAJOR="$TRT_MAJOR" -DKESTREL_CUDA_MAJOR="$CUDA_MAJOR"
+    -DKESTREL_TENSORRT_MAJOR="$TRT_MAJOR" -DKESTREL_CUDA_MAJOR="$CUDA_MAJOR" \
+    -DKESTREL_WITH_NCNN=ON -DNCNN_DIR="$DEPS/ncnn"
 cmake --build "$OUT"
 "$OUT/kestrel_tests"
 rm -rf "$OUT/packages"
@@ -76,5 +81,6 @@ rm -rf "$OUT/packages"
 # What the plugin will need on the user's machine.
 echo
 readelf -d "$OUT/libkestrel-rife-trt.so" | grep NEEDED
+readelf -d "$OUT/libkestrel-rife-ncnn.so" | grep NEEDED
 echo
 ls -l "$OUT/packages"/*.deb

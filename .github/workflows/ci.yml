@@ -42,8 +42,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
 
+      # ncnn (BSD 3-Clause) for the RIFE/ncnn Vulkan plugin, built from source
+      # (Ubuntu has no package) and cached by version.
+      - name: Cache ncnn
+        uses: actions/cache@v4
+        with:
+          path: deps/ncnn
+          key: ncnn-${{ runner.os }}-${{ hashFiles('scripts/build-ncnn.sh') }}
+
+      - name: Build ncnn
+        run: scripts/build-ncnn.sh deps/ncnn
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON \
+            -DKESTREL_WITH_NCNN=ON -DNCNN_DIR="$PWD/deps/ncnn"
 
       - name: Build
         run: cmake --build build

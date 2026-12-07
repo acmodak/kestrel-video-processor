@@ -158,3 +158,25 @@ TEST(cpu_flow_on_a_real_shift_is_consistent)
     CHECK(st.inconsistent < 0.2f);
     CHECK_NEAR(st.speed, std::hypot(3.0, 2.0), 0.6);
 }
+
+TEST(flow_auto_without_models_uses_cpu)
+{
+    InterpSettings s;
+    CHECK(s.flow_backend == "auto");
+    auto e = make_flow_estimator(s, 480, 270);
+    CHECK(e != nullptr);
+    CHECK(std::string(e->name()) == "cpu-lk");
+}
+
+TEST(ncnn_backend_without_plugin_names_its_package)
+{
+    std::string why;
+    CHECK(load_flow_plugin("libkestrel-rife-ncnn-none.so", "m.ncnn.param", 32, 18, &why) == nullptr);
+    CHECK(why.find("kestrel-ncnn") != std::string::npos);
+    InterpSettings s;
+    s.flow_backend = "ncnn";
+    s.ncnn_model_path = "/nonexistent.ncnn.param";
+    auto e = make_flow_estimator(s, 480, 270);
+    CHECK(e != nullptr); // the CPU estimator, or the plugin refusing the model and falling back
+    CHECK(std::string(e->name()) == "cpu-lk");
+}

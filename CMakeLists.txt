@@ -16,6 +16,7 @@ option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_X11      "Fullscreen X11 window output (with Kodi)"    ON)
 option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK headers; the driver is found at run time)" OFF)
 option(KESTREL_WITH_TENSORRT "Build the RIFE/TensorRT plugin (libkestrel-rife-trt.so)" OFF)
+option(KESTREL_WITH_NCNN "Build the RIFE/ncnn (Vulkan) plugin (libkestrel-rife-ncnn.so)" OFF)
 option(KESTREL_BUILD_TESTS   "Unit tests"                                  ON)
 
 set(DECKLINK_SDK_DIR "" CACHE PATH "Path to the DeckLink SDK's Linux/include directory")
@@ -179,6 +180,25 @@ if(KESTREL_WITH_TENSORRT)
     target_link_libraries(kestrel_rife_trt PRIVATE ${NVINFER} CUDA::cudart)
   endif()
   install(TARGETS kestrel_rife_trt LIBRARY DESTINATION lib/kestrel COMPONENT tensorrt)
+endif()
+
+# ---- RIFE on ncnn (Vulkan): a plugin, for GPUs TensorRT does not support ------
+# ncnn is linked in statically (build it with -DNCNN_SHARED_LIB=OFF
+# -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DNCNN_VULKAN=ON; scripts/build-ncnn.sh),
+# and loads the Vulkan driver itself, so the plugin needs nothing else.
+if(KESTREL_WITH_NCNN)
+  set(NCNN_DIR "" CACHE PATH "ncnn install prefix (with lib/cmake/ncnn)")
+  find_package(ncnn CONFIG REQUIRED HINTS ${NCNN_DIR} ${NCNN_DIR}/lib/cmake/ncnn)
+  if(NOT NCNN_VULKAN)
+    message(FATAL_ERROR "ncnn at ${NCNN_DIR} was built without Vulkan (-DNCNN_VULKAN=ON)")
+  endif()
+  add_library(kestrel_rife_ncnn MODULE src/interp/flow_ncnn.cpp)
+  set_target_properties(kestrel_rife_ncnn PROPERTIES OUTPUT_NAME kestrel-rife-ncnn PREFIX lib)
+  target_include_directories(kestrel_rife_ncnn PRIVATE src)
+  target_link_libraries(kestrel_rife_ncnn PRIVATE ncnn nlohmann_json::nlohmann_json)
+  # Keep ncnn's (and glslang's) symbols inside the plugin.
+  target_link_options(kestrel_rife_ncnn PRIVATE "-Wl,--exclude-libs,ALL")
+  install(TARGETS kestrel_rife_ncnn LIBRARY DESTINATION lib/kestrel COMPONENT ncnn)
 endif()
 
 # ---- installed files ---------------------------------------------------------

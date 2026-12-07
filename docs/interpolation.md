@@ -8,7 +8,10 @@ frames (t = 0.2, 0.4, 0.6, 0.8).
 1. **Motion estimation, once per pair, at reduced resolution**
    (`interp.flow_width`): forward motion A → B and backward motion B → A.
    Back ends: `cpu` (coarse-to-fine Lucas-Kanade, runs anywhere, the quality
-   floor), `tensorrt` (RIFE, the quality target), `nvof` (planned).
+   floor), `tensorrt` (RIFE on RTX 20xx and newer, the quality target),
+   `ncnn` (RIFE on Vulkan: any GPU, including GTX 10xx), `nvof` (planned).
+   `auto`, the default, picks the first that works in that order; which
+   card uses which is in `docs/install.md`, step 5.
 2. **Synthesis at full resolution on the GPU** (`src/gpu/synth.cpp`): each
    output pixel finds where it was in A and in B under locally straight motion,
    both are sampled, and they are blended by time and by a forward/backward

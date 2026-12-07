@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""tools/export_rife_onnx.py against a stand-in Practical-RIFE v4 model.
+"""tools/export_rife_onnx.py and export_rife_ncnn.py against a stand-in Practical-RIFE v4 model.
 
 Checks that the scale list comes from the model's own forward() (v4.25 has
 five stages, earlier v4 models four), that the export runs, and that the
@@ -21,6 +21,14 @@ try:
     HAVE = True
 except ImportError:
     HAVE = False
+
+try:
+    import ncnn  # noqa: F401
+    import pnnx  # noqa: F401
+    import torch  # noqa: F401,F811
+    HAVE_NCNN = True
+except ImportError:
+    HAVE_NCNN = False
 
 FAKE_V4 = textwrap.dedent('''
     import torch, torch.nn as nn, torch.nn.functional as F
@@ -77,6 +85,24 @@ class ExportTest(unittest.TestCase):
     def test_earlier_v4_four_stages(self):
         out = self.export([8, 4, 2, 1])
         self.assertIn("scale_list=[8, 4, 2, 1]", out)
+
+
+@unittest.skipUnless(HAVE_NCNN, "needs torch, pnnx and ncnn")
+class NcnnExportTest(unittest.TestCase):
+    def test_v4_exports_and_matches_pytorch(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "train_log"))
+        with open(os.path.join(d, "train_log", "RIFE_HDv3.py"), "w") as f:
+            f.write(FAKE_V4.replace("DEFAULT", repr([8, 4, 2, 1])))
+        out = os.path.join(d, "rife_320")
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "export_rife_ncnn.py"), "--rife-dir", d,
+                            "--out", out, "--width", "320", "--height", "180", "--random-weights", "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("run at 320x192", r.stdout)
+        self.assertIn("check passed", r.stdout)
+        for ext in ("param", "bin"):
+            self.assertTrue(os.path.getsize(f"{out}.ncnn.{ext}") > 0)
 
 
 if __name__ == "__main__":

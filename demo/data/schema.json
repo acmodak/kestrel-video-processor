@@ -351,8 +351,10 @@
  },
  "interp.flow_backend": {
   "options": [
+   "auto",
    "cpu",
    "tensorrt",
+   "ncnn",
    "nvof"
   ],
   "type": "choice"
@@ -376,6 +378,9 @@
   "type": "choice"
  },
  "interp.model_path": {
+  "type": "string"
+ },
+ "interp.ncnn_model_path": {
   "type": "string"
  },
  "interp.scene_cut": {
