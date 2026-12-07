@@ -41,6 +41,14 @@ class Profiles:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
 
+    def save_raw(self, name, data):
+        """Write a profile exactly as given (restoring a backup)."""
+        path = self._path(name)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+
     def load(self, name):
         with open(self._path(name)) as f:
             return json.load(f)

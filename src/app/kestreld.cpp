@@ -71,7 +71,7 @@ static void usage()
                  "kestreld - real-time HDR video processor\n\n"
                  "usage: kestreld [options]\n"
                  "  -c, --config FILE      settings (JSON); default /etc/kestrel/kestrel.json\n"
-                 "  -i, --input SPEC       testpattern | file:PATH | decklink[:N]\n"
+                 "  -i, --input SPEC       testpattern | patterns:NAME | file:PATH | decklink[:N]\n"
                  "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"
@@ -152,6 +152,7 @@ int main(int argc, char **argv)
     // Command-line overrides.
     if (!input.empty()) {
         if (input == "testpattern") s.input.source = "testpattern";
+        else if (input.rfind("patterns:", 0) == 0) { s.input.source = "patterns"; s.input.pattern = input.substr(9); }
         else if (input.rfind("file:", 0) == 0) { s.input.source = "file"; s.input.path = input.substr(5); }
         else if (input.rfind("decklink", 0) == 0) {
             s.input.source = "decklink";

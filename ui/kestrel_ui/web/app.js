@@ -38,7 +38,8 @@ const TABS = [
     ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
     ["Latency", ["input.game_mode"]],
   ], extra: renderRemote },
-  { id: "profiles", title: "Profiles", custom: renderProfiles },
+  { id: "patterns", title: "Patterns", custom: renderPatterns },
+  { id: "profiles", title: "Profiles & backups", custom: renderProfiles },
   { id: "debug", title: "Debug", custom: renderDebug },
 ];
 
@@ -121,6 +122,9 @@ const LABELS = {
   "subtitles.nits": ["Brightness", "Nits for white text; lower is easier on the eyes in a dark room"],
   "subtitles.placement": ["Keep inside", "The picture, or the whole screen (on a 16:9 screen, scope films then get subtitles in the bar below)"],
   "subtitles.margin": ["Bottom gap", "Distance from the bottom of that area"],
+  "input.pattern": ["Pattern"],
+  "input.pattern_signal": ["Signal", "SDR (BT.709) or HDR10 (PQ, BT.2020), like a test disc of that kind"],
+  "input.pattern_level": ["Level", "% of signal, for the window and full-field patterns"],
 };
 
 // ---- state ------------------------------------------------------------------------
@@ -275,7 +279,8 @@ function renderRemote(p) {
 const K8 = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
 const K8_NAMES = ["Top left", "Top centre", "Top right", "Right centre", "Bottom right", "Bottom centre", "Bottom left", "Left centre"];
 const GRID_SIZES = [[0, 0], [3, 3], [5, 3], [5, 5], [9, 5], [9, 9], [17, 9], [17, 17]];
-const geo = { G: null, mode: "keystone", sel: -1, step: 1, magnify: 1, drag: null };
+const CONV_SIZES = [[0, 0], [3, 3], [5, 3], [5, 5], [9, 5], [9, 9]];
+const geo = { G: null, mode: "keystone", sel: -1, step: 1, magnify: 1, drag: null, zone: -1 };
 
 function shape8(xi, eta) {
   return K8.map(([px, py]) => {
@@ -433,12 +438,12 @@ function geoPick(cv, ev) {
   return { best, mx, my, sx };
 }
 
-function resetButton(label, fn) {
+function resetButton(label, fn, confirmText = "Click again to reset") {
   const b = document.createElement("button");
   b.className = "btn ghost"; b.textContent = label;
   b.onclick = () => {
     if (b.dataset.armed) { delete b.dataset.armed; b.textContent = label; fn(); return; }
-    b.dataset.armed = "1"; b.textContent = "Click again to reset";
+    b.dataset.armed = "1"; b.textContent = confirmText;
     setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
   };
   return b;
@@ -482,7 +487,8 @@ function renderGeometry(p) {
   rs.append(resetButton("Keystone", () => geoPatch({ points: K8.map(() => [0, 0]) }).then(() => renderGeometry(p))));
   rs.append(resetButton("Fine grid", () => geoPatch({ grid: (G.grid || []).map((r) => r.map(() => [0, 0])) }).then(() => renderGeometry(p))));
   rs.append(resetButton("Everything", () => geoPatch({ points: K8.map(() => [0, 0]), grid_cols: 0, grid_rows: 0, grid: [],
-    barrel: 0, barrel_k2: 0, lens_center_y: 0, curve_edge_height: 0, curve_smile: 0, red_x: 0, red_y: 0, blue_x: 0, blue_y: 0 }).then(() => renderGeometry(p))));
+    barrel: 0, barrel_k2: 0, lens_center_y: 0, curve_edge_height: 0, curve_smile: 0, red_x: 0, red_y: 0, blue_x: 0, blue_y: 0,
+    conv_cols: 0, conv_rows: 0, conv: [] }).then(() => renderGeometry(p))));
   renderGeoEdit(sizeIdx);
 }
 
@@ -494,12 +500,23 @@ function renderGeoEdit(sizeIdx) {
     box.innerHTML = `<p class="note">Shifts red and blue against green, in output pixels (quarter-pixel steps). Use the <b>convergence</b> pattern and stand close to the screen: adjust until the white lines show no coloured fringe.</p>
       ${row("red_x", "Red across", "+ moves red to the right")}${row("red_y", "Red up / down", "+ moves red down")}
       ${row("blue_x", "Blue across", "+ moves blue to the right")}${row("blue_y", "Blue up / down", "+ moves blue down")}
-      <p class="note">This is one shift for the whole picture. Panels that converge differently in the corners need the projector's own zone alignment.</p>`;
+      <h3 class="sub">Zones</h3>
+      <p class="note">For panels that converge differently across the screen: extra shifts at points spread over the screen, blended between them and added to the shifts above. Set the whole picture first, then the zones that still show fringes.</p>
+      <div class="row"><div><span class="name">Zone points</span><span class="help">Columns × rows. Changing the size keeps the shifts already set.</span></div>
+        <div class="ctl"><select id="conv-size">${CONV_SIZES.map(([c, r], i) => `<option value="${i}" ${c === G.conv_cols && r === G.conv_rows ? "selected" : ""}>${c ? `${c} × ${r}` : "Off"}</option>`).join("")}</select></div></div>
+      <div id="conv-zone"></div>`;
     box.querySelectorAll("button[data-k]").forEach((b) => (b.onclick = () => {
       const k = b.dataset.k; G[k] = Math.max(-4, Math.min(4, Math.round((G[k] + +b.dataset.d) * 100) / 100));
       box.querySelector(`input[data-n="${k}"]`).value = fmt(G[k]); geoSend([k]);
     }));
     box.querySelectorAll("input[data-n]").forEach((i) => (i.onchange = () => { G[i.dataset.n] = Math.max(-4, Math.min(4, +i.value)); geoSend([i.dataset.n]); }));
+    $("conv-size").onchange = async (e) => {
+      const [c, r] = CONV_SIZES[+e.target.value];
+      await geoPatch({ conv_cols: c, conv_rows: r });
+      geo.zone = c ? Math.floor((c * r) / 2) : -1;
+      renderGeoEdit(sizeIdx);
+    };
+    renderConvZone();
     return;
   }
   box.innerHTML = `
@@ -560,6 +577,64 @@ function renderGeoEdit(sizeIdx) {
     else if (ev.key === "Escape") geoSelect(null);
   };
   drawGeo();
+}
+
+// The selected convergence zone point: a map of the points and its four shifts.
+function renderConvZone() {
+  const box = $("conv-zone"), G = geo.G, C = G.conv_cols, R = G.conv_rows;
+  if (!box) return;
+  if (!(C >= 2 && R >= 2) || !G.conv || G.conv.length !== R) { box.innerHTML = ""; return; }
+  if (geo.zone < 0 || geo.zone >= C * R) geo.zone = Math.floor((C * R) / 2);
+  const k = geo.zone, z = G.conv[Math.floor(k / C)][k % C];
+  const names = ["Red across", "Red up / down", "Blue across", "Blue up / down"];
+  box.innerHTML = `<canvas id="conv-map" class="geo" width="480" height="270" aria-label="Convergence zone points: click one to adjust it"></canvas>
+    <p class="note"><b>Row ${Math.floor(k / C) + 1}, column ${(k % C) + 1}</b> · marked with a ring in the convergence pattern</p>
+    ${names.map((n, i) => `<div class="row"><span class="name">${n}</span><div class="ctl">
+      <button class="btn ghost" data-i="${i}" data-d="-0.25">−</button><input type="number" step="0.05" min="-4" max="4" value="${fmt(z[i])}" data-zi="${i}"><button class="btn ghost" data-i="${i}" data-d="0.25">+</button></div></div>`).join("")}
+    <div class="ctl left" id="conv-resets"></div>`;
+  const send = () => { geoSend(["conv"]); drawConvMap(); };
+  box.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => {
+    const i = +b.dataset.i; z[i] = Math.max(-4, Math.min(4, Math.round((z[i] + +b.dataset.d) * 100) / 100));
+    box.querySelector(`input[data-zi="${i}"]`).value = fmt(z[i]); send();
+  }));
+  box.querySelectorAll("input[data-zi]").forEach((inp) => (inp.onchange = () => { z[+inp.dataset.zi] = Math.max(-4, Math.min(4, +inp.value)); send(); }));
+  $("conv-resets").append(resetButton("This point", () => { z.fill(0); renderConvZone(); send(); }));
+  $("conv-resets").append(resetButton("All zones", () => { G.conv.forEach((r) => r.forEach((p) => p.fill(0))); renderConvZone(); send(); }));
+  const cv = $("conv-map");
+  cv.onpointerdown = (ev) => {
+    const r = cv.getBoundingClientRect(), mx = (ev.clientX - r.left) * cv.width / r.width, my = (ev.clientY - r.top) * cv.height / r.height;
+    let best = -1, bd = 1e9;
+    for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+      const [x, y] = geoXY(cv, [i / (C - 1), j / (R - 1)]), d = Math.hypot(x - mx, y - my);
+      if (d < bd) { bd = d; best = j * C + i; }
+    }
+    geo.zone = best; selectZone(); renderConvZone();
+  };
+  selectZone();
+  drawConvMap();
+}
+function selectZone() {
+  geo.G.pattern_focus = 1000 + geo.zone;
+  geoSend(["pattern_focus"]);
+}
+function drawConvMap() {
+  const cv = $("conv-map"), G = geo.G, C = G.conv_cols, R = G.conv_rows;
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const [x0, y0] = geoXY(cv, [0, 0]), [x1, y1] = geoXY(cv, [1, 1]);
+  ctx.fillStyle = "#05070a"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.strokeStyle = css("--line"); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  const S = 16; // drawn length per pixel of convergence (exaggerated)
+  for (let j = 0; j < R; j++) for (let i = 0; i < C; i++) {
+    const [x, y] = geoXY(cv, [i / (C - 1), j / (R - 1)]), z = G.conv[j][i], sel = j * C + i === geo.zone;
+    ctx.fillStyle = sel ? css("--warn") : css("--ink3");
+    ctx.beginPath(); ctx.arc(x, y, sel ? 6 : 3.5, 0, Math.PI * 2); ctx.fill();
+    [[0, "#e5484d"], [2, "#3e8ef7"]].forEach(([o, col]) => {
+      if (!z[o] && !z[o + 1]) return;
+      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + z[o] * S, y + z[o + 1] * S); ctx.stroke(); ctx.lineWidth = 1;
+    });
+  }
 }
 
 function geoZero() {
@@ -701,6 +776,59 @@ function renderSubtitles(p) {
   p.insertAdjacentHTML("beforeend", `<p class="note">Subtitles are added after the picture is measured, so they never change the tone mapping. Text subtitles (SRT, ASS, WebVTT) and image subtitles (Blu-ray, DVD, DVB) are supported, and subtitle files next to the film (Film.en.srt, Film.en.forced.srt) are found automatically.</p>`);
 }
 
+function showUnsaved(on) {
+  $("save-btn").classList.toggle("unsaved", on);
+  $("save-btn").title = on ? "Changes not saved yet: Save keeps them after a restart" : "Keep these settings after a restart";
+  $("revert-btn").hidden = !on;
+}
+
+// ---- set-up patterns ---------------------------------------------------------------
+
+const PATTERNS = {
+  black_clipping: ["Black clipping", "Bars from 56 to 92 on black (64). Raise the display's brightness until 68 just shows, then lower it until 64 and below disappear."],
+  white_clipping: ["White clipping", "Bars from 920 to 1016 on white (940). Lower contrast until the bars above 940 stay visible, or as far as the display allows."],
+  grey_steps: ["Grey steps", "0 to 100 % in 5 % steps: each step should be distinct and neutral grey (no colour tint)."],
+  grey_ramp: ["Grey ramp", "Smooth ramp (top) and the shadows 0 to 20 % stretched out (bottom): look for bands or steps."],
+  colour_bars: ["Colour bars", "75 % bars over 100 % bars: white, yellow, cyan, green, magenta, red, blue."],
+  colour_saturation: ["Colour saturation", "Red, green, blue, cyan, magenta, yellow from 0 to 100 % saturation at 75 % level."],
+  sharpness: ["Sharpness", "Line pairs 1 to 4 pixels wide and a 1-pixel checkerboard: lines should be crisp, without halos or missing lines."],
+  framing: ["Framing", "1-pixel border at the very edge, lines at 2.5 % and 5 %, and a circle that should look round."],
+  window: ["Window", "A 10 % window at the chosen level on black (for measuring or checking light output)."],
+  full_field: ["Full field", "The whole screen at the chosen level (uniformity and colour of white)."],
+  hdr_highlights: ["HDR highlights", "Boxes from 100 to 10,000 nits, each with a slightly brighter centre: where the centre disappears, highlights are clipped. Always HDR10."],
+};
+
+function renderPatterns(p) {
+  const on = (settings.input || {}).source === "patterns";
+  const cur = (settings.input || {}).pattern;
+  p.innerHTML = `<div class="group"><h3>Set-up patterns</h3>
+      <div class="row"><div><span class="name">Show patterns</span><span class="help">Replaces the picture; patterns go through tone mapping, the 3D LUT and geometry like a film</span></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="pat-on" ${on ? "checked" : ""}><span></span></label></div></div>
+      <div class="list" id="pat-list"></div>
+    </div><div class="group" id="pat-opts"><h3>Signal</h3></div>
+    <p class="note">Patterns are drawn at the output size, one pattern pixel per output pixel. Black-bar detection and contrast recovery are off while a pattern is shown. Turning patterns off goes back to the previous input; a film that was playing must be started again.</p>`;
+  $("pat-on").onchange = (e) => {
+    if (e.target.checked) {
+      renderPatterns.prev = (settings.input || {}).source !== "patterns" ? settings.input.source : renderPatterns.prev;
+      change("input.source", "patterns");
+    } else change("input.source", renderPatterns.prev && renderPatterns.prev !== "patterns" ? renderPatterns.prev : "idle");
+  };
+  const list = $("pat-list");
+  Object.entries(PATTERNS).forEach(([k, [name, help]]) => {
+    const it = document.createElement("div");
+    it.className = "item";
+    const showing = on && k === cur;
+    it.innerHTML = `<span><b>${name}</b><br><small>${help}</small></span><button class="btn ${showing ? "" : "ghost"}">${showing ? "Showing" : "Show"}</button>`;
+    it.querySelector("button").onclick = async () => {
+      if ((settings.input || {}).source !== "patterns") renderPatterns.prev = settings.input.source;
+      try { settings = await api("settings", { method: "POST", body: { input: { source: "patterns", pattern: k } } }); renderPatterns(p); }
+      catch (e) { toast(e.message); }
+    };
+    list.append(it);
+  });
+  ["input.pattern_signal", "input.pattern_level"].forEach((k) => $("pat-opts").append(control(k)));
+}
+
 // ---- profiles & debug -----------------------------------------------------------
 
 async function refreshProfiles() {
@@ -712,7 +840,8 @@ async function refreshProfiles() {
 }
 
 async function renderProfiles(p) {
-  p.innerHTML = `<div class="group"><h3>Save current settings</h3>
+  p.innerHTML = `<div class="group" id="layers"></div><div class="group" id="backups"></div>
+    <div class="group"><h3>Save current settings</h3>
     <div class="row"><input id="pname" type="text" placeholder="e.g. Film, Game, Daytime TV"><div class="ctl"><button class="btn" id="psave">Save as profile</button></div></div>
     <p class="note">Profiles hold picture settings only; input and output choices stay as they are.</p></div>
     <div class="group"><h3>Profiles</h3><div class="list" id="plist"></div></div>`;
@@ -733,6 +862,84 @@ async function renderProfiles(p) {
     load.onclick = async () => { settings = await api(`profiles/${encodeURIComponent(n)}/load`, { method: "POST" }); toast("Loaded " + n); };
     del.onclick = async () => { await api("profiles/" + encodeURIComponent(n), { method: "DELETE" }); renderProfiles(p); };
     list.append(it);
+  });
+  renderLayers(p);
+  renderBackups(p);
+}
+
+// Readable names for the base comparison: the control's label, else its section.
+const SECTION_NAMES = { tonemap: "Tone mapping", aspect: "Picture shape", geometry: "Geometry", scaling: "Scaling",
+  interp: "Motion", display: "Display", audio: "Audio", subtitles: "Subtitles", calibration: "Calibration",
+  projector: "Projector", output: "Output", server: "Server" };
+const EXTRA_NAMES = { "geometry.red_x": "Convergence", "geometry.red_y": "Convergence", "geometry.blue_x": "Convergence",
+  "geometry.blue_y": "Convergence", "geometry.conv": "Convergence zones", "geometry.conv_cols": "Convergence zones",
+  "geometry.conv_rows": "Convergence zones", "geometry.grid": "Fine grid", "geometry.grid_cols": "Fine grid",
+  "geometry.grid_rows": "Fine grid" };
+const PRETTY = (path) => {
+  const sec = SECTION_NAMES[path.split(".")[0]] || path.split(".")[0];
+  if (EXTRA_NAMES[path]) return `${sec}: ${EXTRA_NAMES[path].toLowerCase()}`;
+  const [n] = LABELS[path] || [path.split(".").pop().replace(/_/g, " ")];
+  return `${sec}: ${n.toLowerCase()}`;
+};
+
+async function renderLayers(p) {
+  const box = $("layers");
+  if (!box) return;
+  let L;
+  try { L = await api("layers"); } catch (e) { box.innerHTML = `<p class="note">${e.message}</p>`; return; }
+  showUnsaved(L.unsaved);
+  const names = [...new Set(L.base_differs.map(PRETTY))];
+  const diffs = names.slice(0, 10).join(", ") + (names.length > 10 ? ` and ${names.length - 10} more` : "");
+  box.innerHTML = `<h3>Settings</h3>
+    <div class="row"><div><span class="name">${L.unsaved ? "Changed since the last save" : "Saved"}</span><span class="help">Changes apply at once; Save keeps them after a restart, Revert undoes them</span></div>
+      <div class="ctl"><button class="btn ghost" id="l-revert" ${L.unsaved ? "" : "disabled"}>Revert</button><button class="btn" id="l-save" ${L.unsaved ? "" : "disabled"}>Save</button></div></div>
+    <div class="row"><div><span class="name">Base settings</span><span class="help">${L.base ? (L.base_differs.length ? `Now different in: ${diffs}` : "The current settings match the base") : "A reference to come back to, e.g. right after setting up and calibrating"}</span></div>
+      <div class="ctl" id="l-base"></div></div>`;
+  $("l-revert").onclick = async () => { settings = await api("revert", { method: "POST" }); toast("Back to the saved settings"); renderLayers(p); };
+  $("l-save").onclick = async () => { await api("save", { method: "POST" }); toast("Settings saved"); renderLayers(p); };
+  const b = $("l-base");
+  if (L.base) {
+    const r = document.createElement("button");
+    r.className = "btn"; r.textContent = "Restore base"; r.disabled = !L.base_differs.length;
+    r.onclick = async () => { settings = await api("base/restore", { method: "POST" }); toast("Base settings active (Save to keep them)"); renderLayers(p); };
+    b.append(r);
+  }
+  b.append(resetButton(L.base ? "Replace base with current" : "Keep current as base", async () => {
+    await api("base", { method: "POST" }); toast("Base settings kept"); renderLayers(p);
+  }, "Click again to confirm"));
+}
+
+async function renderBackups(p) {
+  const box = $("backups");
+  if (!box) return;
+  box.innerHTML = `<h3>Backups</h3>
+    <p class="note">Saved settings, base settings and profiles. One is made each day when something changed; the newest 30 are kept. Calibration LUT files are not included.</p>
+    <div class="ctl left"><button class="btn" id="bk-now">Back up now</button><label class="btn ghost">Upload a backup…<input type="file" id="bk-file" accept=".json,application/json" hidden></label></div>
+    <div class="list" id="bk-list"></div>`;
+  $("bk-now").onclick = async () => { try { await api("backups", { method: "POST" }); toast("Backed up"); renderBackups(p); } catch (e) { toast(e.message); } };
+  $("bk-file").onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { await api("backups/import", { method: "POST", body: JSON.parse(await f.text()) }); toast("Backup uploaded"); renderBackups(p); }
+    catch (err) { toast(err.message); }
+  };
+  let list = [];
+  try { ({ backups: list } = await api("backups")); } catch (e) { $("bk-list").innerHTML = `<p class="note">${e.message}</p>`; return; }
+  if (!list.length) $("bk-list").innerHTML = `<p class="note">No backups yet.</p>`;
+  list.forEach((b) => {
+    const it = document.createElement("div");
+    it.className = "item";
+    it.innerHTML = `<span>${b.created.replace("T", " ")} <small>${(b.size / 1024).toFixed(0)} KB</small></span>
+      <a class="btn ghost" href="/api/backups/${encodeURIComponent(b.name)}" download="${b.name}.json">Download</a>`;
+    it.append(resetButton("Restore", async () => {
+      try { settings = await api(`backups/${encodeURIComponent(b.name)}/restore`, { method: "POST" }); toast("Restored (Save to keep the settings)"); renderProfiles(p); }
+      catch (e) { toast(e.message); }
+    }, "Click again to restore"));
+    const del = document.createElement("button");
+    del.className = "btn ghost"; del.textContent = "Delete";
+    del.onclick = async () => { await api("backups/" + encodeURIComponent(b.name), { method: "DELETE" }); renderBackups(p); };
+    it.append(del);
+    list.length && $("bk-list").append(it);
   });
 }
 
@@ -788,6 +995,7 @@ async function pollStatus() {
     $("k-aspect").textContent = status.aspect.ratio.toFixed(2) + ":1" + (status.aspect.subtitles ? " · subs" : "");
     $("k-synth").textContent = c.synthesized;
     $("k-late").textContent = `${c.flow_late} / ${c.dropped}`;
+    showUnsaved(!!status.unsaved);
     $("k-clock").textContent = status.clock.mode + (status.clock.mode === "live" ? ` ${status.clock.drift_ppm.toFixed(0)} ppm` : "");
     history.push({ t: performance.now() / 1000, peak: tn.frame_peak_nits, target: tn.target_peak_nits, cut: tn.scene_cut });
     while (history.length && history[history.length - 1].t - history[0].t > 20) history.shift();
@@ -803,7 +1011,7 @@ async function pollStatus() {
 
 async function pollScopes() {
   try {
-    const s = await api("scopes");
+    const s = await api(scopesQuery());
     if (s.preview) $("preview").src = s.preview.src;
     if (s.curve) drawCurve(s.curve);
     if (s.waveform) drawWaveform(s.waveform, s.curve && s.curve.target_peak_nits);
@@ -883,35 +1091,133 @@ function drawHistory() {
   line("target", css("--accent"), 2);
 }
 
+// Waveform choices, remembered in this browser.
+const wfOpt = (() => {
+  const d = { mode: "max", scale: "source", colour: false, gain: 1 };
+  try { return Object.assign(d, JSON.parse(localStorage.getItem("kestrel.waveform") || "{}")); } catch (e) { return d; }
+})();
+function saveWfOpt() { try { localStorage.setItem("kestrel.waveform", JSON.stringify(wfOpt)); } catch (e) { /* private mode */ } }
+function setupWaveformControls() {
+  const seg = $("wf-mode");
+  const sync = () => {
+    seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === wfOpt.mode));
+    $("wf-scale").value = wfOpt.scale;
+    $("wf-colour").checked = wfOpt.colour;
+    $("wf-colour").disabled = wfOpt.mode === "rgb" || wfOpt.mode === "parade";
+    $("wf-gain").value = wfOpt.gain;
+  };
+  seg.querySelectorAll("button").forEach((b) => (b.onclick = () => { wfOpt.mode = b.dataset.v; saveWfOpt(); sync(); pollScopes(); }));
+  $("wf-scale").onchange = (e) => { wfOpt.scale = e.target.value; saveWfOpt(); pollScopes(); };
+  $("wf-colour").onchange = (e) => { wfOpt.colour = e.target.checked; saveWfOpt(); pollScopes(); };
+  $("wf-gain").oninput = (e) => { wfOpt.gain = +e.target.value; saveWfOpt(); if (lastWf) drawWaveform(lastWf.wf, lastWf.target); };
+  sync();
+}
+function scopesQuery() {
+  return `scopes?waveform=${wfOpt.mode}&scale=${wfOpt.scale}&colour=${wfOpt.colour ? 1 : 0}`;
+}
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+let lastWf = null;
+
+function wfLevel(n, top) { return pq(Math.max(n, 0)) / pq(top); } // PQ-spaced axis, 0..1
+
 function drawWaveform(wf, target) {
+  lastWf = { wf, target };
   const cv = $("waveform"), ctx = setup(cv);
-  const W = cv.width - PAD.l - PAD.r, H = cv.height - PAD.t - PAD.b;
-  ctx.fillStyle = "#05070a"; ctx.fillRect(PAD.l, PAD.t, W, H);
-  const img = ctx.createImageData(wf.columns, wf.levels);
-  for (let l = 0; l < wf.levels; l++)
-    for (let c = 0; c < wf.columns; c++) {
-      const v = wf.data[l * wf.columns + c], o = ((wf.levels - 1 - l) * wf.columns + c) * 4;
-      img.data[o] = v * 0.31; img.data[o + 1] = v * 0.76; img.data[o + 2] = v * 0.69; img.data[o + 3] = v ? 255 : 0;
+  const P = { l: 52, r: 56, t: 26, b: 12 };
+  const W = cv.width - P.l - P.r, H = cv.height - P.t - P.b;
+  const C = wf.columns, L = wf.levels, top = wf.top_nits, gain = wfOpt.gain;
+  // Densities lifted (gamma 0.6) so a few pixels still show; the slider scales them.
+  const lift = new Float32Array(256).map((_, i) => Math.pow(i / 255, 0.6) * 255);
+  const tr = wf.traces.map((t) => b64(t).map((v) => lift[v])), col = wf.colour ? b64(wf.colour) : null;
+  const parade = wf.mode === "parade";
+  const iw = parade ? C * 3 : C;
+  ctx.fillStyle = "#05070a"; ctx.fillRect(P.l, P.t, W, H);
+  const img = ctx.createImageData(iw, L);
+  const put = (x, l, r, g, b) => {
+    const o = ((L - 1 - l) * iw + x) * 4;
+    img.data[o] = Math.min(255, img.data[o] + r); img.data[o + 1] = Math.min(255, img.data[o + 1] + g);
+    img.data[o + 2] = Math.min(255, img.data[o + 2] + b); img.data[o + 3] = 255;
+  };
+  const RGB = [[235, 72, 60], [95, 235, 95], [70, 110, 245]];
+  for (let l = 0; l < L; l++)
+    for (let c = 0; c < C; c++) {
+      const i = l * C + c;
+      if (wf.mode === "rgb") {
+        // Additive: where traces meet they mix to yellow, cyan, magenta, white.
+        const v = tr.map((t) => Math.min(255, t[i] * gain));
+        if (v[0] || v[1] || v[2]) put(c, l, v[0], v[1], v[2]);
+      } else if (parade) {
+        tr.forEach((t, k) => { const v = Math.min(1, t[i] * gain / 255); if (v) put(k * C + c, l, RGB[k][0] * v, RGB[k][1] * v, RGB[k][2] * v); });
+      } else {
+        const v = Math.min(1, tr[0][i] * gain / 255);
+        if (!v) continue;
+        if (col) put(c, l, col[i * 3] * v, col[i * 3 + 1] * v, col[i * 3 + 2] * v);
+        else put(c, l, 255 * 0.42 * v + 40 * v, 255 * 0.8 * v, 255 * 0.74 * v);
+      }
     }
   const tmp = document.createElement("canvas");
-  tmp.width = wf.columns; tmp.height = wf.levels;
+  tmp.width = iw; tmp.height = L;
   tmp.getContext("2d").putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(tmp, PAD.l, PAD.t, W, H);
-  ctx.fillStyle = css("--ink3"); ctx.strokeStyle = css("--line");
-  NIT_TICKS.forEach((v) => { const y = PAD.t + H - pq(v) * H; ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(PAD.l + W, y); ctx.stroke(); ctx.fillText(nits(v), 4, y + 4); });
-  if (target) {
-    ctx.strokeStyle = css("--warn"); ctx.setLineDash([4, 4]);
-    const y = PAD.t + H - pq(target) * H;
-    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(PAD.l + W, y); ctx.stroke(); ctx.setLineDash([]);
+  ctx.drawImage(tmp, P.l, P.t, W, H);
+
+  // Axis: nits on the right; on the display scale, % of the display's peak on the left.
+  const Y = (n) => P.t + H - wfLevel(n, top) * H;
+  ctx.font = "17px system-ui"; ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.fillStyle = css("--ink3");
+  const ticks = [0.1, 1, 10, 100, 1000, 10000].filter((v) => v < top * 0.97);
+  ticks.forEach((v) => { const y = Y(v); ctx.beginPath(); ctx.moveTo(P.l, y); ctx.lineTo(P.l + W, y); ctx.stroke(); ctx.fillText(nits(v), P.l + W + 6, y + 4); });
+  if (wf.scale === "display") {
+    [50, 25, 10, 1].forEach((pc) => { const y = Y(top * pc / 100); ctx.fillText(pc + "%", 6, y + 4); });
+    ctx.strokeStyle = css("--warn"); ctx.beginPath(); ctx.moveTo(P.l, P.t + 0.5); ctx.lineTo(P.l + W, P.t + 0.5); ctx.stroke();
+    ctx.fillStyle = css("--warn");
+    ctx.fillText("100% · clip", P.l, P.t - 5);
+    const t = nits(top) + " nits"; ctx.fillText(t, P.l + W - ctx.measureText(t).width, P.t - 5);
+  } else {
+    ctx.fillText("source", P.l, P.t - 5);
+    const t = "10k nits"; ctx.fillText(t, P.l + W - ctx.measureText(t).width, P.t - 5);
+    if (target) {
+      ctx.strokeStyle = css("--warn"); ctx.setLineDash([4, 4]);
+      const y = Y(target); ctx.beginPath(); ctx.moveTo(P.l, y); ctx.lineTo(P.l + W, y); ctx.stroke(); ctx.setLineDash([]);
+    }
   }
+  if (parade) {
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    [1, 2].forEach((k) => { const x = P.l + W * k / 3; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + H); ctx.stroke(); });
+  }
+  // Markers: pixels at the top (clipped) and at black, per column.
+  const per = Math.max(1, wf.pixels_per_column || 1);
+  const mark = (arr, y, color) => {
+    ctx.fillStyle = color;
+    const n = parade ? 3 : 1;
+    for (let k = 0; k < n; k++)
+      arr.forEach((v, c) => {
+        if (!v) return;
+        const x = P.l + (k * C + c) * W / (C * n), a = Math.min(1, 0.25 + Math.sqrt(v / per));
+        ctx.globalAlpha = a; ctx.fillRect(x, y, Math.max(1, W / (C * n)), 3);
+      });
+    ctx.globalAlpha = 1;
+  };
+  mark(wf.clipped, P.t - 1, "#e14bc8");
+  mark(wf.black, P.t + H - 2, "#5b8def");
+
+  const L1 = { max: [["#5fd0c0", "brightest of red, green, blue"]], luma: [["#5fd0c0", "luminance"]],
+    rgb: [["#eb483c", "red"], ["#5feb5f", "green"], ["#466ef5", "blue"]], parade: [["#eb483c", "red"], ["#5feb5f", "green"], ["#466ef5", "blue"]] }[wf.mode];
+  const items = L1.map(([c, t]) => `<span><i style="background:${col ? "linear-gradient(90deg,#e5484d,#5feb5f,#466ef5)" : c}"></i>${col ? t + ", in the picture's colours" : t}</span>`);
+  if (wf.mode === "rgb") items.push(`<span>overlaps add up: yellow, cyan, white</span>`);
+  items.push(`<span><i style="background:#e14bc8"></i>${wf.scale === "display" ? "clipped on the display" : "at 10,000 nits"}</span>`, `<span><i style="background:#5b8def"></i>black (zero)</span>`);
+  $("wf-legend").innerHTML = items.join("");
 }
 
 // ---- start ----------------------------------------------------------------------
 
 async function start() {
   renderTabs();
-  $("save-btn").onclick = () => api("save", { method: "POST" }).then(() => toast("Settings saved")).catch((e) => toast(e.message));
+  setupWaveformControls();
+  $("save-btn").onclick = () => api("save", { method: "POST" }).then(() => { toast("Settings saved"); showUnsaved(false); }).catch((e) => toast(e.message));
+  $("revert-btn").onclick = async () => {
+    try { settings = await api("revert", { method: "POST" }); showUnsaved(false); toast("Back to the saved settings"); renderPanel(); }
+    catch (e) { toast(e.message); }
+  };
   $("profile-select").onchange = async (e) => {
     if (!e.target.value) return;
     settings = await api(`profiles/${encodeURIComponent(e.target.value)}/load`, { method: "POST" });

@@ -12,6 +12,7 @@
 
 #include "analysis/bars.hpp"
 #include "analysis/peak_tracker.hpp"
+#include "analysis/waveform.hpp"
 #include "control/pattern_gen.hpp"
 #include "control/projector.hpp"
 #include "osd/menu.hpp"
@@ -100,13 +101,15 @@ private:
     WorkingFrame take_working();
     bool open_source();
     nlohmann::json status_json();
-    nlohmann::json scopes_json(int preview_w);
+    nlohmann::json scopes_json(int preview_w, const WaveformParams &wf);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                      const char *fallback);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
 
     Settings settings_;            // applied (render thread)
     Settings pending_;             // latest from control
+    Settings saved_;               // as in the config file (under settings_m_)
+    bool unsaved_locked() const;   // pending_ differs from saved_ (hold settings_m_)
     std::atomic<uint64_t> settings_version_{1};
     uint64_t applied_version_ = 0;
     std::mutex settings_m_;

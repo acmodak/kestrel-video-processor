@@ -125,6 +125,66 @@ for kind in pattern picture; do
 done
 
 # ---------------------------------------------------------------------------
+say "Set-up patterns and zone convergence"
+# y4m_rgb FILE : the last frame as an RGB array (BT.709 limited range), for the checks below.
+cat >"$WORK/y4m.py" <<'PYEOF'
+# Plain Python (no numpy on the CI runner): reads one pixel of the last
+# frame of a 4:4:4 10-bit y4m as RGB (BT.709, limited range, 0..1).
+import struct
+class Frame:
+    def __init__(self, path):
+        d = open(path, "rb").read()
+        head = d[:d.index(b"\n")].split()
+        self.w = int([h for h in head if h[:1] == b"W"][0][1:]); self.h = int([h for h in head if h[:1] == b"H"][0][1:])
+        self.d, self.s = d, d.rindex(b"FRAME\n") + 6
+    def code(self, plane, x, y):
+        o = self.s + 2 * (plane * self.w * self.h + y * self.w + x)
+        return struct.unpack_from("<H", self.d, o)[0]
+    def rgb(self, x, y):
+        Y, u, v = (self.code(0, x, y) - 64) / 876, (self.code(1, x, y) - 512) / 896, (self.code(2, x, y) - 512) / 896
+        return (Y + 1.5748 * v, Y - 0.1873 * u - 0.4681 * v, Y + 1.8556 * u)
+PYEOF
+PB='"display":{"width":640,"height":360,"output":"sdr_bt709"}'
+if run pat_steps -i patterns:grey_steps -o "y4m:$WORK/steps.y4m" -n 2 -s "{$PB}" &&
+   run pat_black -i patterns:black_clipping -o "y4m:$WORK/black.y4m" -n 2 -s "{$PB}"; then
+    if python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+g = Frame(sys.argv[1] + "/steps.y4m")
+cols = [g.rgb(int(640 * (i + 0.5) / 21), 100)[1] for i in range(21)]
+assert all(b > a for a, b in zip(cols, cols[1:])), ("grey steps not rising", cols)
+assert cols[0] < 0.01 and cols[-1] > 0.98, cols
+b = Frame(sys.argv[1] + "/black.y4m")
+bw = 640 / 15.5
+bar = lambda i: b.rgb(int(bw * (1 + 1.5 * i)), 180)[1]
+bg = b.rgb(3, 180)[1]
+assert abs(bar(0) - bg) < 0.002 and abs(bar(2) - bg) < 0.002, ("below-black bars must vanish", bar(0), bar(2), bg)
+assert bar(4) > bg + 0.005, ("bar 72 must show", bar(4), bg)
+print("grey steps rise 0..100 %; black clipping bars <= 64 vanish, 72 shows")
+PYEOF
+    then pass "set-up patterns"; else fail "set-up patterns"; fi
+fi
+# Red moved 2 px right at the centre zone point only: the centre line splits
+# there, and the edge of the screen (another zone point) stays converged.
+CONV='"geometry":{"enabled":true,"conv_cols":3,"conv_rows":3,"conv":[[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[[0,0,0,0],[2,0,0,0],[0,0,0,0]],[[0,0,0,0],[0,0,0,0],[0,0,0,0]]]}'
+if run conv -i patterns:framing -o "y4m:$WORK/conv.y4m" -n 2 -s "{$PB,$CONV}"; then
+    if python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+f = Frame(sys.argv[1] + "/conv.y4m")
+def centroid(row, ch, x0, x1):
+    v = [max(f.rgb(x, row)[ch], 0.0) for x in range(x0, x1)]
+    return sum(a * x for a, x in zip(v, range(x0, x1))) / sum(v)
+d_mid = centroid(170, 0, 300, 340) - centroid(170, 1, 300, 340)   # centre line near the centre point
+d_edge = centroid(5, 0, 300, 340) - centroid(5, 1, 300, 340)      # centre line at the top edge
+assert 1.4 < d_mid < 2.4, ("red not shifted at the centre", d_mid)
+assert abs(d_edge) < 0.3, ("red shifted at the top edge", d_edge)
+print(f"red shift: {d_mid:.2f} px at the centre zone, {d_edge:.2f} px at the top edge")
+PYEOF
+    then pass "zone convergence"; else fail "zone convergence"; fi
+fi
+
+# ---------------------------------------------------------------------------
 say "Subtitles: embedded text track, sidecar file, language choice"
 # Fonts differ between machines, so this compares a frame with and without
 # subtitles instead of against a stored picture: the top half must be the
@@ -273,7 +333,13 @@ assert s.get("ok") and "tonemap" in s["settings"], s
 r = ask({"cmd": "set_settings", "patch": {"tonemap": {"brightness": 0.5}}})
 s = ask({"cmd": "get_settings"})
 assert r.get("ok") and s["settings"]["tonemap"]["brightness"] == 0.5, ("set_settings did not apply", r, s)
-print("status, get_settings and set_settings ok")
+assert s["unsaved"] and ask({"cmd": "status"})["status"]["unsaved"], "change not reported as unsaved"
+ask({"cmd": "set_settings", "patch": {"geometry": {"pattern": "grid"}}})
+r = ask({"cmd": "revert"})
+assert r["settings"]["tonemap"]["brightness"] != 0.5 and not r["unsaved"], ("revert", r)
+assert r["settings"]["geometry"]["pattern"] == "grid", "revert must leave a live pattern alone"
+assert ask({"cmd": "get_saved"})["settings"]["geometry"]["pattern"] == "off"
+print("status, get_settings, set_settings, unsaved and revert ok")
 EOF
 then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/sock.log"; fi
 kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true

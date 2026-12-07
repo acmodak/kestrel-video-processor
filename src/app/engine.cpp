@@ -56,7 +56,15 @@ bool write_pfm(const std::string &path, int w, int h, const std::vector<float> &
 
 } // namespace
 
-Engine::Engine(const Settings &s, EngineOptions o) : settings_(s), pending_(s), opt_(std::move(o)) {}
+Engine::Engine(const Settings &s, EngineOptions o) : settings_(s), pending_(s), opt_(std::move(o))
+{
+    // What is in the config file now (command-line overrides are not saved).
+    Settings file;
+    saved_ = !opt_.config_path.empty() && load_settings(opt_.config_path, file) ? persistable(file) : persistable(s);
+}
+
+// Changes since the last save (live-only choices such as patterns do not count).
+bool Engine::unsaved_locked() const { return json(persistable(pending_)) != json(saved_); }
 
 Engine::~Engine()
 {
@@ -124,6 +132,9 @@ bool Engine::open_source()
         KLOGE("engine", "built without the DeckLink SDK: no capture");
         return false;
 #endif
+    } else if (in.source == "patterns") {
+        source_ = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
+                                            in.pattern_signal == "hdr10", in.pattern_level);
     } else {
         source_ = make_testpattern_source(1920, 1080, 24000.0 / 1001.0, 0);
     }
@@ -302,6 +313,12 @@ void Engine::apply_settings_if_changed()
             settings_.geometry.enabled = false;
             if (settings_.aspect.mode == "nls") settings_.aspect.mode = "fit";
         }
+        // Set-up patterns fill the frame and must stay exact: no bar detection
+        // (a black background is not a letterbox) and no detail enhancement.
+        if (settings_.input.source == "patterns") {
+            settings_.aspect.auto_detect = false;
+            settings_.tonemap.contrast_recovery = 0.0f;
+        }
         // A new film: its tracks are chosen afresh.
         if (pending_.input.path != open_input_.path || pending_.input.source != open_input_.source) {
             pending_.audio.track = settings_.audio.track = -1;
@@ -339,6 +356,11 @@ void Engine::apply_settings_if_changed()
     {
         const auto &a = settings_.input, &b = open_input_;
         if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device))
+            reopen_ = true;
+        // Set-up patterns are drawn at the output size for one signal.
+        if (source_ && a.source == "patterns" &&
+            (a.pattern != b.pattern || a.pattern_signal != b.pattern_signal || a.pattern_level != b.pattern_level ||
+             src_info_.width != settings_.display.width || src_info_.height != settings_.display.height))
             reopen_ = true;
     }
     pipeline_->configure(settings_);
@@ -1339,7 +1361,23 @@ json Engine::status_json()
 }
 
 // Data for the UI's graphs: tone curve, waveform and a small preview picture.
-json Engine::scopes_json(int pw)
+static std::string base64(const std::vector<uint8_t> &d)
+{
+    static const char *T = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string o;
+    o.reserve((d.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < d.size(); i += 3) {
+        uint32_t v = uint32_t(d[i]) << 16 | (i + 1 < d.size() ? uint32_t(d[i + 1]) << 8 : 0) |
+                     (i + 2 < d.size() ? d[i + 2] : 0);
+        o += T[v >> 18 & 63];
+        o += T[v >> 12 & 63];
+        o += i + 1 < d.size() ? T[v >> 6 & 63] : '=';
+        o += i + 2 < d.size() ? T[v & 63] : '=';
+    }
+    return o;
+}
+
+json Engine::scopes_json(int pw, const WaveformParams &wfp)
 {
     AnalysisImage img;
     ToneDecision tone;
@@ -1367,22 +1405,32 @@ json Engine::scopes_json(int pw)
     if (img.width <= 0)
         return out;
 
-    // Waveform: per column, how many pixels sit at each PQ level (max of R,G,B).
-    const int WC = 128, WL = 64;
-    std::vector<uint32_t> wf(size_t(WC) * WL, 0);
-    for (int y = 0; y < img.height; y++)
-        for (int x = 0; x < img.width; x++) {
-            const float *p = img.px(x, y);
-            float m = std::clamp(std::max({p[0], p[1], p[2]}), 0.0f, 1.0f);
-            int c = x * WC / img.width, l = std::min(int(m * WL), WL - 1);
-            wf[size_t(l) * WC + c]++;
+    // Waveform scope (analysis/waveform.hpp), sent as base64 bytes.
+    {
+        WaveformParams wp = wfp;
+        wp.display_peak_nits = s.display.peak_nits;
+        if (wp.scale == "display") {
+            // The same curve the tone-curve graph shows, sampled once.
+            std::vector<float> xs(256);
+            for (int i = 0; i < 256; i++)
+                xs[i] = nits_from_pq(i / 255.0f);
+            auto ys = Pipeline::sample_curve(s, target, xs);
+            wp.tone = [ys](float n) {
+                float f = pq_from_nits(n) * 255.0f;
+                int i = std::clamp(int(f), 0, 254);
+                return ys[i] + (ys[i + 1] - ys[i]) * (f - i);
+            };
         }
-    uint32_t mx = 1;
-    for (auto v : wf) mx = std::max(mx, v);
-    std::vector<int> wf8(wf.size());
-    for (size_t i = 0; i < wf.size(); i++)
-        wf8[i] = wf[i] ? std::max(1, int(std::lround(255.0 * std::sqrt(double(wf[i]) / mx)))) : 0;
-    out["waveform"] = {{"columns", WC}, {"levels", WL}, {"pq", true}, {"data", wf8}};
+        Waveform w = compute_waveform(img, wp);
+        json traces = json::array();
+        for (auto &t : w.traces)
+            traces.push_back(base64(t));
+        out["waveform"] = {{"columns", w.columns}, {"levels", w.levels}, {"mode", w.mode}, {"scale", w.scale},
+                           {"top_nits", w.top_nits}, {"traces", traces}, {"clipped", w.clipped},
+                           {"black", w.black}, {"pixels_per_column", img.height * img.width / w.columns}};
+        if (!w.colour.empty())
+            out["waveform"]["colour"] = base64(w.colour);
+    }
 
     // Preview: PQ -> nits -> a simple display rendering for the browser (sRGB).
     const int ph = std::max(2, pw * img.height / img.width);
@@ -1412,14 +1460,44 @@ json Engine::scopes_json(int pw)
 json Engine::handle(const json &req)
 {
     const std::string cmd = req.value("cmd", "");
-    if (cmd == "status")
-        return {{"ok", true}, {"status", status_json()}};
+    if (cmd == "status") {
+        json st = status_json();
+        std::lock_guard<std::mutex> lk(settings_m_);
+        st["unsaved"] = unsaved_locked();
+        return {{"ok", true}, {"status", st}};
+    }
     if (cmd == "get_settings") {
         std::lock_guard<std::mutex> lk(settings_m_);
-        return {{"ok", true}, {"settings", pending_}};
+        return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};
     }
-    if (cmd == "scopes")
-        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384));
+    if (cmd == "get_saved") {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        return {{"ok", true}, {"settings", saved_}};
+    }
+    if (cmd == "revert") {
+        // Back to the saved settings. Live-only choices (an alignment or
+        // calibration pattern on screen, the film's tracks) stay as they are.
+        std::lock_guard<std::mutex> lk(settings_m_);
+        Settings back = saved_;
+        back.geometry.pattern = pending_.geometry.pattern;
+        back.geometry.pattern_focus = pending_.geometry.pattern_focus;
+        back.calibration.generator = pending_.calibration.generator;
+        back.audio.track = pending_.audio.track;
+        back.subtitles.track = pending_.subtitles.track;
+        pending_ = back;
+        pending_.sanitize();
+        settings_version_++;
+        return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};
+    }
+    if (cmd == "scopes") {
+        WaveformParams wp;
+        wp.mode = req.value("waveform", std::string("max"));
+        wp.scale = req.value("scale", std::string("source"));
+        wp.colour = req.value("colour", false);
+        wp.columns = std::clamp(req.value("columns", 192), 32, 384);
+        wp.levels = std::clamp(req.value("levels", 128), 32, 256);
+        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384), wp);
+    }
     if (cmd == "schema")
         return {{"ok", true}, {"schema", settings_schema()}};
     if (cmd == "set_settings") {
@@ -1435,6 +1513,7 @@ json Engine::handle(const json &req)
         std::lock_guard<std::mutex> lk(settings_m_);
         if (opt_.config_path.empty() || !save_settings(opt_.config_path, pending_, &err))
             return {{"ok", false}, {"error", err.empty() ? "no config path" : err}};
+        saved_ = persistable(pending_);
         return {{"ok", true}};
     }
     if (cmd == "timings") {

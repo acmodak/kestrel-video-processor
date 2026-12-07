@@ -3,10 +3,22 @@
 
     GET  /api/status            live state (signal, counters, tone, aspect, timings)
     GET  /api/scopes            tone curve, waveform, preview (PNG data URL)
+                                ?waveform=max|luma|rgb|parade &scale=source|display &colour=1
     GET  /api/settings          current settings
     POST /api/settings          JSON patch, applied live
     GET  /api/schema            ranges and choices for every setting
     POST /api/save              write settings to the engine's config file
+    POST /api/revert            back to the saved settings (undo unsaved changes)
+    GET  /api/layers            {"unsaved", "base", "base_differs": [paths]}
+    POST /api/base              keep the current settings as the base
+    POST /api/base/restore      make the base settings active (Save keeps them)
+    DELETE /api/base
+    GET  /api/backups           list (newest first)
+    POST /api/backups           back up now
+    GET  /api/backups/<name>    download one (JSON)
+    POST /api/backups/import    upload one (JSON body), e.g. from another box
+    POST /api/backups/<name>/restore   base and profiles back; settings made active
+    DELETE /api/backups/<name>
     GET  /api/profiles          list
     POST /api/profiles/<name>   save current settings as <name>
     POST /api/profiles/<name>/load
@@ -25,24 +37,44 @@ import base64
 import json
 import mimetypes
 import os
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
+from . import backups as bk
 from .engine_client import EngineClient, EngineError
 from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
 from .profiles import Profiles
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
+WAVEFORMS = {"max", "luma", "rgb", "parade"}
+SCALES = {"source", "display"}
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
 class Api:
-    def __init__(self, engine, profiles, luts=None):
+    def __init__(self, engine, profiles, luts=None, store=None):
         self.engine = engine
         self.profiles = profiles
         self.luts = luts
+        self.store = store
+
+    def backup_if_due(self):
+        """Daily backup of the saved settings (skipped when nothing changed)."""
+        if self.store and self.store.due():
+            return self.store.backup(self._engine("get_saved")["settings"])
+        return None
+
+    def _layers(self):
+        r = self._engine("get_settings")
+        out = {"unsaved": bool(r.get("unsaved")), "base": False, "base_differs": []}
+        if self.store and self.store.has_base():
+            out["base"] = True
+            out["base_differs"] = bk.diff(bk.for_restore(r["settings"]), bk.for_restore(self.store.base()))
+        return out
 
     def _engine(self, cmd, **args):
         r = self.engine.call(cmd, **args)
@@ -50,7 +82,8 @@ class Api:
             raise ValueError(r.get("error", "engine error"))
         return r
 
-    def handle(self, method, path, body):
+    def handle(self, method, path, body, query=None):
+        query = query or {}
         parts = [unquote(p) for p in path.strip("/").split("/")[1:]]  # drop "api"
         if not parts:
             return 404, {"error": "not found"}
@@ -58,7 +91,10 @@ class Api:
         if method == "GET" and head == "status":
             return 200, self._engine("status")["status"]
         if method == "GET" and head == "scopes":
-            r = self._engine("scopes", preview_width=320)
+            wf = query.get("waveform", ["max"])[0]
+            sc = query.get("scale", ["source"])[0]
+            r = self._engine("scopes", preview_width=320, waveform=wf if wf in WAVEFORMS else "max",
+                             scale=sc if sc in SCALES else "source", colour=query.get("colour", ["0"])[0] == "1")
             p = r.pop("preview", None)
             r.pop("ok", None)
             if p:
@@ -78,6 +114,38 @@ class Api:
         if method == "POST" and head == "save":
             self._engine("save")
             return 200, {"saved": True}
+        if method == "POST" and head == "revert":
+            return 200, self._engine("revert")["settings"]
+        if method == "GET" and head == "layers":
+            return 200, self._layers()
+        if head == "base" and self.store:
+            if len(parts) == 1 and method == "POST":
+                self.store.set_base(self._engine("get_settings")["settings"])
+                return 200, self._layers()
+            if len(parts) == 2 and parts[1] == "restore" and method == "POST":
+                base = self.store.base()
+                if base is None:
+                    return 404, {"error": "no base settings yet"}
+                return 200, self._engine("set_settings", patch=bk.for_restore(base))["settings"]
+            if len(parts) == 1 and method == "DELETE":
+                self.store.clear_base()
+                return 200, self._layers()
+        if head == "backups" and self.store:
+            if len(parts) == 1 and method == "GET":
+                return 200, {"backups": self.store.list()}
+            if len(parts) == 1 and method == "POST":
+                name = self.store.backup(self._engine("get_saved")["settings"], force=True)
+                return 200, {"backup": name}
+            if len(parts) == 2 and parts[1] == "import" and method == "POST":
+                return 200, {"backup": self.store.import_bundle(body)}
+            if len(parts) == 2 and method == "GET":
+                return 200, self.store.read(parts[1])
+            if len(parts) == 3 and parts[2] == "restore" and method == "POST":
+                patch = self.store.restore(parts[1])
+                return 200, self._engine("set_settings", patch=patch)["settings"]
+            if len(parts) == 2 and method == "DELETE":
+                self.store.delete(parts[1])
+                return 200, {"deleted": parts[1]}
         if head == "profiles":
             if len(parts) == 1 and method == "GET":
                 return 200, {"profiles": self.profiles.list()}
@@ -153,7 +221,8 @@ def make_handler(api):
                     except ValueError:
                         return self._send(400, {"error": "invalid JSON"})
             try:
-                code, out = api.handle(method, urlparse(self.path).path, body)
+                u = urlparse(self.path)
+                code, out = api.handle(method, u.path, body, parse_qs(u.query))
             except EngineError as e:
                 code, out = 503, {"error": str(e)}
             except (ValueError, OSError) as e:
@@ -189,8 +258,22 @@ def make_handler(api):
     return Handler
 
 
-def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts"):
-    api = Api(EngineClient(socket_path), Profiles(profiles_dir), Luts(luts_dir))
+def _daily_backups(api, every_s=3600):
+    while True:
+        try:
+            name = api.backup_if_due()
+            if name:
+                print(f"kestrel-ui: backup {name}", flush=True)
+        except (EngineError, ValueError, OSError) as e:
+            print(f"kestrel-ui: backup skipped: {e}", flush=True)
+        time.sleep(every_s)
+
+
+def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts",
+          state_dir="/var/lib/kestrel"):
+    profiles = Profiles(profiles_dir)
+    api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles))
+    threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     print(f"kestrel-ui on http://{bind}:{port}/ (engine: {socket_path})", flush=True)
     try:

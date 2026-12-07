@@ -20,6 +20,14 @@ WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output)
     w.focus = g.pattern_focus;
     w.grid_cols = g.enabled ? g.grid_cols : 0;
     w.grid_rows = g.enabled ? g.grid_rows : 0;
+    // Zone points are kept for the pattern (to mark the selected one) even
+    // when correction is off; their shifts only apply when it is on.
+    w.conv_cols = g.conv_cols;
+    w.conv_rows = g.conv_rows;
+    if (g.enabled)
+        w.conv = g.conv;
+    else
+        w.conv.assign(g.conv.size(), 0.0f);
     // Pattern white: about 200 nits on an HDR10 output (PQ 0.58), near full
     // white on SDR, so thin lines are easy to see without glare.
     w.white = hdr_output ? 0.58f : 0.9f;
@@ -29,6 +37,7 @@ WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output)
 WarpPass::~WarpPass()
 {
     pl_tex_destroy(ctx_.gpu(), &map_);
+    pl_tex_destroy(ctx_.gpu(), &conv_);
     pl_tex_destroy(ctx_.gpu(), &sub_);
     pl_tex_destroy(ctx_.gpu(), &osd_);
 }
@@ -63,6 +72,24 @@ void WarpPass::set_map(const WarpMap &m, const WarpParams &wp)
     gw_ = m.grid_w;
     gh_ = m.grid_h;
     tex_upload(ctx_.gpu(), map_, m.uv.data());
+
+    // Zone convergence points (a 1 x 1 zero stand-in when there are none).
+    const bool zones = wp.conv_cols >= 2 && wp.conv_rows >= 2 && wp.conv.size() == size_t(wp.conv_cols) * wp.conv_rows * 4;
+    std::vector<float> want = zones ? wp.conv : std::vector<float>(4, 0.0f);
+    const int cw = zones ? wp.conv_cols : 1, ch = zones ? wp.conv_rows : 1;
+    conv_any_ = false;
+    for (float f : want)
+        conv_any_ = conv_any_ || f != 0.0f;
+    if (!conv_ || want != conv_up_ || conv_->params.w != cw || conv_->params.h != ch) {
+        pl_fmt f = pl_find_named_fmt(ctx_.gpu(), "rgba32f");
+        if (!f || !tex_ensure(ctx_.gpu(), &conv_, tex_desc(cw, ch, f, false, false, true)) ||
+            !tex_upload(ctx_.gpu(), conv_, want.data())) {
+            KLOGE("warp", "cannot upload the convergence zones");
+            conv_any_ = false;
+            return;
+        }
+        conv_up_ = want;
+    }
 }
 
 static const char *kWarpHeader = R"(
@@ -107,6 +134,20 @@ vec2 map_at(vec2 o) {
 
 bool in_rect(vec2 p, vec4 r) { return p.x >= r.x && p.y >= r.y && p.x < r.z && p.y < r.w; }
 
+// Zone convergence at output position o: {red dx, red dy, blue dx, blue dy},
+// bilinear between the zone points (which span the whole output).
+vec4 conv_at(vec2 o) {
+    if (conv_cols < 2 || conv_rows < 2)
+        return vec4(0.0);
+    vec2 n = vec2(conv_cols - 1, conv_rows - 1);
+    vec2 g = clamp(o / out_size, 0.0, 1.0) * n;
+    ivec2 i0 = min(ivec2(floor(g)), ivec2(n) - 1);
+    vec2 f = g - vec2(i0);
+    vec4 a = texelFetch(conv_tex, i0, 0), b = texelFetch(conv_tex, i0 + ivec2(1, 0), 0);
+    vec4 c = texelFetch(conv_tex, i0 + ivec2(0, 1), 0), d = texelFetch(conv_tex, i0 + ivec2(1, 1), 0);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 // ---- alignment patterns (drawn in intermediate pixels, then warped) ----
 float aaline(float d, float w) { return clamp(0.5 * w + 0.5 - abs(d), 0.0, 1.0); }
 float gridlines(vec2 P, float sp, vec2 origin, float w) {
@@ -125,8 +166,16 @@ vec3 pattern(vec2 q) {
         return vec3(0.0);
     vec2 S = src_size, P = q * S, C = 0.5 * S;
     float W = pattern_white;
-    if (pattern_mode == 3) // convergence: 1-pixel white crosshatch
-        return vec3(gridlines(P, 64.0, C, 1.0) * W);
+    if (pattern_mode == 3) { // convergence: 1-pixel white crosshatch
+        vec3 col = vec3(gridlines(P, 64.0, C, 1.0) * W);
+        // The zone point being adjusted.
+        if (focus >= 1000 && conv_cols >= 2 && conv_rows >= 2) {
+            int k = focus - 1000;
+            vec2 fp = vec2(k % conv_cols, k / conv_cols) / vec2(conv_cols - 1, conv_rows - 1);
+            col = mix(col, vec3(1.0, 0.82, 0.2) * W, ring(P, fp * S, 44.0, 5.0));
+        }
+        return col;
+    }
 
     float dim = pattern_mode == 2 ? 0.18 : 0.35;
     float minor = gridlines(P, S.y / 16.0, C, 1.0) * dim;
@@ -232,10 +281,12 @@ static const char *kWarpBody = R"(
     vec2 opx = vec2(gl_GlobalInvocationID.xy) + vec2(0.5);
     vec3 c;
     if (conv_on != 0) {
-        // Each colour is drawn shifted by its convergence offset.
-        c.r = shade(opx - red_px).r;
+        // Each colour is drawn shifted by its convergence offset: the whole-
+        // picture shift plus the zone shift at this point of the screen.
+        vec4 z = conv_at(opx);
+        c.r = shade(opx - red_px - z.xy).r;
         c.g = shade(opx).g;
-        c.b = shade(opx - blue_px).b;
+        c.b = shade(opx - blue_px - z.zw).b;
     } else {
         c = shade(opx);
     }
@@ -259,9 +310,14 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         masks[i][2] = p.masks[i].x1;
         masks[i][3] = p.masks[i].y1;
     }
-    int conv_on = (wp_.red_px[0] != 0 || wp_.red_px[1] != 0 || wp_.blue_px[0] != 0 || wp_.blue_px[1] != 0);
+    int conv_on = (wp_.red_px[0] != 0 || wp_.red_px[1] != 0 || wp_.blue_px[0] != 0 || wp_.blue_px[1] != 0) ||
+                  conv_any_;
+    int conv_cols = conv_ && conv_->params.w >= 2 ? wp_.conv_cols : 0;
+    int conv_rows = conv_ && conv_->params.h >= 2 ? wp_.conv_rows : 0;
+    if (!conv_)
+        return false;
 
-    pl_shader_desc descs[4] = {};
+    pl_shader_desc descs[5] = {};
     descs[0].desc = {.name = "src_tex", .type = PL_DESC_SAMPLED_TEX};
     descs[0].binding = {.object = src, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_NEAREST};
@@ -277,6 +333,9 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         if (f && tex_ensure(ctx_.gpu(), t, tex_desc(1, 1, f, false, false, true)))
             tex_upload(ctx_.gpu(), *t, zero);
     }
+    descs[4].desc = {.name = "conv_tex", .type = PL_DESC_SAMPLED_TEX};
+    descs[4].binding = {.object = conv_, .address_mode = PL_TEX_ADDRESS_CLAMP,
+                        .sample_mode = PL_TEX_SAMPLE_NEAREST};
     descs[3].desc = {.name = "osd_tex", .type = PL_DESC_SAMPLED_TEX};
     descs[3].binding = {.object = osd_, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_LINEAR};
@@ -302,6 +361,8 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         {.var = pl_var_vec2("red_px"), .data = wp_.red_px},
         {.var = pl_var_vec2("blue_px"), .data = wp_.blue_px},
         {.var = pl_var_int("conv_on"), .data = &conv_on},
+        {.var = pl_var_int("conv_cols"), .data = &conv_cols},
+        {.var = pl_var_int("conv_rows"), .data = &conv_rows},
         {.var = pl_var_int("pattern_mode"), .data = &wp_.pattern},
         {.var = pl_var_int("focus"), .data = &wp_.focus},
         {.var = pl_var_int("grid_cols"), .data = &wp_.grid_cols},
@@ -326,7 +387,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
     cs.input = PL_SHADER_SIG_NONE;
     cs.output = PL_SHADER_SIG_COLOR;
     cs.descriptors = descs;
-    cs.num_descriptors = 4;
+    cs.num_descriptors = 5;
     cs.variables = vars;
     cs.num_variables = int(sizeof(vars) / sizeof(vars[0]));
     cs.compute = true;

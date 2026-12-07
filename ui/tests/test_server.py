@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from kestrel_ui import backups as bk  # noqa: E402
 from kestrel_ui.engine_client import EngineClient  # noqa: E402
 from kestrel_ui.png import encode_rgb  # noqa: E402
 from kestrel_ui.luts import Luts  # noqa: E402
@@ -25,6 +26,7 @@ class FakeEngine:
 
     def __init__(self, path):
         self.settings = {"tonemap": {"brightness": 0.0, "curve": "spline"}, "input": {"source": "file"}}
+        self.saved = json.loads(json.dumps(self.settings))
         self.calls = []
         self.srv = socket.socket(socket.AF_UNIX)
         self.srv.bind(path)
@@ -57,7 +59,12 @@ class FakeEngine:
         if cmd == "status":
             return {"ok": True, "status": {"counters": {"presented": 1}}}
         if cmd == "get_settings":
-            return {"ok": True, "settings": self.settings}
+            return {"ok": True, "settings": self.settings, "unsaved": self.settings != self.saved}
+        if cmd == "get_saved":
+            return {"ok": True, "settings": self.saved}
+        if cmd == "revert":
+            self.settings = json.loads(json.dumps(self.saved))
+            return {"ok": True, "settings": self.settings, "unsaved": False}
         if cmd == "set_settings":
             for k, v in req["patch"].items():
                 self.settings.setdefault(k, {}).update(v)
@@ -69,7 +76,10 @@ class FakeEngine:
             return {"ok": True}
         if cmd == "projector":
             return {"ok": True, "memory": req.get("memory", 0), "error": ""}
-        if cmd in ("bypass", "trace", "tap", "freeze", "step", "save"):
+        if cmd == "save":
+            self.saved = json.loads(json.dumps(self.settings))
+            return {"ok": True}
+        if cmd in ("bypass", "trace", "tap", "freeze", "step"):
             return {"ok": True}
         return {"ok": False, "error": "unknown command"}
 
@@ -79,8 +89,10 @@ class ServerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         sock = os.path.join(self.tmp.name, "k.sock")
         self.engine = FakeEngine(sock)
-        api = Api(EngineClient(sock), Profiles(os.path.join(self.tmp.name, "profiles")),
-                  Luts(os.path.join(self.tmp.name, "luts")))
+        profiles = Profiles(os.path.join(self.tmp.name, "profiles"))
+        self.store = bk.Store(os.path.join(self.tmp.name, "state"), profiles)
+        api = Api(EngineClient(sock), profiles, Luts(os.path.join(self.tmp.name, "luts")), self.store)
+        self.api = api
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(api))
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -106,6 +118,14 @@ class ServerTest(unittest.TestCase):
         code, s = self.req("/api/settings", "POST", {"tonemap": {"brightness": 0.5}})
         self.assertEqual(code, 200)
         self.assertEqual(s["tonemap"]["brightness"], 0.5)
+
+    def test_scopes_waveform_choices_forwarded(self):
+        self.req("/api/scopes?waveform=parade&scale=display&colour=1")
+        c = self.engine.calls[-1]
+        self.assertEqual((c["waveform"], c["scale"], c["colour"]), ("parade", "display", True))
+        self.req("/api/scopes?waveform=evil&scale=x")
+        c = self.engine.calls[-1]
+        self.assertEqual((c["waveform"], c["scale"], c["colour"]), ("max", "source", False))
 
     def test_scopes_preview_is_png(self):
         _, s = self.req("/api/scopes")
@@ -189,10 +209,81 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req("/api/debug/bypass", "POST", {"interp": True})[0], 200)
         self.assertEqual(self.req("/api/debug/stop", "POST", {})[0], 404)
 
+    def test_unsaved_and_revert(self):
+        self.assertFalse(self.req("/api/layers")[1]["unsaved"])
+        self.req("/api/settings", "POST", {"tonemap": {"brightness": 0.7}})
+        self.assertTrue(self.req("/api/layers")[1]["unsaved"])
+        code, s = self.req("/api/revert", "POST")
+        self.assertEqual(code, 200)
+        self.assertEqual(s["tonemap"]["brightness"], 0.0)
+        self.assertFalse(self.req("/api/layers")[1]["unsaved"])
+
+    def test_base_set_compare_restore(self):
+        self.assertEqual(self.req("/api/base/restore", "POST")[0], 404)
+        self.req("/api/settings", "POST", {"tonemap": {"brightness": 0.4}, "geometry": {"barrel": 0.1, "pattern": "grid"}})
+        _, layers = self.req("/api/base", "POST")
+        self.assertTrue(layers["base"])
+        self.assertEqual(layers["base_differs"], [])
+        self.assertNotIn("pattern", self.store.base()["geometry"])  # live-only, never kept
+        self.req("/api/settings", "POST", {"tonemap": {"brightness": 1.0}, "input": {"source": "decklink"}})
+        self.assertEqual(self.req("/api/layers")[1]["base_differs"], ["tonemap.brightness"])  # input ignored
+        self.req("/api/base/restore", "POST")
+        patch = self.engine.calls[-1]["patch"]
+        self.assertEqual(patch["tonemap"]["brightness"], 0.4)
+        self.assertNotIn("input", patch)  # restoring never switches what is playing
+        self.assertEqual(self.req("/api/base", "DELETE")[1]["base"], False)
+
+    def test_backup_restore_and_import(self):
+        self.req("/api/settings", "POST", {"tonemap": {"brightness": 0.3}})
+        self.req("/api/save", "POST")
+        self.req("/api/profiles/Film", "POST")
+        self.req("/api/base", "POST")
+        _, r = self.req("/api/backups", "POST")
+        name = r["backup"]
+        self.assertTrue(name.startswith("kestrel-"))
+        _, bundle = self.req("/api/backups/" + name)
+        self.assertEqual(bundle["settings"]["tonemap"]["brightness"], 0.3)
+        self.assertIn("Film", bundle["profiles"])
+        # Lose everything, then restore.
+        self.req("/api/profiles/Film", "DELETE")
+        self.req("/api/base", "DELETE")
+        self.req("/api/settings", "POST", {"tonemap": {"brightness": -1.0}})
+        self.assertEqual(self.req(f"/api/backups/{name}/restore", "POST")[0], 200)
+        self.assertEqual(self.engine.calls[-1]["patch"]["tonemap"]["brightness"], 0.3)
+        self.assertEqual(self.req("/api/profiles")[1]["profiles"], ["Film"])
+        self.assertTrue(self.req("/api/layers")[1]["base"])
+        # Upload to another box.
+        code, r = self.req("/api/backups/import", "POST", bundle)
+        self.assertEqual(code, 200)
+        self.assertEqual(len(self.req("/api/backups")[1]["backups"]), 2)
+        self.assertEqual(self.req("/api/backups/import", "POST", {"hello": 1})[0], 400)
+        self.assertEqual(self.req("/api/backups/..%2Fbase", "GET")[0], 400)
+        self.assertEqual(self.req(f"/api/backups/{name}", "DELETE")[0], 200)
+
+    def test_daily_backup_only_when_due_and_changed(self):
+        self.assertIsNotNone(self.api.backup_if_due())
+        self.assertIsNone(self.api.backup_if_due())        # not due yet
+        self.assertIsNone(self.store.backup(self.engine.saved))  # due or not: nothing changed
+
     def test_engine_down_gives_503(self):
         self.engine.srv.close()
         os.unlink(os.path.join(self.tmp.name, "k.sock"))
         self.assertEqual(self.req("/api/status")[0], 503)
+
+
+class BackupStoreTest(unittest.TestCase):
+    def test_keeps_the_newest_and_diffs(self):
+        import datetime
+        with tempfile.TemporaryDirectory() as d:
+            t = [datetime.datetime(2026, 1, 1, 12, 0, 0)]
+            store = bk.Store(d, Profiles(os.path.join(d, "p")), keep=3, clock=lambda: t[0])
+            for i in range(5):
+                t[0] += datetime.timedelta(days=1)
+                store.backup({"tonemap": {"brightness": i * 0.1}})
+            names = [b["name"] for b in store.list()]
+            self.assertEqual(len(names), 3)
+            self.assertEqual(names[0], "kestrel-20260106-120000")
+        self.assertEqual(bk.diff({"a": {"b": 1, "c": 2}}, {"a": {"b": 1, "c": 3}, "d": 0}), ["a.c", "d"])
 
 
 class PngTest(unittest.TestCase):

@@ -15,8 +15,8 @@ what a real Nvidia GPU gives.
 [Tone mapping](#tone-mapping) · [Picture shape](#picture-shape) ·
 [Geometry](#geometry) · [Projector](#projector) · [Motion](#motion) ·
 [Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
-[Calibration](#calibration) · [Input](#input) ·
-[Profiles](#profiles) · [Debug](#debug) ·
+[Calibration](#calibration) · [Input](#input) · [Patterns](#patterns) ·
+[Profiles & backups](#profiles--backups) · [Debug](#debug) ·
 [On-screen menu](#on-screen-menu) · [Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
 [Troubleshooting](#troubleshooting)
 
@@ -60,9 +60,14 @@ browser tab, never interrupts the picture.
 - **Not kept until you save.** Changes last until the engine restarts. Press
   **Save** (top right) to write the current settings to the engine's config
   file (`/etc/kestrel/kestrel.json` on an installed box) so they come back after
-  a restart or power cut.
+  a restart or power cut. While something is unsaved, Save shows an orange dot
+  and **Revert** appears next to it: Revert puts back the saved settings.
+- **Base settings** are a reference set kept on the box, for example the
+  settings right after the projector was set up and calibrated. **Restore
+  base** makes them active again at any time (see
+  [Profiles & backups](#profiles--backups)).
 - **Profiles** are named sets of picture settings you can switch between (see
-  [Profiles](#profiles)). Loading a profile is also a live change: press Save
+  [Profiles & backups](#profiles--backups)). Loading a profile is also a live change: press Save
   afterwards if it should be what the box starts with.
 - **Checked by the engine.** Values outside a control's range are pulled back
   into it, and the controls show what the engine actually uses.
@@ -78,7 +83,8 @@ browser tab, never interrupts the picture.
 | **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
 | **Tabs** | The settings pages, described below. |
 | **Profile…** | Quick load of a saved profile. |
-| **Save** | Keep the current settings after a restart. |
+| **Revert** | Shown only while something is unsaved: back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
+| **Save** | Keep the current settings after a restart. An orange dot means there are unsaved changes. |
 
 ### Live strip
 
@@ -102,9 +108,28 @@ The three cards under the top bar update four times a second.
 - **Picture**: a small live preview of the processed frame, tone mapped for an
   ordinary screen so you can judge it on a phone. It shows the picture *before*
   geometry correction; check geometry on the real screen.
+![Picture and waveform (RGB, on the display)](img/ui/waveform-rgb.png)
+
 - **Waveform**: brightness of every column of the picture, bottom to top on a
-  PQ scale labelled in nits. The dashed orange line is the peak the tone curve
-  is fitted to. Anything above that line is being compressed.
+  PQ-spaced scale (equal steps look equally different), labelled in nits on
+  the right. Choices above it, remembered by the browser:
+
+  | Choice | What it shows |
+  |---|---|
+  | **Brightest** | The brightest of red, green and blue in each pixel: what tone mapping measures, and what clips first. |
+  | **Luma** | Luminance, the brightness the eye sees. Saturated colours sit lower than in Brightest. |
+  | **RGB** | Red, green and blue drawn over each other. Where they meet they add up: red + green = yellow, green + blue = cyan, all three = white, so a white trace means neutral grey. |
+  | **Parade** | Red, green and blue side by side, each across the full picture width. Easy to compare channel levels, e.g. a colour cast in greys. |
+  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed orange line is the peak the tone curve is fitted to; anything above it is compressed. |
+  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The orange top line is where the display clips (100 %); the left side shows % of the peak. |
+  | **Colour** | Brightest and Luma only: draw each part of the trace in the average colour of the pixels in it. |
+  | **Slider** | Trace brightness, to bring out faint parts. |
+
+  Magenta marks along the top show columns with pixels at the top of the scale
+  (clipped on the display, or at 10,000 nits); blue marks along the bottom show
+  pixels at black. On the display scale the trace follows the tone curve as the
+  graph on the right draws it; the real output can differ slightly where
+  colours are pulled into the display's gamut.
 
 ### Graphs (right)
 
@@ -338,17 +363,29 @@ the white lines show no red or blue fringe on either side.
 *The convergence pattern magnified, with red 1.5 px right and blue 1 px up:
 the fringes you are trying to remove.*
 
-The shift is the same over the whole picture. If your projector converges
-differently in different corners, use its own zone (panel) alignment instead
-or as well. Sub-pixel shifts slightly soften each colour, so use the smallest
-values that remove the fringe.
+These four shifts apply to the whole picture.
+
+**Zones.** Panels often converge differently across the screen: fine in the
+middle, a pixel off in a corner. Choose a grid of **zone points** (3 × 3, 5 × 3,
+5 × 5, 9 × 5 or 9 × 9) spread over the whole screen. Each point has its own red
+and blue shifts (−4 to 4 px, 0.25 steps), blended smoothly between points and
+added to the whole-picture shifts. Click a point on the small map to select it;
+the convergence pattern marks it with a yellow ring on the screen. Coloured
+strokes on the map show the shift at each point (red and blue, exaggerated).
+
+Work in this order: whole-picture shifts with the centre of the screen
+converged, then only the zones that still show fringes. Changing the grid size
+keeps the shifts already set. **This point** and **All zones** reset them.
+
+Sub-pixel shifts slightly soften each colour, so use the smallest values that
+remove the fringe.
 
 ### Reset
 
 **Keystone**, **Fine grid** and **Everything** put that part back to no
 correction. Each needs a second click within three seconds to confirm.
 "Everything" resets every geometry setting, including lens, curved screen,
-convergence and the grid size.
+convergence (with the zones) and the grid size.
 
 ### Suggested order
 
@@ -581,7 +618,7 @@ menu. Turning it off carries on with the film. It is never saved as on.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Source | testpattern, file, decklink, idle | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. |
+| Source | testpattern, file, decklink, idle, patterns | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
 | File | path | (empty) | The file to play, as a path on the box. |
 | Loop file | on / off | off | Start the file again at its end. |
 | Hardware decoding | auto, cuda, vaapi, vulkan, no | auto | **auto** tries the Nvidia decoder and falls back to the CPU. |
@@ -591,9 +628,75 @@ menu. Turning it off carries on with the film. It is never saved as on.
 Changing the source or file switches straight away. Input settings belong to
 the box and are never part of a profile.
 
-## Profiles
+## Patterns
+
+![Patterns tab](img/ui/tab-patterns.png)
+
+Set-up patterns like the ones on a test disc, built in. **Show** on a pattern
+switches the input to it; the switch at the top goes back to the previous
+input (a film that was playing has to be started again).
+
+The patterns are 10-bit limited-range video, as on a disc (black is code 64,
+white 940), drawn at the output size so one pattern pixel is one output pixel.
+They go through the whole chain: tone mapping, the 3D LUT, picture shape and
+geometry, so they show what a film would look like. While a pattern is shown,
+black-bar detection and contrast recovery are off, so the pattern is not
+cropped or sharpened.
+
+| Pattern | Use |
+|---|---|
+| **Black clipping** | Bars at codes 56 to 92 on black (64). Raise the display's brightness until bar 68 just shows, then lower it until 64 and the bars below disappear. Bars below 64 are blacker than black: Kestrel's processing clips them, so they always match the background. |
+| **White clipping** | Bars at 920 to 1016 on white (940). Lower the display's contrast until the bars above 940 stay distinct, or as far as it allows. |
+| **Grey steps** | 0 to 100 % in 5 % steps: every step distinct and neutral grey. |
+| **Grey ramp** | A smooth ramp (top) and the shadows 0 to 20 % stretched out (bottom): look for bands, steps or colour tints. |
+| **Colour bars** | 75 % bars over 100 % bars: white, yellow, cyan, green, magenta, red, blue. |
+| **Colour saturation** | Red, green, blue, cyan, magenta, yellow from 0 to 100 % saturation at 75 % level. |
+| **Sharpness** | Line pairs 1, 2, 3 and 4 pixels wide (vertical and horizontal) and a 1-pixel checkerboard: crisp lines, no halos, none missing. Set geometry correction off first, or judge what it does to fine detail. |
+| **Framing** | A 1-pixel border at the very edge (all four sides must be visible), lines at 2.5 % and 5 % in, a centre cross and a circle that should look round. |
+| **Window** | A 10 % window at the chosen **Level** on black. |
+| **Full field** | The whole screen at the chosen **Level**: uniformity and the colour of white. |
+| **HDR highlights** | Boxes at 100 to 10,000 nits, each with a slightly brighter centre. Where the centre disappears, highlights are clipped. Always HDR10. |
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Signal | sdr, hdr10 | sdr | SDR (BT.709) or HDR10 (PQ, BT.2020), like a test disc of that kind. In HDR10 the colour patterns use the 203-nit HDR reference white. |
+| Level | 0 to 100 % | 50 | Signal level of the window and full-field patterns. |
+
+Dynamic tone mapping adapts to HDR patterns as it does to films. To see the
+display alone, set Tone mapping off (or Debug → Bypass → Tone mapping).
+
+## Profiles & backups
 
 ![Profiles tab](img/ui/tab-profiles.png)
+
+### Settings and base
+
+| Item | What it does |
+|---|---|
+| **Saved / Changed since the last save** | Whether the settings in use differ from the saved ones. **Save** and **Revert** do what the buttons in the top bar do. |
+| **Keep current as base** | Stores the settings in use as the box's base settings (click twice to confirm). Do it once the projector is set up and calibrated. |
+| **Restore base** | Makes the base settings active again; press Save to keep them. The input stays as it is. The line above lists which settings now differ from the base. |
+
+The base is kept in `/var/lib/kestrel/base.json`. It never holds an alignment
+or calibration pattern, nor a film's track numbers.
+
+### Backups
+
+A backup holds the saved settings, the base settings and every profile. One
+is made each day when something has changed (by the web UI service, so it has
+to be running), and the newest 30 are kept in `/var/lib/kestrel/backups`.
+
+- **Back up now** makes one straight away.
+- **Download** saves it as a JSON file; **Upload a backup…** adds one, for
+  example to move a set-up to a new box.
+- **Restore** (click twice) puts back the base and the profiles (profiles with
+  the same name are replaced) and makes the backed-up settings active; press
+  Save to keep them. The input stays as it is.
+
+Calibration LUT files are not in backups: copy `/var/lib/kestrel/luts` if you
+need them elsewhere. `apt purge` deletes backups along with everything else.
+
+### Profiles
 
 A profile is a named set of picture settings: tone mapping, picture shape,
 geometry, motion, display, scaling, audio and calibration. Typical uses: Film
@@ -698,11 +801,22 @@ answering).
 | Method and path | Does |
 |---|---|
 | `GET /api/status` | Live state: source, output, counters, tone, aspect, clock, timings, bypasses, histogram |
-| `GET /api/scopes` | Tone curve, waveform and the preview image (PNG data URL) |
+| `GET /api/scopes` | Tone curve, waveform and the preview image (PNG data URL). Query: `waveform=max\|luma\|rgb\|parade`, `scale=source\|display`, `colour=1`. The waveform comes as base64 bytes: one trace (max, luma) or three (R, G, B) of `columns × levels` densities, bottom level first, plus per-column `clipped` and `black` counts and `top_nits` |
 | `GET /api/settings` | All current settings |
 | `POST /api/settings` | Change settings: body is a partial settings object, merged in. Returns the full settings as applied |
 | `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |
 | `POST /api/save` | Keep the current settings after a restart |
+| `POST /api/revert` | Back to the saved settings |
+| `GET /api/layers` | `{"unsaved": bool, "base": bool, "base_differs": [setting paths]}` |
+| `POST /api/base` | Keep the current settings as the base |
+| `POST /api/base/restore` | Make the base settings active (Save keeps them) |
+| `DELETE /api/base` | Forget the base |
+| `GET /api/backups` | List backups, newest first |
+| `POST /api/backups` | Back up now |
+| `GET /api/backups/<name>` | Download one (JSON) |
+| `POST /api/backups/import` | Upload one (the JSON as the body) |
+| `POST /api/backups/<name>/restore` | Restore one (base and profiles back, settings made active) |
+| `DELETE /api/backups/<name>` | Delete one |
 | `GET /api/profiles` | List profile names |
 | `POST /api/profiles/<name>` | Save the current settings as a profile |
 | `POST /api/profiles/<name>/load` | Load a profile |

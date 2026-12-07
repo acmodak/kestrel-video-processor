@@ -9,6 +9,8 @@
 #include "gpu/gpu_context.hpp"
 #include "subs/subtitles.hpp"
 
+#include <vector>
+
 namespace kestrel {
 
 struct WarpParams {
@@ -18,6 +20,10 @@ struct WarpParams {
     int focus = -1;            // highlighted point (see GeometrySettings::pattern_focus)
     int grid_cols = 0, grid_rows = 0;
     float white = 1.0f;        // pattern white in the output encoding
+    // Zone convergence: cols x rows points of {red dx, red dy, blue dx, blue dy}
+    // (output pixels) over the screen, added to red_px / blue_px.
+    int conv_cols = 0, conv_rows = 0;
+    std::vector<float> conv;
 };
 
 WarpParams warp_params_for(const GeometrySettings &g, bool hdr_output);
@@ -51,6 +57,9 @@ private:
     GpuContext &ctx_;
     pl_tex map_ = nullptr;
     int gw_ = 0, gh_ = 0;
+    pl_tex conv_ = nullptr;        // zone convergence points (RGBA float)
+    std::vector<float> conv_up_;   // what conv_ holds
+    bool conv_any_ = false;
     WarpParams wp_;
     pl_tex sub_ = nullptr;
     bool sub_on_ = false;

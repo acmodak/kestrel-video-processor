@@ -45,6 +45,7 @@ add_library(kestrel_core STATIC
   src/analysis/frame_stats.cpp
   src/analysis/peak_tracker.cpp
   src/analysis/bars.cpp
+  src/analysis/waveform.cpp
   src/geometry/placement.cpp
   src/geometry/warp_map.cpp
   src/interp/cadence.cpp
@@ -52,6 +53,7 @@ add_library(kestrel_core STATIC
   src/interp/flow_cpu.cpp
   src/interp/flow.cpp
   src/io/cube_lut.cpp
+  src/io/setup_patterns.cpp
   src/subs/tracks.cpp
   src/subs/subtitles.cpp
   src/control/projector.cpp
@@ -78,6 +80,7 @@ set(KESTREL_APP_SOURCES
   src/app/kestreld.cpp
   src/app/engine.cpp
   src/io/testpattern_source.cpp
+  src/io/setup_pattern_source.cpp
   src/io/y4m_sink.cpp
   src/control/control_socket.cpp
 )
@@ -213,6 +216,8 @@ if(KESTREL_BUILD_TESTS)
     tests/test_subtitles.cpp
     tests/test_projector.cpp
     tests/test_menu.cpp
+    tests/test_patterns.cpp
+    tests/test_waveform.cpp
     tests/test_calibration.cpp
     tests/test_flow.cpp
     tests/test_cube.cpp

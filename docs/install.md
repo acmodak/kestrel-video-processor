@@ -138,6 +138,22 @@ Download the newer `.deb` files and install them the same way
 profiles and LUTs stay; running services restart on the new version. Both
 packages must have the same version (apt enforces this).
 
+## Going back to an earlier version
+
+Every test build stays on the
+[releases page](https://github.com/acmodak/kestrel-video-processor/releases)
+(the newest 10). To go back, download that version's `.deb` files and install
+them allowing a downgrade:
+
+```sh
+sudo apt install --allow-downgrades ./kestrel_<version>_amd64.deb ./kestrel-tensorrt_<version>_amd64.deb
+```
+
+Settings, profiles, base settings, backups and LUTs stay. If the older version
+does not know a setting, it ignores it. If the settings themselves are the
+problem, restore a backup in the web UI (Profiles & backups → Backups), or
+Restore base.
+
 ## Remove
 
 ```sh

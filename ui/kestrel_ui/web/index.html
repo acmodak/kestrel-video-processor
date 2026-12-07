@@ -14,6 +14,7 @@
   <nav id="tabs" class="tabs" role="tablist"></nav>
   <div class="actions">
     <select id="profile-select" aria-label="Profile"><option value="">Profile…</option></select>
+    <button id="revert-btn" class="btn ghost" hidden title="Undo every change since the last Save">Revert</button>
     <button id="save-btn" class="btn" title="Keep these settings after a restart">Save</button>
   </div>
 </header>
@@ -43,8 +44,23 @@
     <div class="card">
       <h2>Picture</h2>
       <div class="preview"><img id="preview" alt="Live picture preview"></div>
-      <h2 class="sub">Waveform <small>brightest channel, PQ scale</small></h2>
-      <canvas id="waveform" width="640" height="220"></canvas>
+      <div class="wf-head">
+        <h2 class="sub">Waveform</h2>
+        <div class="seg" id="wf-mode" role="group" aria-label="Waveform type">
+          <button data-v="max" title="Brightest of red, green and blue: what tone mapping looks at">Brightest</button>
+          <button data-v="luma" title="Luminance">Luma</button>
+          <button data-v="rgb" title="Red, green and blue over each other: where they meet they add up (yellow, cyan, white)">RGB</button>
+          <button data-v="parade" title="Red, green and blue side by side">Parade</button>
+        </div>
+        <select id="wf-scale" aria-label="Waveform scale">
+          <option value="source">Source nits</option>
+          <option value="display">On the display</option>
+        </select>
+        <label class="wf-opt" title="Draw the trace in the picture's own colours (Brightest and Luma)"><input type="checkbox" id="wf-colour"> Colour</label>
+        <input type="range" id="wf-gain" min="0.3" max="3" step="0.05" value="1" aria-label="Trace brightness" title="Trace brightness">
+      </div>
+      <canvas id="waveform" width="760" height="360"></canvas>
+      <div class="wf-legend" id="wf-legend"></div>
     </div>
   </section>
 
