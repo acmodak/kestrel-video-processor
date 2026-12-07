@@ -114,6 +114,7 @@
     "percentile": 99.99,
     "scene_high": 3.0,
     "scene_low": 1.0,
+    "scene_memory_s": 20.0,
     "smoothing_frames": 20.0
   },
   "audio": {

@@ -24,7 +24,7 @@ export const PAGES: Page[] = [
     <GroupsPage groups={[
       ["Curve", ["tonemap.enabled", "tonemap.curve", "tonemap.brightness", "tonemap.contrast_recovery", "tonemap.knee_offset"]],
       ["Measuring", ["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits"]],
-      ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high"]],
+      ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_memory_s"]],
     ]} />) },
   { id: "shape", title: "Picture shape", section: "Picture", render: () => (
     <GroupsPage groups={[

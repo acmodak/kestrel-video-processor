@@ -602,6 +602,11 @@
   "min": 0.0,
   "type": "float"
  },
+ "tonemap.scene_memory_s": {
+  "max": 120.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "tonemap.smoothing_frames": {
   "max": 500.0,
   "min": 1.0,

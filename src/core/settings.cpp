@@ -18,7 +18,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DisplaySettings, peak_nits, blac
                                                 gamma, primaries, width, height, refresh_hz)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve, percentile,
                                                 min_peak_nits, max_peak_nits, smoothing_frames,
-                                                scene_low, scene_high, lookahead_frames,
+                                                scene_low, scene_high, lookahead_frames, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
                                                 nls_strength, nls_center, anamorphic_factor,
@@ -254,6 +254,7 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.contrast_recovery", 0, 2, [](Settings &s) { return &s.tonemap.contrast_recovery; }},
         {"tonemap.knee_offset", 0.5f, 2, [](Settings &s) { return &s.tonemap.knee_offset; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
+        {"tonemap.scene_memory_s", 0, 120, [](Settings &s) { return &s.tonemap.scene_memory_s; }},
         {"aspect.screen_aspect", 1.0f, 3.0f, [](Settings &s) { return &s.aspect.screen_aspect; }},
         {"aspect.nls_strength", 0, 1, [](Settings &s) { return &s.aspect.nls_strength; }},
         {"aspect.nls_center", 0, 1, [](Settings &s) { return &s.aspect.nls_center; }},
