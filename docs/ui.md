@@ -13,7 +13,7 @@ what a real Nvidia GPU gives.
 **Contents:** [Opening the UI](#opening-the-ui) ·
 [How changes work](#how-changes-work) · [The page](#the-page) ·
 [Tone mapping](#tone-mapping) · [Picture shape](#picture-shape) ·
-[Geometry](#geometry) · [Projector](#projector) · [Motion](#motion) ·
+[Geometry](#geometry) · [Projector](#projector) · [Room](#room) · [Motion](#motion) ·
 [Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
 [Calibration](#calibration) · [Input](#input) · [Patterns](#patterns) ·
 [Profiles & backups](#profiles--backups) · [Debug](#debug) ·
@@ -414,9 +414,10 @@ quarter take four to nine.
 
 ![Projector tab](img/ui/tab-projector.png)
 
-For a constant-height scope screen with a projector that zooms its lens: Kestrel
-recalls the projector's lens memory to match each film's shape, over the
-network. Supported: **JVC D-ILA** projectors (their Installation memories) and
+Two things over the network: for a constant-height scope screen with a
+projector that zooms its lens, Kestrel recalls the projector's lens memory to
+match each film's shape; and it can switch the projector's picture mode
+between SDR and HDR content. Supported: **JVC D-ILA** projectors (their Installation memories) and
 **Sony** projectors (their Picture Positions, over PJ Talk).
 
 Set up the memories on the projector first (zoom, focus and shift for 16:9,
@@ -450,6 +451,20 @@ The shape comes from black-bar detection (Picture shape → Detect black bars),
 so keep that on. Commands go out on their own thread: a projector that is off
 or unreachable never holds up the picture.
 
+### Picture mode
+
+| Control | Default | What it does |
+|---|---|---|
+| For SDR films and sources | leave as it is | Picture mode sent when the content becomes SDR. |
+| For HDR films and sources | leave as it is | Picture mode sent when the content becomes HDR. Kestrel already tone maps HDR, so this is usually a calibrated SDR / BT.2020 user mode rather than the projector's own HDR mode. |
+
+**JVC:** a list of the modes in JVC's control specification (Film, Cinema,
+Natural, HDR10, Frame Adapt HDR, User 1–6, HLG); not every model has every
+mode. **Sony:** the Calib. Preset number, which depends on the model (see its
+protocol manual). The mode is sent when the content changes between SDR and
+HDR, and when you change the choice; **Send now** tries it straight away.
+Details and command bytes: [docs/automation.md](automation.md#projector-picture-mode).
+
 ### Test
 
 The buttons 1–5 recall that memory straight away. The line under "Recall a
@@ -465,6 +480,27 @@ What is sent, for checking against the maker's documents:
 
 JVC models from 2024 on that ask for a hashed password are not tested; if the
 projector refuses the password, clear it on the projector while testing.
+
+## Room
+
+![Room tab](img/ui/tab-room.png)
+
+Room control: triggers that send messages to other devices when something
+changes, and the automation server for control systems. The full guide, with
+the protocol, is [docs/automation.md](automation.md).
+
+- **Now**: the current events: content (HDR / SDR), film shape (narrow,
+  medium, scope), playback, input, game mode.
+- **Triggers**: each one is *when* an event takes a value (or changes at all),
+  optionally *wait* a few seconds, then *send* a TCP or UDP message or an HTTP
+  request. Messages take escapes (`\r`, `\n`, `\xHH`) and fields (`{aspect}`,
+  `{ratio}`, `{hdr}`, …). The switch turns a trigger off; **Test** sends it now;
+  the line under it shows when it last fired and whether that worked.
+- **Automation server**: on / off and the TCP port (44077), with how many
+  control systems are connected.
+
+Room settings are kept as soon as you change them (no Save needed) and are
+part of backups.
 
 ## Motion
 
@@ -822,7 +858,10 @@ answering).
 | `POST /api/profiles/<name>/load` | Load a profile |
 | `DELETE /api/profiles/<name>` | Delete a profile |
 | `POST /api/debug/<cmd>` | `bypass`, `trace`, `tap`, `freeze` or `step`; body holds the arguments as in `docs/debugging.md` |
-| `POST /api/projector` | `{"memory": n}` recalls lens memory n now (1–10); `{"memory": 0}` only reports the last result |
+| `POST /api/projector` | `{"memory": n}` recalls lens memory n now (1–10); `{"picture_mode": "0C"}` switches the picture mode now; `{"memory": 0}` only reports the last result |
+| `GET /api/room` | Room control: configuration (`automation`, `triggers`), current events (`state`), last result of each trigger, automation server state |
+| `POST /api/room` | Replace the room configuration (checked; see docs/automation.md) |
+| `POST /api/room/test/<n>` | Send trigger n now (counting from 0) |
 | `GET /api/luts` | Calibration LUTs on the box: name, path, points, size |
 | `POST /api/luts/<name>` | Upload a `.cube` (the file is the request body, up to 64 MB) |
 | `DELETE /api/luts/<name>` | Delete a LUT |

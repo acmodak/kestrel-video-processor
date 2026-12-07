@@ -197,7 +197,8 @@ private:
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
     bool tap_cli_done_ = false;
     void do_action(const std::string &a);
-    LensFollower lens_;        // after a reopen (new audio track): continue here
+    LensFollower lens_;
+    std::string mode_sent_key_;    // projector and picture mode last sent
     bool game_active_ = false;     // low-latency mode in effect
     SubtitleSettings applied_subs_;
     AudioSettings applied_audio_;

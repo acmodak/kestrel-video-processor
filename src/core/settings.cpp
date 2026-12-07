@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/settings.hpp"
 
+#include "control/projector.hpp"
 #include "io/setup_patterns.hpp"
 
 #include <algorithm>
@@ -35,7 +36,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, dec
                                                 game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
-                                                hold_seconds, memory_narrow, memory_medium, memory_wide)
+                                                hold_seconds, memory_narrow, memory_medium, memory_wide, picture_mode_sdr, picture_mode_hdr)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, languages, track, scale, nits,
                                                 placement, margin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
@@ -401,6 +402,14 @@ std::vector<std::string> Settings::sanitize()
         for (float &f : g.conv)
             f = std::isfinite(f) ? std::clamp(f, -4.0f, 4.0f) : 0.0f;
     }
+    for (std::string *pm : {&projector.picture_mode_sdr, &projector.picture_mode_hdr}) {
+        for (char &c : *pm)
+            c = char(std::toupper(uint8_t(c)));
+        if (!picture_mode_valid(projector.type, *pm)) {
+            pm->clear();
+            changed.emplace_back("projector.picture_mode");
+        }
+    }
     if (tonemap.scene_high < tonemap.scene_low)
         std::swap(tonemap.scene_high, tonemap.scene_low);
     if (tonemap.max_peak_nits < tonemap.min_peak_nits)
@@ -486,7 +495,8 @@ json settings_schema()
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "output.path", "interp.model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
-                          "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host"})
+                          "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
+                          "projector.picture_mode_sdr", "projector.picture_mode_hdr"})
         out[s] = {{"type", "string"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};

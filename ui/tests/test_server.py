@@ -14,6 +14,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from kestrel_ui import backups as bk  # noqa: E402
+from kestrel_ui import room as rm  # noqa: E402
 from kestrel_ui.engine_client import EngineClient  # noqa: E402
 from kestrel_ui.png import encode_rgb  # noqa: E402
 from kestrel_ui.luts import Luts  # noqa: E402
@@ -75,7 +76,7 @@ class FakeEngine:
         if cmd == "key":
             return {"ok": True}
         if cmd == "projector":
-            return {"ok": True, "memory": req.get("memory", 0), "error": ""}
+            return {"ok": True, "memory": req.get("memory", 0), "picture_mode": req.get("picture_mode", ""), "error": ""}
         if cmd == "save":
             self.saved = json.loads(json.dumps(self.settings))
             return {"ok": True}
@@ -90,8 +91,10 @@ class ServerTest(unittest.TestCase):
         sock = os.path.join(self.tmp.name, "k.sock")
         self.engine = FakeEngine(sock)
         profiles = Profiles(os.path.join(self.tmp.name, "profiles"))
-        self.store = bk.Store(os.path.join(self.tmp.name, "state"), profiles)
-        api = Api(EngineClient(sock), profiles, Luts(os.path.join(self.tmp.name, "luts")), self.store)
+        self.room = rm.Room(os.path.join(self.tmp.name, "state", "room.json"), EngineClient(sock), profiles,
+                            runner=lambda a, st: "connection refused")
+        self.store = bk.Store(os.path.join(self.tmp.name, "state"), profiles, room=self.room)
+        api = Api(EngineClient(sock), profiles, Luts(os.path.join(self.tmp.name, "luts")), self.store, self.room)
         self.api = api
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(api))
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
@@ -264,6 +267,28 @@ class ServerTest(unittest.TestCase):
         self.assertIsNotNone(self.api.backup_if_due())
         self.assertIsNone(self.api.backup_if_due())        # not due yet
         self.assertIsNone(self.store.backup(self.engine.saved))  # due or not: nothing changed
+
+    def test_room_config_test_and_backup(self):
+        _, r = self.req("/api/room")
+        self.assertEqual(r["config"]["triggers"], [])
+        self.assertIn("aspect", r["events"])
+        trig = {"name": "Masking", "on": "aspect", "is": "wide",
+                "action": {"type": "tcp", "host": "10.0.0.9", "port": 23, "data": "SCOPE\\r"}}
+        code, r = self.req("/api/room", "POST", {"triggers": [trig]})
+        self.assertEqual(code, 200)
+        self.assertEqual(r["config"]["triggers"][0]["name"], "Masking")
+        self.assertEqual(self.req("/api/room", "POST", {"triggers": [{"on": "moon"}]})[0], 400)
+        self.assertEqual(self.req("/api/room/test/0", "POST")[1], {"error": "connection refused"})
+        self.assertEqual(self.req("/api/room")[1]["results"]["0"]["error"], "connection refused")
+        # Room set-up goes into backups and comes back with them.
+        name = self.req("/api/backups", "POST")[1]["backup"]
+        self.req("/api/room", "POST", {"triggers": []})
+        self.req(f"/api/backups/{name}/restore", "POST")
+        self.assertEqual(len(self.req("/api/room")[1]["config"]["triggers"]), 1)
+
+    def test_projector_picture_mode_forwarded(self):
+        self.assertEqual(self.req("/api/projector", "POST", {"picture_mode": "0C"})[1]["picture_mode"], "0C")
+        self.assertEqual(self.req("/api/projector", "POST", {"picture_mode": 12})[0], 400)
 
     def test_engine_down_gives_503(self):
         self.engine.srv.close()

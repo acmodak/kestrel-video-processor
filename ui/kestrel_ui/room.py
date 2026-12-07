@@ -1,0 +1,457 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Room control: events, triggers and a plain-text automation protocol.
+
+Events come from the engine's state (polled a few times a second):
+
+    hdr       hdr | sdr                  the content (source), not the output signal
+    aspect    narrow | medium | wide     the film's shape: below 1.9, 1.9 to 2.2,
+                                         2.2 and wider (held 2 s before it counts)
+    playback  playing | paused | ended | idle
+    input     file | decklink | patterns | testpattern | idle
+    game      on | off                   game mode in effect
+
+Triggers send something to another device when an event takes a value:
+a TCP or UDP message (screen masking, receivers, lighting, most
+controllers), or an HTTP request. Text may hold escapes (\\r \\n \\t \\xHH)
+and fields: {hdr} {aspect} {ratio} {playback} {input} {game} {width}
+{height} {fps}.
+
+The automation server (TCP, default port 44077) takes one command per line
+and answers "OK ..." or "ERROR ..."; events are pushed to every connected
+client as "EVENT <name> <value> ...". See docs/automation.md.
+"""
+
+import json
+import os
+import re
+import socket
+import socketserver
+import threading
+import time
+import urllib.request
+
+EVENTS = {
+    "hdr": ["hdr", "sdr"],
+    "aspect": ["narrow", "medium", "wide"],
+    "playback": ["playing", "paused", "ended", "idle"],
+    "input": ["file", "decklink", "patterns", "testpattern", "idle"],
+    "game": ["on", "off"],
+}
+ACTIONS = ("tcp", "udp", "http")
+DEFAULT_PORT = 44077
+ASPECT_HOLD_S = 2.0
+KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
+
+
+def aspect_band(ratio):
+    if not ratio or ratio <= 0:
+        return ""
+    if ratio < 1.9:
+        return "narrow"
+    if ratio < 2.2:
+        return "medium"
+    return "wide"
+
+
+def unescape(text):
+    """\\r \\n \\t \\\\ and \\xHH in trigger text -> bytes."""
+    out = bytearray()
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text):
+            n = text[i + 1]
+            if n in "rnt\\":
+                out += {"r": b"\r", "n": b"\n", "t": b"\t", "\\": b"\\"}[n]
+                i += 2
+                continue
+            if n == "x" and re.fullmatch(r"[0-9A-Fa-f]{2}", text[i + 2:i + 4] or ""):
+                out.append(int(text[i + 2:i + 4], 16))
+                i += 4
+                continue
+        out += c.encode()
+        i += 1
+    return bytes(out)
+
+
+def fill(text, state):
+    """Replace {field} with the current state; unknown fields stay as they are."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(state.get(m.group(1), m.group(0))), text)
+
+
+# ---- configuration --------------------------------------------------------------
+
+
+def default_config():
+    return {"automation": {"enabled": True, "port": DEFAULT_PORT}, "triggers": []}
+
+
+def validate(cfg):
+    """Check and normalise a room configuration; raises ValueError."""
+    if not isinstance(cfg, dict):
+        raise ValueError("expected a JSON object")
+    out = default_config()
+    a = cfg.get("automation", {})
+    if not isinstance(a, dict):
+        raise ValueError("automation must be an object")
+    out["automation"]["enabled"] = bool(a.get("enabled", True))
+    port = a.get("port", DEFAULT_PORT)
+    if not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise ValueError("automation port must be 1024 to 65535")
+    out["automation"]["port"] = port
+    trig = cfg.get("triggers", [])
+    if not isinstance(trig, list) or len(trig) > 100:
+        raise ValueError("triggers must be a list (at most 100)")
+    for i, t in enumerate(trig):
+        where = f"trigger {i + 1}"
+        if not isinstance(t, dict):
+            raise ValueError(f"{where}: expected an object")
+        ev, val = t.get("on"), t.get("is", "")
+        if ev not in EVENTS:
+            raise ValueError(f"{where}: event must be one of {', '.join(EVENTS)}")
+        if val and val not in EVENTS[ev]:
+            raise ValueError(f"{where}: {ev} can be {', '.join(EVENTS[ev])} (or empty for any change)")
+        act = t.get("action")
+        if not isinstance(act, dict) or act.get("type") not in ACTIONS:
+            raise ValueError(f"{where}: action type must be tcp, udp or http")
+        clean = {"type": act["type"]}
+        if act["type"] in ("tcp", "udp"):
+            host, port = act.get("host", ""), act.get("port")
+            if not isinstance(host, str) or not host.strip() or len(host) > 253:
+                raise ValueError(f"{where}: host needed")
+            if not isinstance(port, int) or not 1 <= port <= 65535:
+                raise ValueError(f"{where}: port must be 1 to 65535")
+            data = act.get("data", "")
+            if not isinstance(data, str) or len(data) > 4096:
+                raise ValueError(f"{where}: data must be text (up to 4096 characters)")
+            clean.update(host=host.strip(), port=port, data=data)
+        else:
+            url = act.get("url", "")
+            if not isinstance(url, str) or not re.match(r"^https?://[^\s]+$", url):
+                raise ValueError(f"{where}: url must start with http:// or https://")
+            method = act.get("method", "GET")
+            if method not in ("GET", "POST", "PUT"):
+                raise ValueError(f"{where}: method must be GET, POST or PUT")
+            body = act.get("body", "")
+            if not isinstance(body, str) or len(body) > 4096:
+                raise ValueError(f"{where}: body must be text (up to 4096 characters)")
+            clean.update(url=url, method=method, body=body)
+        delay = t.get("delay", 0)
+        if not isinstance(delay, (int, float)) or not 0 <= delay <= 60:
+            raise ValueError(f"{where}: delay must be 0 to 60 seconds")
+        name = t.get("name", "")
+        out["triggers"].append({"name": str(name)[:64], "enabled": bool(t.get("enabled", True)),
+                                "on": ev, "is": val, "delay": delay, "action": clean})
+    return out
+
+
+def run_action(action, state, timeout=3.0):
+    """Send one action now. Returns "" or an error message."""
+    try:
+        if action["type"] in ("tcp", "udp"):
+            data = unescape(fill(action.get("data", ""), state))
+            kind = socket.SOCK_STREAM if action["type"] == "tcp" else socket.SOCK_DGRAM
+            infos = socket.getaddrinfo(action["host"], action["port"], type=kind)
+            fam, typ, proto, _, addr = infos[0]
+            with socket.socket(fam, typ, proto) as s:
+                s.settimeout(timeout)
+                if action["type"] == "tcp":
+                    s.connect(addr)
+                    s.sendall(data)
+                else:
+                    s.sendto(data, addr)
+            return ""
+        url = fill(action["url"], state)
+        body = fill(action.get("body", ""), state).encode() if action.get("method", "GET") != "GET" else None
+        req = urllib.request.Request(url, data=body, method=action.get("method", "GET"))
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status >= 400:
+                return f"HTTP {r.status}"
+        return ""
+    except (OSError, ValueError) as e:
+        reason = getattr(e, "reason", None)  # urllib wraps the socket error
+        return str(reason or e) or e.__class__.__name__
+
+
+class Room:
+    """Owns the configuration, watches the engine and fires triggers."""
+
+    def __init__(self, path, engine, profiles=None, runner=run_action, clock=time.monotonic):
+        self.path = path
+        self.engine = engine
+        self.profiles = profiles
+        self.runner = runner
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.cfg = self._load()
+        self.state = {}             # current event values (and fields for templates)
+        self.results = {}           # trigger index -> {"at", "error"}
+        self._aspect_seen = ("", 0.0)
+        self._settings_at = -1e9
+        self._input = ""
+        self.listeners = []         # callables(name, value, state)
+        self.prev_source = ""       # input before patterns were shown (PATTERN OFF)
+
+    # ---- configuration ----------------------------------------------------------
+
+    def _load(self):
+        try:
+            with open(self.path) as f:
+                return validate(json.load(f))
+        except (OSError, ValueError):
+            return default_config()
+
+    def config(self):
+        with self.lock:
+            return json.loads(json.dumps(self.cfg))
+
+    def set_config(self, cfg):
+        clean = validate(cfg)
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(clean, f, indent=2)
+        os.replace(tmp, self.path)
+        with self.lock:
+            self.cfg = clean
+        return clean
+
+    # ---- events -----------------------------------------------------------------
+
+    def observe(self, status, settings=None):
+        """Feed one engine status (and, now and then, its settings). Returns the
+        events that happened: [(name, value)]."""
+        now = self.clock()
+        src = status.get("source", {}) or {}
+        play = (status.get("playback", {}) or {}).get("state", "idle")
+        if settings is not None:
+            self._input = (settings.get("input") or {}).get("source", "") or self._input
+        new = {
+            "hdr": "hdr" if src.get("hdr") else "sdr",
+            "playback": play,
+            "input": self._input or ("idle" if play == "idle" else ""),
+            "game": "on" if status.get("game_mode") else "off",
+        }
+        ratio = float((status.get("aspect") or {}).get("ratio") or 0)
+        band = aspect_band(ratio) if play in ("playing", "paused") else ""
+        # The shape has to stay for a moment: bars detected while a film
+        # starts, or a logo, should not move the masking.
+        seen, since = self._aspect_seen
+        if band != seen:
+            self._aspect_seen = (band, now)
+        elif band and now - since >= ASPECT_HOLD_S:
+            new["aspect"] = band
+        fields = {"ratio": f"{ratio:.2f}", "width": src.get("width", 0), "height": src.get("height", 0),
+                  "fps": f"{float(src.get('fps') or 0):.3f}"}
+        events = []
+        with self.lock:
+            for k, v in new.items():
+                if v and self.state.get(k) != v:
+                    events.append((k, v))
+                    self.state[k] = v
+            self.state.update(fields)
+            state = dict(self.state)
+        for name, value in events:
+            self._fire(name, value, state)
+            for fn in list(self.listeners):
+                try:
+                    fn(name, value, state)
+                except Exception:  # a client gone away must not stop the others
+                    pass
+        return events
+
+    def _fire(self, name, value, state):
+        for i, t in enumerate(self.config()["triggers"]):
+            if t["enabled"] and t["on"] == name and t["is"] in ("", value):
+                threading.Thread(target=self._run, args=(i, t, state), daemon=True).start()
+
+    def _run(self, i, t, state):
+        if t.get("delay"):
+            time.sleep(t["delay"])
+        err = self.runner(t["action"], state)
+        with self.lock:
+            self.results[i] = {"at": time.strftime("%H:%M:%S"), "error": err}
+
+    def test(self, i):
+        """Run trigger i now (from the web UI). Returns "" or an error."""
+        trig = self.config()["triggers"]
+        if not 0 <= i < len(trig):
+            raise ValueError("no such trigger")
+        with self.lock:
+            state = dict(self.state)
+        err = self.runner(trig[i]["action"], state)
+        with self.lock:
+            self.results[i] = {"at": time.strftime("%H:%M:%S"), "error": err}
+        return err
+
+    def snapshot(self):
+        with self.lock:
+            return {"state": {k: self.state.get(k, "") for k in EVENTS}, "results": dict(self.results)}
+
+    def watch(self, every_s=0.25, settings_every_s=1.0):
+        """Poll the engine forever (run on a thread)."""
+        while True:
+            try:
+                st = self.engine.call("status").get("status", {})
+                settings = None
+                if self.clock() - self._settings_at >= settings_every_s:
+                    settings = self.engine.call("get_settings").get("settings")
+                    self._settings_at = self.clock()
+                self.observe(st, settings)
+            except Exception:  # engine restarting: keep trying
+                pass
+            time.sleep(every_s)
+
+    # ---- automation commands ------------------------------------------------------
+
+    def command(self, line):
+        """One automation command -> one reply line."""
+        parts = line.strip().split(None, 2)
+        if not parts:
+            return None
+        cmd, args = parts[0].upper(), parts[1:]
+        try:
+            return self._command(cmd, args)
+        except (ValueError, KeyError, OSError) as e:
+            return f"ERROR {e}"
+
+    def _engine(self, cmd, **kw):
+        r = self.engine.call(cmd, **kw)
+        if not r.get("ok"):
+            raise ValueError(r.get("error", "engine error"))
+        return r
+
+    def _command(self, cmd, args):
+        from . import __version__
+        if cmd == "HELLO":
+            return f"OK Kestrel {__version__}"
+        if cmd == "STATUS":
+            snap = self.snapshot()["state"]
+            with self.lock:
+                f = {k: self.state.get(k, "") for k in ("ratio", "width", "height", "fps")}
+            items = dict(snap, **f)
+            return "OK " + " ".join(f"{k}={v if v != '' else '-'}" for k, v in items.items())
+        if cmd == "KEY":
+            k = (args[0] if args else "").lower()
+            if k not in KEYS:
+                raise ValueError("keys: " + " ".join(sorted(KEYS)))
+            self._engine("key", name=k)
+            return "OK"
+        if cmd in ("PLAY", "PAUSE"):
+            self._engine("pause", on=cmd == "PAUSE")
+            return "OK"
+        if cmd == "PROFILE":
+            if not args or not self.profiles:
+                raise ValueError("PROFILE <name>")
+            name = " ".join(args)
+            self._engine("set_settings", patch=self.profiles.load(name))
+            return "OK"
+        if cmd == "GET":
+            if not args:
+                raise ValueError("GET <setting>, e.g. GET tonemap.brightness")
+            v = self._engine("get_settings")["settings"]
+            for k in args[0].split("."):
+                if not isinstance(v, dict) or k not in v:
+                    raise ValueError(f"no setting {args[0]}")
+                v = v[k]
+            return "OK " + json.dumps(v)
+        if cmd == "SET":
+            if len(args) < 2:
+                raise ValueError("SET <setting> <JSON value>, e.g. SET tonemap.brightness 0.5")
+            try:
+                value = json.loads(args[1])
+            except ValueError:
+                value = args[1]  # bare words are text
+            patch = value
+            for k in reversed(args[0].split(".")):
+                patch = {k: patch}
+            s = self._engine("set_settings", patch=patch)["settings"]
+            v = s
+            for k in args[0].split("."):
+                v = v.get(k) if isinstance(v, dict) else None
+            return "OK " + json.dumps(v)
+        if cmd == "PATTERN":
+            name = (args[0] if args else "").lower()
+            cur = self._engine("get_settings")["settings"].get("input", {}).get("source", "")
+            if name in ("off", ""):
+                back = self.prev_source if cur == "patterns" else cur
+                self._engine("set_settings", patch={"input": {"source": back or "idle"}})
+                return "OK"
+            if cur != "patterns":
+                self.prev_source = cur
+            r = self._engine("set_settings", patch={"input": {"source": "patterns", "pattern": name}})
+            if r["settings"]["input"]["pattern"] != name:
+                raise ValueError("unknown pattern")
+            return "OK"
+        if cmd == "LENS":
+            n = int(args[0]) if args else 0
+            if not 1 <= n <= 10:
+                raise ValueError("LENS 1..10")
+            r = self._engine("projector", memory=n)
+            return "OK" if not r.get("error") else f"ERROR {r['error']}"
+        if cmd == "PICTUREMODE":
+            if not args:
+                raise ValueError("PICTUREMODE <code>")
+            self._engine("projector", picture_mode=args[0])
+            return "OK"
+        if cmd == "SAVE":
+            self._engine("save")
+            return "OK"
+        if cmd == "REVERT":
+            self._engine("revert")
+            return "OK"
+        if cmd == "HELP":
+            return ("OK HELLO STATUS KEY PLAY PAUSE PROFILE GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+                    "events: " + " ".join(EVENTS))
+        raise ValueError(f"unknown command {cmd} (HELP lists them)")
+
+
+# ---- automation server -------------------------------------------------------------
+
+
+def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT):
+    """Serve the automation protocol on a thread. Returns the server."""
+
+    class Handler(socketserver.StreamRequestHandler):
+        def setup(self):
+            super().setup()
+            self.wlock = threading.Lock()
+            room.listeners.append(self.on_event)
+            self.send("OK Kestrel ready")
+
+        def finish(self):
+            try:
+                room.listeners.remove(self.on_event)
+            except ValueError:
+                pass
+            super().finish()
+
+        def send(self, line):
+            with self.wlock:
+                self.wfile.write((line + "\r\n").encode())
+                self.wfile.flush()
+
+        def on_event(self, name, value, state):
+            extra = f" {state.get('ratio')}" if name == "aspect" else ""
+            self.send(f"EVENT {name} {value}{extra}")
+
+        def handle(self):
+            for raw in self.rfile:
+                if len(raw) > 4096:
+                    self.send("ERROR line too long")
+                    return
+                line = raw.decode(errors="replace").strip()
+                if line.upper() == "QUIT":
+                    self.send("OK bye")
+                    return
+                reply = room.command(line)
+                if reply:
+                    self.send(reply)
+
+    class Server(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = Server((bind, port), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv

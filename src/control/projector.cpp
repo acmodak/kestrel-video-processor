@@ -4,6 +4,7 @@
 #include "core/log.hpp"
 
 #include <arpa/inet.h>
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -92,12 +93,10 @@ bool starts(const std::vector<uint8_t> &v, const char *s)
 
 } // namespace
 
-std::string jvc_load_memory(const std::string &host, int port, const std::string &password, int memory,
-                            int timeout_ms)
+// Connect and do the JVC handshake (greeting, PJREQ, PJACK).
+static std::string jvc_session(Sock &s, const std::string &host, int port, const std::string &password,
+                               int timeout_ms)
 {
-    if (memory < 1 || memory > 10)
-        return "JVC memories are 1 to 10";
-    Sock s;
     std::string e = connect_to(s, host, port > 0 ? port : 20554, timeout_ms);
     if (!e.empty())
         return e;
@@ -119,33 +118,79 @@ std::string jvc_load_memory(const std::string &host, int port, const std::string
         return "the projector refused the network password";
     if (!starts(in, "PJACK"))
         return "unexpected answer to PJREQ";
-    const uint8_t cmd[] = {0x21, 0x89, 0x01, 'I', 'N', 'M', 'L', uint8_t('0' + memory - 1), 0x0A};
-    if (!send_all(s, cmd, sizeof cmd, timeout_ms))
+    return "";
+}
+
+// One operation command (21 89 01 c1 c2 ... 0A) and its ACK (06 89 01 c1 c2 0A).
+static std::string jvc_operate(const std::string &host, int port, const std::string &password,
+                               const std::vector<uint8_t> &body, int timeout_ms)
+{
+    Sock s;
+    std::string e = jvc_session(s, host, port, password, timeout_ms);
+    if (!e.empty())
+        return e;
+    std::vector<uint8_t> cmd = {0x21, 0x89, 0x01};
+    cmd.insert(cmd.end(), body.begin(), body.end());
+    cmd.push_back(0x0A);
+    if (!send_all(s, cmd.data(), cmd.size(), timeout_ms))
         return "cannot send the command";
     // The ACK comes when the command is accepted; nothing comes otherwise
     // (for example when the projector is in standby).
+    std::vector<uint8_t> in;
     if (!recv_n(s, in, 6, timeout_ms))
         return "no acknowledgement (is the projector on?)";
-    const uint8_t ack[] = {0x06, 0x89, 0x01, 'I', 'N', 0x0A};
+    const uint8_t ack[] = {0x06, 0x89, 0x01, body[0], body[1], 0x0A};
     if (memcmp(in.data(), ack, sizeof ack) != 0)
         return "unexpected acknowledgement";
     return "";
 }
 
-std::string sony_picture_position(const std::string &host, int port, const std::string &community, int memory,
-                                  int timeout_ms)
+std::string jvc_load_memory(const std::string &host, int port, const std::string &password, int memory,
+                            int timeout_ms)
 {
-    if (memory < 1 || memory > 7)
-        return "Sony picture positions are 1 to 7";
+    if (memory < 1 || memory > 10)
+        return "JVC memories are 1 to 10";
+    return jvc_operate(host, port, password, {'I', 'N', 'M', 'L', uint8_t('0' + memory - 1)}, timeout_ms);
+}
+
+std::string jvc_picture_mode(const std::string &host, int port, const std::string &password, const std::string &code,
+                             int timeout_ms)
+{
+    if (!picture_mode_valid("jvc", code) || code.empty())
+        return "JVC picture modes are two hex characters, e.g. 0C";
+    return jvc_operate(host, port, password, {'P', 'M', 'P', 'M', uint8_t(code[0]), uint8_t(code[1])}, timeout_ms);
+}
+
+bool picture_mode_valid(const std::string &type, const std::string &code)
+{
+    if (code.empty())
+        return true;
+    if (type == "jvc")
+        return code.size() == 2 && std::isxdigit(uint8_t(code[0])) && std::isxdigit(uint8_t(code[1])) &&
+               !std::islower(uint8_t(code[0])) && !std::islower(uint8_t(code[1]));
+    if (type == "sony") {
+        if (code.size() > 5)
+            return false;
+        for (char c : code)
+            if (!std::isdigit(uint8_t(c)))
+                return false;
+        return std::stoi(code) <= 0xFFFF;
+    }
+    return false;
+}
+
+// One SDCP set request: item, 2-byte value. Returns "" or an error.
+static std::string sony_set(const std::string &host, int port, const std::string &community, uint16_t item,
+                            int value, const char *what, int timeout_ms)
+{
     Sock s;
     std::string e = connect_to(s, host, port > 0 ? port : 53484, timeout_ms);
     if (!e.empty())
         return e;
     std::string comm = community.empty() ? "SONY" : community;
     comm.resize(4, ' ');
-    const int value = memory - 1; // 0 = 1.85:1, 1 = 2.35:1, 2.. = Custom 1..
     uint8_t pkt[] = {0x02, 0x0A, uint8_t(comm[0]), uint8_t(comm[1]), uint8_t(comm[2]), uint8_t(comm[3]),
-                     0x00, 0x00, 0x66, 0x02, uint8_t(value >> 8), uint8_t(value & 0xFF)};
+                     0x00, uint8_t(item >> 8), uint8_t(item & 0xFF), 0x02, uint8_t(value >> 8), uint8_t(value & 0xFF)};
     if (!send_all(s, pkt, sizeof pkt, timeout_ms))
         return "cannot send the command";
     std::vector<uint8_t> in;
@@ -157,10 +202,27 @@ std::string sony_picture_position(const std::string &host, int port, const std::
         std::vector<uint8_t> code;
         recv_n(s, code, 2, 200);
         if (code.size() == 2 && code[0] == 0x01 && code[1] == 0x04)
-            return "the projector has no such picture position";
+            return std::string("the projector has no such ") + what;
         return "the projector refused the command (wrong community, or in standby?)";
     }
     return "";
+}
+
+std::string sony_calib_preset(const std::string &host, int port, const std::string &community, int value,
+                              int timeout_ms)
+{
+    if (value < 0 || value > 0xFFFF)
+        return "Sony preset numbers are 0 to 65535";
+    return sony_set(host, port, community, 0x0002, value, "picture preset", timeout_ms);
+}
+
+std::string sony_picture_position(const std::string &host, int port, const std::string &community, int memory,
+                                  int timeout_ms)
+{
+    if (memory < 1 || memory > 7)
+        return "Sony picture positions are 1 to 7";
+    // 0 = 1.85:1, 1 = 2.35:1, 2.. = Custom 1..
+    return sony_set(host, port, community, 0x0066, memory - 1, "picture position", timeout_ms);
 }
 
 int lens_memory_for(const ProjectorSettings &p, float aspect)
@@ -236,6 +298,21 @@ void ProjectorClient::recall(int memory)
     cv_.notify_all();
 }
 
+void ProjectorClient::picture_mode(const std::string &code)
+{
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        pending_mode_ = code;
+    }
+    cv_.notify_all();
+}
+
+std::string ProjectorClient::last_mode() const
+{
+    std::lock_guard<std::mutex> lk(m_);
+    return last_mode_;
+}
+
 std::string ProjectorClient::last_error() const
 {
     std::lock_guard<std::mutex> lk(m_);
@@ -246,9 +323,27 @@ void ProjectorClient::loop()
 {
     std::unique_lock<std::mutex> lk(m_);
     for (;;) {
-        cv_.wait(lk, [&] { return stop_ || pending_ != 0; });
+        cv_.wait(lk, [&] { return stop_ || pending_ != 0 || !pending_mode_.empty(); });
         if (stop_)
             return;
+        if (!pending_mode_.empty()) {
+            std::string code = pending_mode_;
+            pending_mode_.clear();
+            ProjectorSettings p = p_;
+            lk.unlock();
+            std::string e = p.type == "jvc"    ? jvc_picture_mode(p.host, p.port, p.password, code)
+                            : p.type == "sony" ? sony_calib_preset(p.host, p.port, p.password, std::stoi(code))
+                                               : "no projector set up";
+            if (e.empty())
+                KLOGI("projector", "picture mode %s", code.c_str());
+            else
+                KLOGW("projector", "picture mode %s: %s", code.c_str(), e.c_str());
+            lk.lock();
+            err_ = e;
+            if (e.empty())
+                last_mode_ = code;
+            continue;
+        }
         int mem = pending_;
         pending_ = 0;
         ProjectorSettings p = p_;

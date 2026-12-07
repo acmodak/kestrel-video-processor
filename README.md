@@ -30,8 +30,13 @@ processed on the GPU and sent straight to the projector or TV.
   tracks and sidecar files, chosen by language (forced-only when you understand
   the audio), kept on the visible screen, at a comfortable brightness in HDR.
   Audio tracks chosen by language too.
-- **Lens memories:** JVC and Sony projectors move their lens to match each
-  film's shape (constant-height scope screens).
+- **Projector control:** JVC and Sony projectors move their lens to match each
+  film's shape (constant-height scope screens) and switch picture mode between
+  SDR and HDR content.
+- **Room control:** triggers send TCP, UDP or HTTP messages to masking,
+  receivers, lights and controllers when the film's shape, HDR / SDR or
+  playback changes; a plain text automation protocol (TCP) for Control4,
+  Crestron, Savant, RTI and Home Assistant (`docs/automation.md`).
 - **Game mode:** no look-ahead or interpolation for consoles and PCs.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
   subtitles and audio, geometry patterns, information.
