@@ -269,6 +269,15 @@
   "min": -4.0,
   "type": "float"
  },
+ "input.capture_signal": {
+  "options": [
+   "auto",
+   "sdr",
+   "hdr10",
+   "hlg"
+  ],
+  "type": "choice"
+ },
  "input.decklink_device": {
   "max": 15,
   "min": 0,
@@ -288,6 +297,7 @@
    "cuda",
    "vaapi",
    "vulkan",
+   "v4l2request",
    "no"
   ],
   "type": "choice"
@@ -331,10 +341,14 @@
    "testpattern",
    "file",
    "decklink",
+   "v4l2",
    "idle",
    "patterns"
   ],
   "type": "choice"
+ },
+ "input.v4l2_device": {
+  "type": "string"
  },
  "interp.adapt_seconds": {
   "max": 30.0,

@@ -25,7 +25,7 @@ used both by triggers and by the automation server:
 | `hdr` | `hdr`, `sdr` | The content (the film or the source), not the signal Kestrel sends out. |
 | `aspect` | `narrow`, `medium`, `wide` | The film's shape from black-bar detection: below 1.9 (16:9, 1.85), 1.9 to 2.2 (2.00, 2.20), 2.2 and wider (scope). Only while something plays, and only once a shape has lasted 2 seconds, so a studio logo or the first frames of a film do not move anything. |
 | `playback` | `playing`, `paused`, `ended`, `idle` | |
-| `input` | `file`, `decklink`, `patterns`, `testpattern`, `idle` | What Kestrel is showing. |
+| `input` | `file`, `decklink`, `v4l2`, `patterns`, `testpattern`, `idle` | What Kestrel is showing. |
 | `game` | `on`, `off` | Game mode in effect. |
 
 When the web UI service starts, every event fires once with the current

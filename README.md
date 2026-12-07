@@ -3,8 +3,10 @@
 [![CI](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml/badge.svg)](https://github.com/acmodak/kestrel-video-processor/actions/workflows/ci.yml)
 
 An open-source, real-time HDR video processor and player for Linux x86 with an
-Nvidia GPU. Two inputs: films played on the box (launched from Kodi or the web
-UI), and HDMI sources through a Blackmagic DeckLink capture card. Everything is
+Nvidia GPU (64-bit ARM boards such as RK3588 also build and run, without
+motion interpolation; `docs/build.md`). Two inputs: films played on the box (launched from Kodi or the web
+UI), and HDMI sources through a Blackmagic DeckLink capture card or any
+Video4Linux2 capture device (such as the HDMI input of RK3588 boards). Everything is
 processed on the GPU and sent straight to the projector or TV.
 
 - **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
@@ -71,6 +73,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | Calibration: Resolve-protocol pattern generator, LUT upload, SDR/HDR10 LUTs | done; exact patch values checked end to end; not yet run against real calibration software |
 | Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 16 UI tests; guide in `docs/ui.md` |
 | DeckLink capture | built into the packages (driver found at run time); not run on a card |
+| V4L2 capture (RK3588 HDMI input, USB/PCIe capture cards) | built into the packages; formats, colour and GPU upload tested (lavapipe); not run on a device |
 | RIFE on TensorRT (plugin, package `kestrel-tensorrt`; RTX 20xx–50xx) | builds against TensorRT 10 and 11 headers; plugin loading tested with a stand-in; not run on a GPU |
 | RIFE on ncnn/Vulkan (plugin, package `kestrel-ncnn`; any Vulkan GPU, e.g. GTX 10xx) | done; run end to end on lavapipe (test model with known motion; RIFE graph checked against PyTorch); not run on a real GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |

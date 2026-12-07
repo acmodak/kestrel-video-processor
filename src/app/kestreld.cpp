@@ -75,6 +75,7 @@ static void usage()
                  "usage: kestreld [options]\n"
                  "  -c, --config FILE      settings (JSON); default /etc/kestrel/kestrel.json\n"
                  "  -i, --input SPEC       testpattern | patterns:NAME | file:PATH | decklink[:N]\n"
+                 "                         | v4l2[:/dev/videoN]\n"
                  "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"
@@ -139,13 +140,14 @@ int main(int argc, char **argv)
 #endif
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else if (a == "-V" || a == "--version") {
-            std::printf("kestreld %s (capture: %s)\n", KESTREL_VERSION,
+            std::string capture;
 #ifdef KESTREL_WITH_DECKLINK
-                        "DeckLink"
-#else
-                        "none"
+            capture += "DeckLink";
 #endif
-            );
+#ifdef KESTREL_WITH_V4L2
+            capture += capture.empty() ? "V4L2" : ", V4L2";
+#endif
+            std::printf("kestreld %s (capture: %s)\n", KESTREL_VERSION, capture.empty() ? "none" : capture.c_str());
             return 0;
         }
         else { usage(); return 1; }
@@ -169,6 +171,9 @@ int main(int argc, char **argv)
         else if (input.rfind("decklink", 0) == 0) {
             s.input.source = "decklink";
             if (input.size() > 9) s.input.decklink_device = std::stoi(input.substr(9));
+        } else if (input.rfind("v4l2", 0) == 0) {
+            s.input.source = "v4l2";
+            if (input.size() > 5) s.input.v4l2_device = input.substr(5);
         } else { std::fprintf(stderr, "bad --input\n"); return 1; }
     }
     if (!output.empty()) {

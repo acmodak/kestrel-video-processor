@@ -96,6 +96,7 @@
   "red_y": 0.0
  },
  "input": {
+  "capture_signal": "auto",
   "decklink_device": 0,
   "game_mode": "auto",
   "hwdec": "auto",
@@ -104,7 +105,8 @@
   "pattern": "black_clipping",
   "pattern_level": 50.0,
   "pattern_signal": "sdr",
-  "source": "testpattern"
+  "source": "testpattern",
+  "v4l2_device": "/dev/video0"
  },
  "interp": {
   "adapt_seconds": 0.0,

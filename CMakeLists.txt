@@ -14,6 +14,7 @@ endif()
 option(KESTREL_WITH_FFMPEG   "File player source (FFmpeg decode)"          ON)
 option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_X11      "Fullscreen X11 window output (with Kodi)"    ON)
+option(KESTREL_WITH_V4L2     "Video4Linux2 capture (HDMI input of RK3588 boards, USB/PCIe capture cards)" ON)
 option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK headers; the driver is found at run time)" OFF)
 option(KESTREL_WITH_TENSORRT "Build the RIFE/TensorRT plugin (libkestrel-rife-trt.so)" OFF)
 option(KESTREL_WITH_NCNN "Build the RIFE/ncnn (Vulkan) plugin (libkestrel-rife-ncnn.so)" OFF)
@@ -56,6 +57,7 @@ add_library(kestrel_core STATIC
   src/interp/flow.cpp
   src/io/cube_lut.cpp
   src/io/setup_patterns.cpp
+  src/io/v4l2_format.cpp
   src/subs/tracks.cpp
   src/subs/subtitles.cpp
   src/control/projector.cpp
@@ -123,6 +125,11 @@ if(KESTREL_WITH_FFMPEG)
     list(APPEND KESTREL_APP_LIBS PkgConfig::ALSA)
     list(APPEND KESTREL_APP_DEFS KESTREL_WITH_ALSA=1)
   endif()
+endif()
+
+if(KESTREL_WITH_V4L2)
+  list(APPEND KESTREL_APP_SOURCES src/io/v4l2_source.cpp)
+  list(APPEND KESTREL_APP_DEFS KESTREL_WITH_V4L2=1)
 endif()
 
 if(KESTREL_WITH_DECKLINK)
@@ -248,6 +255,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_settings.cpp
     tests/test_clock.cpp
     tests/test_realtime.cpp
+    tests/test_v4l2.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)

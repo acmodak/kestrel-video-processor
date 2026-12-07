@@ -97,6 +97,41 @@ jobs:
           path: out/
           if-no-files-found: ignore
 
+  # The same engine on 64-bit ARM (RK3588 boards and the like), on GitHub's
+  # ARM runners: build, unit tests and the lavapipe smoke tests. No ncnn
+  # plugin here (the RIFE path is for Nvidia boxes). No packages yet.
+  arm64:
+    name: ARM64 build, unit tests, smoke tests (software GPU)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: C++ unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke tests (engine end to end on lavapipe)
+        run: scripts/ci-smoke.sh build
+
+      - name: Keep mismatching frames
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-mismatches-arm64
+          path: out/
+          if-no-files-found: ignore
+
   node-server:
     name: Node server (Node ${{ matrix.node }}), API contract against the Python server
     runs-on: ubuntu-24.04

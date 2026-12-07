@@ -32,6 +32,7 @@ Options:
 | `KESTREL_WITH_FFMPEG` | ON | file playback |
 | `KESTREL_WITH_ALSA` | ON | audio for file playback |
 | `KESTREL_WITH_X11` | ON | fullscreen window output (shares the screen with Kodi) |
+| `KESTREL_WITH_V4L2` | ON | capture from Video4Linux2 devices (HDMI input of RK3588 boards, USB/PCIe capture cards); needs only the kernel headers |
 | `KESTREL_WITH_DECKLINK` | OFF | capture; set `DECKLINK_SDK_DIR` to the Desktop Video SDK's `Linux/include` (headers only: the driver is found at run time) |
 | `KESTREL_WITH_TENSORRT` | OFF | builds the RIFE plugin `libkestrel-rife-trt.so`; needs CUDA and TensorRT (`TENSORRT_DIR`) |
 | `KESTREL_TENSORRT_STUBS` | OFF | link the plugin against stand-ins with NVIDIA's library names instead of the real libraries (package builds; set `CUDA_INCLUDE_DIR`, `KESTREL_TENSORRT_MAJOR`) |
@@ -111,6 +112,33 @@ sudo scripts/test-package-install.sh build-pkg/packages   # install, check, purg
 ```
 
 `docs/install.md` describes the packages and how releases are made.
+
+## ARM boards (RK3588)
+
+Kestrel builds and passes its tests on 64-bit ARM (CI job `arm64`, on
+Ubuntu 24.04), but there are no ARM packages yet: build from source with the
+steps above, or `sudo scripts/install.sh`. It was written for the Radxa
+ROCK 5 ITX (RK3588) and should suit other RK3588 boards.
+
+What to expect:
+
+- **GPU:** the board's Mali GPU through Mesa's Vulkan driver (PanVK).
+  Kestrel needs what libplacebo needs, so use a recent Mesa and check that
+  `vulkaninfo --summary` lists the Mali GPU (not only `llvmpipe`, the
+  software driver, which is far too slow). The Mali is much slower than the
+  Nvidia cards Kestrel is built around: tone mapping and geometry yes, motion
+  interpolation no (leave it off).
+- **Films (source `file`):** decoded on the CPU by default. The RK3588's
+  hardware decoders (H.264, HEVC including 10-bit) work through the kernel's
+  V4L2 request API, which needs a recent mainline kernel and an FFmpeg built
+  with the V4L2 request patches (not in Ubuntu's FFmpeg yet; upstream review:
+  https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847). Build Kestrel against
+  that FFmpeg (point `PKG_CONFIG_PATH` at its `lib/pkgconfig`) and set
+  Input → Hardware decoding to `v4l2request` (auto tries it too). The log
+  then says `hardware decoding: v4l2request (hevc)`. 10-bit films arrive in
+  Rockchip's packed format (nv15 / nv20); Kestrel unpacks them to p010 / p210
+  on the CPU, so all 10 bits reach the picture.
+- **HDMI input (source `v4l2`):** see `docs/capture.md`.
 
 ## Motion interpolation with RIFE
 

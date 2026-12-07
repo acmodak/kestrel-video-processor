@@ -71,6 +71,8 @@
     "source": "testpattern",
     "path": "",
     "decklink_device": 0,
+    "v4l2_device": "/dev/video0",
+    "capture_signal": "auto",
     "loop": false
   },
   "interp": {

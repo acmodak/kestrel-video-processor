@@ -16,7 +16,7 @@ kinds of thread to `SCHED_FIFO`:
 | Thread | Priority | Why |
 |---|---|---|
 | `kestrel-present` (the engine's main loop) | 40 | a late frame is visible judder |
-| `kestrel-capture` (the DeckLink callback) | 35 | the card drops frames if the callback runs late |
+| `kestrel-capture` (the DeckLink callback, or the V4L2 capture thread) | 35 | the card drops frames if the callback runs late |
 | `kestrel-audio` (feeds the receiver) | 30 | an underrun is a click; ALSA's buffer gives it most slack |
 
 Everything else (video and audio decoding, motion estimation, the control

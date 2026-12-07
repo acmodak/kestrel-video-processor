@@ -5,19 +5,23 @@
 // Threads: demux -> {video decode -> frame queue}, {audio decode -> sink}.
 // Subtitle packets are decoded on the demux thread (cheap) into a renderer
 // the present lane asks for the current image.
-// Decoding is on the CPU for now (portable); NVDEC/Vulkan hardware decoding is
-// a later step and only changes how frames are produced, not how they are used.
+// Hardware decoding (input.hwdec): CUDA, VA-API, Vulkan, or V4L2 request
+// (RK3588 and other ARM boards; needs an FFmpeg built with it). Decoded
+// frames are copied to memory and uploaded; Rockchip's packed 10-bit output
+// (nv15, nv20) is unpacked to p010 / p210 on the way.
 #include "core/log.hpp"
 #include "core/realtime.hpp"
 #include "io/audio.hpp"
 #include "io/source.hpp"
 #include "io/spdif.hpp"
+#include "io/v4l2_format.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/pixdesc.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libavutil/log.h>
@@ -27,6 +31,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -36,6 +41,40 @@ extern "C" {
 namespace kestrel {
 
 namespace {
+
+// Rockchip's packed 10-bit formats, which only FFmpeg builds with the V4L2
+// request decoders know (so they are looked up by name): nv15 -> p010,
+// nv20 -> p210. libplacebo cannot upload 4-samples-in-5-bytes data.
+// Returns nullptr for every other format.
+AVFrame *unpack_rockchip_10bit(const AVFrame *f, bool *failed)
+{
+    *failed = false;
+    const char *name = av_get_pix_fmt_name(AVPixelFormat(f->format));
+    if (!name)
+        return nullptr;
+    const bool nv15 = !std::strcmp(name, "nv15"), nv20 = !std::strcmp(name, "nv20");
+    if (!nv15 && !nv20)
+        return nullptr;
+    const AVPixelFormat to = av_get_pix_fmt(nv15 ? "p010le" : "p210le");
+    AVFrame *o = av_frame_alloc();
+    o->format = to;
+    o->width = f->width;
+    o->height = f->height;
+    if (to == AV_PIX_FMT_NONE || av_frame_get_buffer(o, 0) < 0 || av_frame_copy_props(o, f) < 0) {
+        av_frame_free(&o);
+        *failed = true;
+        return nullptr;
+    }
+    const int crows = nv15 ? (f->height + 1) / 2 : f->height;
+    const size_t csamples = size_t((f->width + 1) / 2) * 2;
+    for (int y = 0; y < f->height; y++)
+        unpack_packed10(f->data[0] + size_t(y) * f->linesize[0], size_t(f->width),
+                        reinterpret_cast<uint16_t *>(o->data[0] + size_t(y) * o->linesize[0]));
+    for (int y = 0; y < crows; y++)
+        unpack_packed10(f->data[1] + size_t(y) * f->linesize[1], csamples,
+                        reinterpret_cast<uint16_t *>(o->data[1] + size_t(y) * o->linesize[1]));
+    return o;
+}
 
 // Bounded queue of owned FFmpeg objects.
 template <typename T, void (*Free)(T **)>
@@ -383,9 +422,17 @@ private:
             return false;
         std::vector<AVHWDeviceType> want;
         if (hwdec_ == "auto")
-            want = {AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_VULKAN};
-        else
+            // Nvidia first; V4L2 request (ARM boards) only exists in FFmpeg
+            // builds that carry it, and is skipped elsewhere.
+            want = {AV_HWDEVICE_TYPE_CUDA, AV_HWDEVICE_TYPE_VAAPI, AV_HWDEVICE_TYPE_VULKAN,
+                    av_hwdevice_find_type_by_name("v4l2request")};
+        else {
             want = {av_hwdevice_find_type_by_name(hwdec_.c_str())};
+            if (want[0] == AV_HWDEVICE_TYPE_NONE)
+                KLOGW("ffmpeg", "this FFmpeg build has no %s decoding (%s)", hwdec_.c_str(),
+                      hwdec_ == "v4l2request" ? "it needs FFmpeg with the V4L2 request API patches, see docs/build.md"
+                                              : "rebuild FFmpeg with it");
+        }
         for (AVHWDeviceType type : want) {
             if (type == AV_HWDEVICE_TYPE_NONE)
                 continue;
@@ -754,6 +801,17 @@ private:
                     av_frame_move_ref(f, sw);
                     av_frame_free(&sw);
                 }
+                bool unpack_failed = false;
+                if (AVFrame *u = unpack_rockchip_10bit(f, &unpack_failed)) {
+                    if (!unpacked_logged_.exchange(true))
+                        KLOGI("ffmpeg", "unpacking %s (Rockchip 10-bit) on the CPU", av_get_pix_fmt_name(AVPixelFormat(f->format)));
+                    av_frame_unref(f);
+                    av_frame_move_ref(f, u);
+                    av_frame_free(&u);
+                } else if (unpack_failed) {
+                    av_frame_unref(f);
+                    continue;
+                }
                 AVFrame *c = av_frame_clone(f);
                 c->opaque = reinterpret_cast<void *>(intptr_t(gen));
                 vfq_.push(c, abort_);
@@ -852,6 +910,7 @@ private:
     std::string hwdec_ = "auto";
     enum AVPixelFormat hw_pix_fmt_ = AV_PIX_FMT_NONE;
     std::atomic<bool> hw_warned_{false};
+    std::atomic<bool> unpacked_logged_{false};
     std::unique_ptr<SpdifPacker> packer_;
     bool bitstream_ = false;
     std::vector<uint8_t> iec_;

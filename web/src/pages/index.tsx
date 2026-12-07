@@ -51,7 +51,8 @@ export const PAGES: Page[] = [
   { id: "room", title: "Room", section: "Screen and room", render: () => <Room /> },
   { id: "input", title: "Input", section: "Sources", render: () => (
     <GroupsPage groups={[
-      ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.decklink_device"]],
+      ["Source", ["input.source", "input.path", "input.loop", "input.hwdec"]],
+      ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal"]],
       ["Latency", ["input.game_mode"]],
     ]}>
       <Remote />

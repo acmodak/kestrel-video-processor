@@ -1,10 +1,16 @@
-# HDMI capture (DeckLink)
+# HDMI capture
 
-Kestrel takes HDMI sources through a Blackmagic DeckLink card and processes
-them like files: look-ahead tone mapping, aspect handling, NLS, interpolation,
-calibration.
+Kestrel takes HDMI sources and processes them like files: look-ahead tone
+mapping, aspect handling, NLS, interpolation, calibration. Two kinds of
+capture device work:
 
-## Set up
+- **Blackmagic DeckLink** (source `decklink`): the main route on the x86 box;
+  10/12-bit, HDR metadata per frame.
+- **Any Video4Linux2 device** (source `v4l2`): the HDMI input built into
+  Rockchip RK3588 boards (Radxa ROCK 5B / 5 ITX, Orange Pi 5 Plus), and USB
+  or PCIe capture cards with a Linux driver. See [V4L2 capture](#v4l2-capture).
+
+## DeckLink set up
 
 1. Install Blackmagic **Desktop Video** (the driver) for Linux from
    Blackmagic's support site.
@@ -47,8 +53,58 @@ Capture cards only receive signals without HDCP copy protection. Sources such
 as a PC, game consoles with HDCP switched off, or cameras work; protected
 signals (most disc players and streaming devices) show no picture.
 
+## V4L2 capture
+
+Built into every package (`kestreld --version` says `capture: ..., V4L2`); it
+needs no extra driver beyond the device's own.
+
+1. Find the device: `v4l2-ctl --list-devices` (package `v4l-utils`). On RK3588
+   boards the HDMI input is usually `/dev/video0` (driver `snps_hdmirx` in
+   the mainline kernel, `rk_hdmirx` in Rockchip's).
+2. HDMI receivers only: tell the source what the input accepts (its EDID),
+   or players send 1080p:
+   `v4l2-ctl -d /dev/video0 --set-edid type=hdmi-4k-600mhz`. Check the signal
+   with `v4l2-ctl -d /dev/video0 --query-dv-timings`.
+3. In the web UI's Input page choose source `v4l2` and set **V4L2 device**
+   (Capture group), or start the engine with `-i v4l2:/dev/video0`.
+
+What Kestrel does with it:
+
+- **Format:** the best one the device offers: bit depth first (P010, P012,
+  Y210 over 8-bit), then chroma (4:4:4, then 4:2:2, then 4:2:0). Taken:
+  P010, P012, Y210/Y212/Y216, NV12/NV16/NV24 (and the swapped and "M"
+  variants), YUV420/422 planar, YUYV/UYVY/YVYU/VYUY, 8-bit RGB. Compressed
+  formats (MJPEG, H.264 from cheap USB sticks) are not taken. The log says
+  what was chosen: `v4l2  input 3840x2160 @ 60.000, NV16 (8-bit 4:2:2), ...`.
+- **Signal changes** (new resolution or rate, cable out) restart capture by
+  themselves; with no signal Kestrel waits.
+- **Colour:** as the driver reports it (primaries, transfer, matrix, range).
+  Some HDMI receivers do not pass on the HDR InfoFrame, and V4L2 has no way
+  to report HLG: if HDR shows washed out, set **Capture signal** to `hdr10`
+  (or `hlg`). Mastering levels come from the driver when it has them,
+  otherwise 1000 nits.
+- **Clock:** the driver's buffer timestamps feed the clock lock, as with
+  DeckLink. The capture thread runs at real-time priority 35.
+- **Audio** is not captured: route it around the processor (see above).
+
+Limits to know:
+
+- **8-bit receivers.** The RK3588's HDMI input appears to deliver 8 bits per
+  component only. HDR10 then arrives with 8 bits and gradients may band;
+  Kestrel warns in the log when that happens. Check what yours offers with
+  `v4l2-ctl -d /dev/video0 --list-formats-ext` while an HDR source plays.
+- **GPU.** An RK3588 board has no slot for a graphics card; its Mali GPU is
+  far slower than the Nvidia cards Kestrel is built around. Expect tone
+  mapping and geometry at 1080p, perhaps 4K; motion interpolation is out of
+  reach. Kestrel is packaged for x86 only so far; on ARM build it from
+  source (`docs/build.md`, ARM boards). Rockchip's packed 10-bit formats
+  (NV15, NV20, NV30) are taken too, should a receiver driver offer them.
+- **HDCP:** same as DeckLink, protected signals show no picture.
+
 ## Status
 
-The capture code builds and links against the DeckLink SDK 12 headers but has
-not yet run on a card. On first use, please send the output of
+The DeckLink code builds and links against the DeckLink SDK 12 headers but has
+not yet run on a card. The V4L2 code is built and tested here (format choice,
+colour signalling, unpacking, GPU upload of every layout on a software GPU)
+but has not yet run on a device. On first use, please send the output of
 `journalctl -u kestreld` and a Debug-tab trace if anything is off.

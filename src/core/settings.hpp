@@ -129,11 +129,15 @@ struct CalibrationSettings {
 };
 
 struct InputSettings {
-    std::string source = "testpattern";  // testpattern | file | decklink | idle
+    std::string source = "testpattern";  // testpattern | file | decklink | v4l2 | idle | patterns
     std::string path;                    // file to play
     int decklink_device = 0;
+    std::string v4l2_device = "/dev/video0"; // V4L2 capture device (e.g. the RK3588 HDMI input)
+    // What a capture input carries: auto = what the device reports; sdr,
+    // hdr10, hlg override it (for receivers that do not report HDR).
+    std::string capture_signal = "auto";
     bool loop = false;
-    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | no
+    std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.
     // auto: on for capture input above 30 fps.
     std::string game_mode = "auto";      // off | on | auto

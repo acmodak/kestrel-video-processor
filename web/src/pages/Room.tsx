@@ -19,7 +19,7 @@ interface RoomState {
 const EVENT_NAMES: Record<string, string> = { hdr: "Content", aspect: "Film shape", playback: "Playback", input: "Input", game: "Game mode" };
 const VALUE_NAMES: Record<string, string> = { hdr: "HDR", sdr: "SDR", narrow: "narrow (16:9, 1.85)", medium: "medium (2.00 to 2.20)",
   wide: "scope (2.2 and wider)", playing: "playing", paused: "paused", ended: "ended", idle: "idle", file: "file",
-  decklink: "capture", patterns: "patterns", testpattern: "test pattern", on: "on", off: "off" };
+  decklink: "capture", v4l2: "capture (V4L2)", patterns: "patterns", testpattern: "test pattern", on: "on", off: "off" };
 
 export function Room() {
   const { toast } = useStore();
