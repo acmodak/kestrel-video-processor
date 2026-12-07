@@ -128,31 +128,36 @@ done
 say "Set-up patterns and zone convergence"
 # y4m_rgb FILE : the last frame as an RGB array (BT.709 limited range), for the checks below.
 cat >"$WORK/y4m.py" <<'PYEOF'
-import sys
-import numpy as np
-def last_frame_rgb(path):
-    d = open(path, "rb").read()
-    head = d[:d.index(b"\n")].split()
-    W = int([h for h in head if h[:1] == b"W"][0][1:]); H = int([h for h in head if h[:1] == b"H"][0][1:])
-    s = d.rindex(b"FRAME\n") + 6
-    a = np.frombuffer(d[s:s + W * H * 6], dtype="<u2").astype(np.float64).reshape(3, H, W)
-    y, u, v = (a[0] - 64) / 876, (a[1] - 512) / 896, (a[2] - 512) / 896
-    return np.stack([y + 1.5748 * v, y - 0.1873 * u - 0.4681 * v, y + 1.8556 * u], -1)
+# Plain Python (no numpy on the CI runner): reads one pixel of the last
+# frame of a 4:4:4 10-bit y4m as RGB (BT.709, limited range, 0..1).
+import struct
+class Frame:
+    def __init__(self, path):
+        d = open(path, "rb").read()
+        head = d[:d.index(b"\n")].split()
+        self.w = int([h for h in head if h[:1] == b"W"][0][1:]); self.h = int([h for h in head if h[:1] == b"H"][0][1:])
+        self.d, self.s = d, d.rindex(b"FRAME\n") + 6
+    def code(self, plane, x, y):
+        o = self.s + 2 * (plane * self.w * self.h + y * self.w + x)
+        return struct.unpack_from("<H", self.d, o)[0]
+    def rgb(self, x, y):
+        Y, u, v = (self.code(0, x, y) - 64) / 876, (self.code(1, x, y) - 512) / 896, (self.code(2, x, y) - 512) / 896
+        return (Y + 1.5748 * v, Y - 0.1873 * u - 0.4681 * v, Y + 1.8556 * u)
 PYEOF
 PB='"display":{"width":640,"height":360,"output":"sdr_bt709"}'
 if run pat_steps -i patterns:grey_steps -o "y4m:$WORK/steps.y4m" -n 2 -s "{$PB}" &&
    run pat_black -i patterns:black_clipping -o "y4m:$WORK/black.y4m" -n 2 -s "{$PB}"; then
     if python3 - "$WORK" <<'PYEOF'
 import sys; sys.path.insert(0, sys.argv[1])
-from y4m import last_frame_rgb
-g = last_frame_rgb(sys.argv[1] + "/steps.y4m")[:, :, 1]
-cols = [g[100, int(640 * (i + 0.5) / 21)] for i in range(21)]
+from y4m import Frame
+g = Frame(sys.argv[1] + "/steps.y4m")
+cols = [g.rgb(int(640 * (i + 0.5) / 21), 100)[1] for i in range(21)]
 assert all(b > a for a, b in zip(cols, cols[1:])), ("grey steps not rising", cols)
 assert cols[0] < 0.01 and cols[-1] > 0.98, cols
-b = last_frame_rgb(sys.argv[1] + "/black.y4m")[:, :, 1]
+b = Frame(sys.argv[1] + "/black.y4m")
 bw = 640 / 15.5
-bar = lambda i: b[180, int(bw * (1 + 1.5 * i))]
-bg = b[180, 3]
+bar = lambda i: b.rgb(int(bw * (1 + 1.5 * i)), 180)[1]
+bg = b.rgb(3, 180)[1]
 assert abs(bar(0) - bg) < 0.002 and abs(bar(2) - bg) < 0.002, ("below-black bars must vanish", bar(0), bar(2), bg)
 assert bar(4) > bg + 0.005, ("bar 72 must show", bar(4), bg)
 print("grey steps rise 0..100 %; black clipping bars <= 64 vanish, 72 shows")
@@ -165,11 +170,11 @@ CONV='"geometry":{"enabled":true,"conv_cols":3,"conv_rows":3,"conv":[[[0,0,0,0],
 if run conv -i patterns:framing -o "y4m:$WORK/conv.y4m" -n 2 -s "{$PB,$CONV}"; then
     if python3 - "$WORK" <<'PYEOF'
 import sys; sys.path.insert(0, sys.argv[1])
-import numpy as np
-from y4m import last_frame_rgb
-f = last_frame_rgb(sys.argv[1] + "/conv.y4m")
+from y4m import Frame
+f = Frame(sys.argv[1] + "/conv.y4m")
 def centroid(row, ch, x0, x1):
-    v = np.clip(f[row, x0:x1, ch], 0, None); return (v * np.arange(x0, x1)).sum() / v.sum()
+    v = [max(f.rgb(x, row)[ch], 0.0) for x in range(x0, x1)]
+    return sum(a * x for a, x in zip(v, range(x0, x1))) / sum(v)
 d_mid = centroid(170, 0, 300, 340) - centroid(170, 1, 300, 340)   # centre line near the centre point
 d_edge = centroid(5, 0, 300, 340) - centroid(5, 1, 300, 340)      # centre line at the top edge
 assert 1.4 < d_mid < 2.4, ("red not shifted at the centre", d_mid)
