@@ -28,8 +28,12 @@ def _smoothstep(e0, e1, x):
     return t * t * (3.0 - 2.0 * t)
 
 
-def synthesize(a, b, fwd, bwd, t, confidence=0.5, flow_mode="bilinear"):
-    """The frame at time t between a and b, as Kestrel's shader builds it."""
+def synthesize(a, b, fwd, bwd, t, confidence=0.5, flow_mode="bilinear", still=0.0):
+    """The frame at time t between a and b, as Kestrel's shader builds it.
+
+    still: Kestrel's still-area threshold in flow pixels (interp.still_px scaled
+    to the flow image; the synthset capture records it). 0 turns it off.
+    """
     n, _, h, w = a.shape
     fh, fw = fwd.shape[-2:]
     inv = torch.tensor([1.0 / fw, 1.0 / fh], dtype=a.dtype, device=a.device).view(1, 2, 1, 1)
@@ -72,7 +76,18 @@ def synthesize(a, b, fwd, bwd, t, confidence=0.5, flow_mode="bilinear"):
     warped = torch.where(s > 1e-4, warped, near)
     conf = max(float(confidence), 1e-3)
     trust = _smoothstep(0.5 * conf, conf, torch.maximum(ca, cb))
-    return near + (warped - near) * trust
+    out = near + (warped - near) * trust
+    if still > 0:
+        # Largest motion here and one flow pixel around, either direction:
+        # where it is below `still`, the nearer real frame is kept.
+        m = None
+        for ox, oy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = uv + torch.tensor([ox, oy], dtype=a.dtype, device=a.device).view(1, 2, 1, 1) * inv
+            mq = torch.maximum(_sample(fwd, q, flow_mode).norm(dim=1, keepdim=True),
+                               _sample(bwd, q, flow_mode).norm(dim=1, keepdim=True))
+            m = mq if m is None else torch.maximum(m, mq)
+        out = near + (out - near) * _smoothstep(still, 2.0 * still, m)
+    return out
 
 
 def midpoint_to_motion(flow):

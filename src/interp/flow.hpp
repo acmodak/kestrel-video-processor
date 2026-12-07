@@ -61,6 +61,17 @@ std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const s
 // Chooses the backend from settings, falling back to the CPU estimator.
 std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int width, int height);
 
+// How far one motion estimate can be trusted, measured on the CPU in the
+// analysis lane (not part of the plugin ABI).
+struct FlowStats {
+    // Share (0..1) of pixels whose forward and backward motion disagree. Pixels
+    // that move out of the picture are not counted either way.
+    float inconsistent = 0;
+    // 90th percentile of motion among the consistent pixels, in flow pixels per frame.
+    float speed = 0;
+};
+FlowStats measure_flow(const FlowField &f);
+
 // Luma (or first channel) of an RGB flow image.
 FlowImage to_luma(const FlowImage &rgb);
 

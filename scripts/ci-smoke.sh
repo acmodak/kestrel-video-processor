@@ -70,6 +70,27 @@ if run interp -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true}}"
 fi
 
 # ---------------------------------------------------------------------------
+say "Motion safeguards: adaptive smoothness and flow failure"
+# The clip's motion is about a third of the picture width per second.
+# Adaptive, full smoothness only for a screen crossed in 0.5 s: almost nothing made.
+if run adapt_fast -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"adapt_seconds\":0.5}}"; then
+    syn=$(counter adapt_fast synthesised)
+    (( syn <= 10 )) && pass "slow motion for this setting: $syn synthesised" || fail "adapt 0.5 s: $syn synthesised"
+fi
+# ...and for a screen crossed in 20 s: the same as without it.
+if run adapt_slow -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"adapt_seconds\":20}}"; then
+    syn=$(counter adapt_slow synthesised); full=$(counter interp synthesised)
+    (( syn == full )) && pass "fast motion for this setting: $syn synthesised, as without it" \
+        || fail "adapt 20 s: $syn synthesised, $full without"
+fi
+# Flow failure at 5 % (a strict threshold): the CPU estimate of this clip fails it.
+if run flowfail -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":5}}"; then
+    ff=$(counter flowfail "flow failed"); syn=$(counter flowfail synthesised)
+    (( ff > 100 && syn < 150 )) && pass "$ff frames shown real after failed motion, $syn synthesised" \
+        || fail "flow_fail 5: $ff failed, $syn synthesised"
+fi
+
+# ---------------------------------------------------------------------------
 say "Picture matches the reference frames"
 # Output frames: two real, two made by interpolation, two either side of the scene cut.
 REF_FRAMES=(0 2 101 179 181 280)

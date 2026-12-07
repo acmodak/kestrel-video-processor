@@ -336,6 +336,11 @@
   ],
   "type": "choice"
  },
+ "interp.adapt_seconds": {
+  "max": 30.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "interp.confidence": {
   "max": 1.0,
   "min": 0.0,
@@ -351,6 +356,11 @@
    "nvof"
   ],
   "type": "choice"
+ },
+ "interp.flow_fail": {
+  "max": 100.0,
+  "min": 5.0,
+  "type": "float"
  },
  "interp.flow_width": {
   "max": 3840,
@@ -371,6 +381,11 @@
  "interp.scene_cut": {
   "max": 50.0,
   "min": 0.5,
+  "type": "float"
+ },
+ "interp.still_px": {
+  "max": 4.0,
+  "min": 0.0,
   "type": "float"
  },
  "interp.strength": {

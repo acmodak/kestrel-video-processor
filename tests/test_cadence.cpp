@@ -95,3 +95,63 @@ TEST(cadence_millisecond_timestamps_neither_skip_nor_repeat)
         CHECK(repeats == 0);
     }
 }
+
+// Motion-adaptive smoothness re-plans a full-strength step: it must land where
+// planning at that strength directly would.
+TEST(cadence_with_strength_matches_planning_at_that_strength)
+{
+    CadenceParams full;
+    full.mode = InterpMode::Flow;
+    for (float s : {0.0f, 0.1f, 0.35f, 0.5f, 0.8f, 1.0f}) {
+        CadenceParams p = full;
+        p.strength = s;
+        auto direct = ideal_cadence(24, 120, 40, p);
+        auto raw = ideal_cadence(24, 120, 40, full);
+        for (size_t k = 0; k < raw.size(); k++) {
+            CadenceStep re = with_strength(raw[k], s);
+            CHECK(re.a == direct[k].a);
+            CHECK(re.b == direct[k].b);
+            CHECK_NEAR(re.t, direct[k].t, 1e-6);
+        }
+    }
+}
+
+TEST(cadence_with_strength_zero_shows_real_frames)
+{
+    CadenceParams full;
+    full.mode = InterpMode::Flow;
+    for (auto &st : ideal_cadence(24, 120, 20, full)) {
+        CadenceStep re = with_strength(st, 0.0f);
+        CHECK(!re.synthesize());
+        CHECK(re.a == re.b);
+    }
+}
+
+TEST(adapt_factor_ramps_with_speed)
+{
+    // Off: always full.
+    CHECK_NEAR(adapt_factor(0.0f, 0.0f), 1.0, 1e-6);
+    // Crossing the screen in 8 s = 0.125 widths/s gives full smoothness...
+    CHECK_NEAR(adapt_factor(0.125f, 8.0f), 1.0, 1e-6);
+    CHECK_NEAR(adapt_factor(0.5f, 8.0f), 1.0, 1e-6);
+    // ...a quarter of that speed or slower, none...
+    CHECK_NEAR(adapt_factor(0.03125f, 8.0f), 0.0, 1e-6);
+    CHECK_NEAR(adapt_factor(0.0f, 8.0f), 0.0, 1e-6);
+    // ...and it rises smoothly in between.
+    float lo = adapt_factor(0.05f, 8.0f), mid = adapt_factor(0.078125f, 8.0f), hi = adapt_factor(0.11f, 8.0f);
+    CHECK(lo > 0 && lo < mid && mid < hi && hi < 1);
+    CHECK_NEAR(mid, 0.5, 1e-5);
+}
+
+TEST(ramp_factor_starts_before_and_ends_after)
+{
+    // A pan starts two pairs ahead: smoothing already partly on.
+    CHECK_NEAR(ramp_factor({0, 0, 0, 0, 0, 1, 1}, 3), 0.5, 1e-6);
+    // Inside the pan: full.
+    CHECK_NEAR(ramp_factor({1, 1, 1, 1, 1, 1, 1}, 3), 1.0, 1e-6);
+    // The pan ended three pairs ago: a quarter left.
+    CHECK_NEAR(ramp_factor({1, 0, 0, 0, 0, 0, 0}, 3), 0.25, 1e-6);
+    // Unknown pairs (unmeasured or across a cut) count for nothing.
+    CHECK_NEAR(ramp_factor({-1, -1, -1, 0.2f, -1, -1, -1}, 3), 0.2, 1e-6);
+    CHECK_NEAR(ramp_factor({-1, -1, -1, -1, -1, -1, -1}, 3), 0.0, 1e-6);
+}

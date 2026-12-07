@@ -75,6 +75,7 @@ Menu::Menu()
             {"Interpolation", K::Bool, "interp.enabled"},
             {"Method", K::Choice, "interp.mode"},
             {"Smoothness", K::Number, "interp.strength", 0.1, {}, "", 1},
+            {"Smooth only motion faster than", K::Number, "interp.adapt_seconds", 1, {}, " s", 0},
             {"Game mode", K::Choice, "input.game_mode"},
         }},
         {"subs", "Subtitles and audio", {

@@ -519,6 +519,7 @@ bool Engine::ingest_one(bool block)
                 if (prev->flow_img && !prev->flow_requested && prev->index + 1 == rec->index) {
                     std::lock_guard<std::mutex> lk(flow_m_);
                     flow_jobs_.push_back({prev->index, prev->flow_img, fi});
+                    flow_pending_++;
                     prev->flow_requested = true;
                     prev->flow_img.reset();
                     flow_cv_.notify_one();
@@ -582,9 +583,20 @@ void Engine::flow_worker()
         auto t0 = clk::now();
         auto field = std::make_shared<FlowField>();
         bool ok = flow_est_->estimate(*job.a, *job.b, *field);
+        PairMotion pm;
+        if (ok) {
+            const FlowStats st = measure_flow(*field);
+            pm.inconsistent = st.inconsistent;
+            pm.widths_per_frame = field->width > 0 ? st.speed / float(field->width) : 0.0f;
+            KLOGD("flow", "pair %lld: %.1f%% inconsistent, speed %.2f flow px", (long long)job.index,
+                  100.0 * st.inconsistent, st.speed);
+        }
         double ms = ms_since(t0);
         std::lock_guard<std::mutex> lk(flow_m_);
         flow_done_[job.index] = ok ? field : nullptr;
+        if (ok)
+            flow_stats_[job.index] = pm;
+        flow_pending_--;
         flow_ms_ = flow_ms_ == 0 ? ms : flow_ms_ * 0.9 + ms * 0.1;
         flow_cv_.notify_all();
     }
@@ -603,6 +615,34 @@ void Engine::drop_before(int64_t idx)
     std::lock_guard<std::mutex> lk(flow_m_);
     for (auto it = flow_done_.begin(); it != flow_done_.end();)
         it = it->first < idx ? flow_done_.erase(it) : std::next(it);
+    // Keep a few earlier pairs: adaptive smoothness looks back to ramp out after a pan.
+    for (auto it = flow_stats_.begin(); it != flow_stats_.end();)
+        it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
+}
+
+float Engine::adaptive_strength(int64_t a, double fps)
+{
+    constexpr int R = 3; // pairs: an eighth of a second at 24 fps, each side
+    auto is_cut = [&](int64_t i) {
+        const FrameRecord *r = find(i);
+        return r && r->tone && r->tone->scene_cut;
+    };
+    const float fail = settings_.interp.flow_fail / 100.0f;
+    std::vector<float> f(2 * R + 1, -1.0f);
+    std::lock_guard<std::mutex> lk(flow_m_);
+    auto factor = [&](int64_t p) -> float {
+        auto it = flow_stats_.find(p);
+        if (it == flow_stats_.end() || (fail < 1.0f && it->second.inconsistent > fail))
+            return -1.0f;
+        return adapt_factor(float(it->second.widths_per_frame * fps), settings_.interp.adapt_seconds);
+    };
+    f[R] = factor(a);
+    // Outward from the current pair, never past a cut (pair p ends at frame p + 1).
+    for (int k = 1; k <= R && !is_cut(a + k); k++)
+        f[size_t(R + k)] = factor(a + k);
+    for (int k = 1; k <= R && !is_cut(a - k + 1); k++)
+        f[size_t(R - k)] = factor(a - k);
+    return ramp_factor(f, R);
 }
 
 bool Engine::present_one()
@@ -685,7 +725,27 @@ bool Engine::present_one()
     CadenceParams cp;
     cp.mode = interp_mode(settings_.interp);
     cp.strength = settings_.interp.strength;
-    CadenceStep step = plan_step(t, times, idx, cp);
+    CadenceStep step;
+    float strength = cp.strength;
+    if (cp.mode != InterpMode::Repeat && settings_.interp.adapt_seconds > 0) {
+        // Motion-adaptive: plan at full strength to learn the pair, then pull
+        // the step toward the real frame as much as that pair's motion asks.
+        CadenceParams full = cp;
+        full.strength = 1.0f;
+        step = plan_step(t, times, idx, full);
+        if (step.synthesize()) {
+            if (!realtime) {
+                // Offline runs must not depend on timing: wait for the motion of
+                // every pair queued so far (the look-ahead), as synthesis does.
+                std::unique_lock<std::mutex> lk(flow_m_);
+                flow_cv_.wait_for(lk, std::chrono::seconds(30), [&] { return flow_pending_ <= 0 || stop_.load(); });
+            }
+            strength = cp.strength * adaptive_strength(step.a, fps);
+            step = with_strength(step, strength);
+        }
+    } else {
+        step = plan_step(t, times, idx, cp);
+    }
     FrameRecord *A = find(step.a), *B = find(step.b);
     if (!A)
         return !eof_;
@@ -720,17 +780,35 @@ bool Engine::present_one()
             counters_.flow_late++;
         }
     }
+    // Motion that could not be followed (a whip pan, a flash): like a cut.
+    std::optional<PairMotion> motion;
+    if (flow_used) {
+        std::lock_guard<std::mutex> lk(flow_m_);
+        if (auto it = flow_stats_.find(A->index); it != flow_stats_.end())
+            motion = it->second;
+    }
+    if (synth && motion && settings_.interp.flow_fail < 100 &&
+        motion->inconsistent * 100.0f > settings_.interp.flow_fail) {
+        synth = false;
+        fallback = "flow-fail";
+        counters_.flow_failed++;
+    }
 
     const FrameRecord *nearest = (step.t < 0.5f || !B) ? A : B;
     const WorkingFrame *show = &nearest->working;
     ToneDecision tone = nearest->tone ? *nearest->tone : ToneDecision{};
     double t_synth = 0;
+    float still_used = 0; // flow pixels, for the synthset capture
     if (synth) {
         auto t0 = clk::now();
         SynthParams sp;
         sp.t = step.t;
         sp.confidence = settings_.interp.confidence;
         sp.use_flow = cp.mode == InterpMode::Flow;
+        // Still areas keep the real frame (threshold in flow pixels).
+        if (flow_used && A->working.width > 0)
+            sp.still = settings_.interp.still_px * float(A->gpu_flow.width) / float(A->working.width);
+        still_used = sp.still;
         if (synth_->run(A->working, B->working, flow_used ? &A->gpu_flow : nullptr, sp, synth_out_)) {
             show = &synth_out_;
             if (A->tone && B->tone) {
@@ -785,8 +863,9 @@ bool Engine::present_one()
                       save_tex(base + ".out.pfm", synth_out_.tex, synth_out_.width, synth_out_.height) &&
                       flow_pfm(f.fwd, base + ".fwd.pfm") && flow_pfm(f.bwd, base + ".bwd.pfm");
             if (FILE *j = std::fopen((base + ".json").c_str(), "w")) {
-                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s}\n", step.t,
-                             std::max(settings_.interp.confidence, 1e-3f), ctx_->flow_linear() ? "true" : "false");
+                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s, \"still\": %.9g}\n",
+                             step.t, std::max(settings_.interp.confidence, 1e-3f),
+                             ctx_->flow_linear() ? "true" : "false", still_used);
                 std::fclose(j);
             }
             KLOGI("debug", "tap synthset (t=%.3f) -> %s.*: %s", step.t, base.c_str(), ok ? "ok" : "failed");
@@ -871,7 +950,7 @@ bool Engine::present_one()
         last_step_ = step;
     }
     if (trace_)
-        trace_frame(step, tone, synth, flow_used, fallback);
+        trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback);
 
     drop_before(A->index);
     if (settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
@@ -890,8 +969,10 @@ void Engine::restart_source()
     }
     {
         std::lock_guard<std::mutex> lk(flow_m_);
+        flow_pending_ -= int(flow_jobs_.size()); // a running job still counts itself down
         flow_jobs_.clear();
         flow_done_.clear();
+        flow_stats_.clear();
     }
     if (source_)
         source_->release_gpu(gpu);
@@ -1223,8 +1304,10 @@ void Engine::apply_transport()
         }
         {
             std::lock_guard<std::mutex> lk(flow_m_);
+            flow_pending_ -= int(flow_jobs_.size());
             flow_jobs_.clear();
             flow_done_.clear();
+            flow_stats_.clear();
         }
         source_->seek(to);
         tracker_.reset();
@@ -1299,9 +1382,9 @@ int Engine::run()
         }
     }
     pl_gpu_finish(ctx_->gpu());
-    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld dropped",
+    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped",
           (long long)counters_.presented, (long long)counters_.synthesized,
-          (long long)counters_.flow_late, (long long)counters_.dropped);
+          (long long)counters_.flow_late, (long long)counters_.flow_failed, (long long)counters_.dropped);
     return counters_.render_errors > 0 ? 2 : 0;
 }
 
@@ -1340,7 +1423,7 @@ void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
 }
 
 void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
-                         const char *fallback)
+                         float strength, const PairMotion *motion, const char *fallback)
 {
     json j = {{"out", counters_.presented},
               {"time", now()},
@@ -1354,8 +1437,15 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
               {"cut", d.scene_cut},
               {"shot_return", d.shot_return},
               {"scene_floor", d.scene_floor_nits},
+              {"strength", strength},
               {"ms", {{"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
                       {"frame", times_.frame}, {"flow", times_.flow}}}};
+    if (motion) {
+        // Share of the motion estimate that failed its check; motion speed in
+        // picture widths per second (90th percentile).
+        j["inconsistent"] = motion->inconsistent;
+        j["speed"] = motion->widths_per_frame * snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+    }
     if (fallback)
         j["fallback"] = fallback;
     std::fprintf(trace_, "%s\n", j.dump().c_str());
@@ -1378,7 +1468,7 @@ json Engine::status_json()
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
-                      {"dropped", counters_.dropped}, {"scene_cuts", counters_.scene_cuts},
+                      {"flow_failed", counters_.flow_failed}, {"dropped", counters_.dropped}, {"scene_cuts", counters_.scene_cuts},
                       {"render_errors", counters_.render_errors}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},

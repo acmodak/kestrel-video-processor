@@ -26,7 +26,7 @@ def main():
     A, B, out = (read_pfm(f"{a.base}.{n}.pfm") for n in ("a", "b", "out"))
     fwd, bwd = (read_pfm(f"{a.base}.{n}.pfm")[:, :2] for n in ("fwd", "bwd"))
     mode = "bilinear" if meta.get("flow_linear", True) else "nearest"
-    ours = synthesize(A, B, fwd, bwd, meta["t"], meta["confidence"], flow_mode=mode)
+    ours = synthesize(A, B, fwd, bwd, meta["t"], meta["confidence"], flow_mode=mode, still=meta.get("still", 0.0))
     d = (ours - out).abs()
     mean, p99, mx = d.mean().item(), d.flatten().quantile(0.99).item(), d.max().item()
     # How different the engine's frame is from simply showing the nearer frame:

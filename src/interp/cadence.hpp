@@ -27,6 +27,21 @@ struct CadenceParams {
 CadenceStep plan_step(double time, const std::vector<double> &frame_times,
                       const std::vector<int64_t> &frame_indices, const CadenceParams &p);
 
+// The same step with another strength: `s` must have been planned at strength 1.
+// Used when the strength depends on the frame pair (motion-adaptive smoothness).
+CadenceStep with_strength(const CadenceStep &s, float strength);
+
+// Motion-adaptive smoothness for one pair: 1 for motion at least as fast as
+// crossing the picture in `adapt_seconds`, 0 at a quarter of that speed, smooth
+// in between. `widths_per_s`: motion in picture widths per second.
+float adapt_factor(float widths_per_s, float adapt_seconds);
+
+// Spread the factors of neighbouring pairs so smoothing starts before a pan
+// and ends after it. `f` holds 2 * radius + 1 factors, the current pair in the
+// middle; a negative entry is unknown (not measured, or across a cut). Returns
+// the largest factor, each reduced by its distance: 1 - d / (radius + 1).
+float ramp_factor(const std::vector<float> &f, int radius);
+
 // Common frame rates, recognised from an approximate value (23.976 etc.).
 double snap_frame_rate(double fps);
 
