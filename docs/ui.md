@@ -76,43 +76,54 @@ browser tab, never interrupts the picture.
 
 ## The page
 
+Four parts: the **top bar**, the **signal chain** under it, the **rail** of
+pages on the left, the **settings** of the page you are on in the middle, and
+the **monitor** (picture and scopes) on the right. On a narrower screen the
+monitor moves below the settings; on a phone everything stacks, with the
+pages as a row you can scroll sideways.
+
 ### Top bar
 
 | Item | What it is |
 |---|---|
 | **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
-| **Tabs** | The settings pages, described below. |
-| **Profile…** | Quick load of a saved profile. |
+| **Theme** | **Auto** (the default) follows the device's light or dark setting and changes with it; **Light** or **Dark** fixes it for this browser. The picture, scopes and geometry editor stay dark in both, as on a monitor. |
+| **Profiles** | Quick load of a saved profile. |
 | **Revert** | Shown only while something is unsaved: back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
-| **Save** | Keep the current settings after a restart. An orange dot means there are unsaved changes. |
+| **Save** | Keep the current settings after a restart. A dot on it means there are unsaved changes. |
 
-### Live strip
+### Signal chain
 
-The three cards under the top bar update four times a second.
+The picture's path through the box, in order, with the live state of each
+stage (updated four times a second). Clicking a stage opens its settings.
 
-| Field | Meaning |
+| Stage | Shows |
 |---|---|
-| **Source** | Height of the incoming picture, its frame rate, HDR or SDR, and "audio" when the source carries sound Kestrel plays. |
-| **Output** | Height and refresh rate sent to the display, and the signal type chosen under Display → Signal sent. |
-| **Frame peak** | Brightest part of the current frame, in nits (after the peak percentile is applied). |
-| **Fitted to** | The peak the tone curve is fitted to right now. It follows the frame peak with look-ahead and smoothing, so it changes slowly and before bright moments rather than after them. |
-| **Avg light** | Average brightness of the frame as a percentage of the PQ signal range. A jump in it is how scene cuts are found. |
-| **Scene cuts** | Cuts detected since the source started. |
-| **Shape** | Aspect ratio of the picture as detected from its black bars, and "subs" when subtitles were found inside a bar. |
-| **Interpolated** | Frames made by motion interpolation since the source started. |
-| **Late / dropped** | Late: frames where motion estimation was not ready in time, so a simpler in-between was shown. Dropped: frames the display path could not show at all. Both should stay at 0 on real hardware. |
-| **Clock** | What paces the output: `audio` (playing a file with sound), `wall` (a file without sound), `virtual` (writing to a file, as fast as possible) or `live` (a capture card; with the measured drift between the source's clock and the box's, in parts per million). |
+| **1 · Source** | Height of the incoming picture, HDR or SDR, its frame rate, and "sound" when the source carries sound Kestrel plays. |
+| **2 · Tone mapping** | The brightest part of the current frame → the peak the tone curve is fitted to right now (nits). The fitted peak follows the frame peak with look-ahead and smoothing, so it changes before bright moments rather than after them. Below: the frame's average brightness (% of the PQ range; a jump in it is how scene cuts are found) and the cuts found so far. |
+| **3 · Shape** | The picture's shape as detected from its black bars, the fit chosen, and "subtitles in the bar" when there are some. |
+| **4 · Motion** | The interpolation target, or off / game mode; frames made and late ones (motion estimation not ready in time, so a simpler in-between was shown), or frames the display path dropped. Late and dropped should stay at 0 on real hardware. |
+| **5 · Geometry** | On or off, and the alignment pattern if one is showing. |
+| **6 · Output** | Height and refresh rate sent to the display, the signal type (Display → Signal sent), and what paces the output: `audio` (a file with sound), `wall` (a file without sound), `virtual` (writing to a file, as fast as possible) or `live` (a capture card). |
 
-### Picture column (left)
+### Rail
 
-- **Picture**: a small live preview of the processed frame, tone mapped for an
+The settings pages, grouped: **Picture** (tone mapping, picture shape,
+motion, display), **Screen and room** (geometry, projector, room),
+**Sources** (input, audio, subtitles, patterns) and **Set-up** (calibration,
+profiles & backups, debug). Each page has its own address (`…/#geometry`), so
+it can be bookmarked.
+
+### Monitor
+
+![Monitor: picture and waveform (Parade)](img/ui/waveform-rgb.png)
+
+- **Picture**: a live preview of the processed frame, tone mapped for an
   ordinary screen so you can judge it on a phone. It shows the picture *before*
   geometry correction; check geometry on the real screen.
-![Picture and waveform (RGB, on the display)](img/ui/waveform-rgb.png)
-
 - **Waveform**: brightness of every column of the picture, bottom to top on a
   PQ-spaced scale (equal steps look equally different), labelled in nits on
-  the right. Choices above it, remembered by the browser:
+  the left. Choices above it, remembered by the browser:
 
   | Choice | What it shows |
   |---|---|
@@ -120,34 +131,33 @@ The three cards under the top bar update four times a second.
   | **Luma** | Luminance, the brightness the eye sees. Saturated colours sit lower than in Brightest. |
   | **RGB** | Red, green and blue drawn over each other. Where they meet they add up: red + green = yellow, green + blue = cyan, all three = white, so a white trace means neutral grey. |
   | **Parade** | Red, green and blue side by side, each across the full picture width. Easy to compare channel levels, e.g. a colour cast in greys. |
-  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed orange line is the peak the tone curve is fitted to; anything above it is compressed. |
-  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The orange top line is where the display clips (100 %); the left side shows % of the peak. |
-  | **Colour** | Brightest and Luma only: draw each part of the trace in the average colour of the pixels in it. |
-  | **Slider** | Trace brightness, to bring out faint parts. |
+  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed slate line is the peak the tone curve is fitted to; anything above it is compressed. |
+  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The rust line along the top is the display's peak: anything there is clipped. |
+  | **Picture colours** | Brightest and Luma only: draw each part of the trace in the average colour of the pixels in it. |
+  | **Trace** | Trace brightness, to bring out faint parts. |
 
-  Magenta marks along the top show columns with pixels at the top of the scale
-  (clipped on the display, or at 10,000 nits); blue marks along the bottom show
-  pixels at black. On the display scale the trace follows the tone curve as the
-  graph on the right draws it; the real output can differ slightly where
+  Rust ticks along the top edge mark columns with pixels at the top of the
+  scale (clipped on the display, or at 10,000 nits); slate ticks along the
+  bottom mark pixels at black. On the display scale the trace follows the tone
+  curve as the graph below draws it; the real output can differ slightly where
   colours are pulled into the display's gamut.
-
-### Graphs (right)
-
-- **Tone curve**: how source brightness (across, in nits, log scale) maps to
-  display brightness (up). The dashed grey diagonal is "as mastered" (1:1); the
-  dashed orange vertical line is the fitted peak. Where the curve bends away
-  from the diagonal, highlights are being compressed to fit the display.
-- **Histogram**: how many pixels sit at each brightness in the source. Bars in
-  orange are brighter than the fitted peak.
-- **Peak over time**: the last 20 seconds. Grey: each frame's peak. Teal: the
-  fitted peak. Red bars: scene cuts. A teal line that rises *before* the grey
-  spikes is the look-ahead doing its job.
+- **Graph** (one at a time):
+  - **Tone curve**: how source brightness (across, in nits, log scale) maps to
+    display brightness (up). The dashed diagonal is "as mastered" (1:1); the
+    dashed slate line is the fitted peak; the dotted rust line is the display's
+    peak. Where the curve bends away from the diagonal, highlights are being
+    compressed to fit the display.
+  - **Histogram**: how many pixels sit at each brightness in the source. Bars
+    in rust are brighter than the fitted peak.
+  - **Peak, 20 s**: grey is each frame's peak, rust the fitted peak, slate bars
+    scene cuts. A rust line that rises *before* the grey spikes is the
+    look-ahead doing its job.
 
 ---
 
 ## Tone mapping
 
-![Tone mapping tab](img/ui/tab-tone.png)
+![Tone mapping page](img/ui/tab-tone.png)
 
 Fits HDR films (mastered for up to 4,000 or 10,000 nits) to what your display
 can really show. SDR sources are not tone mapped.

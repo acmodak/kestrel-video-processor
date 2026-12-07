@@ -55,7 +55,9 @@ from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
 from .profiles import Profiles
 
-WEB_DIR = os.path.join(os.path.dirname(__file__), "web")
+WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (React); see docs/build.md
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("text/javascript", ".js")
 WAVEFORMS = {"max", "luma", "rgb", "parade"}
 SCALES = {"source", "display"}
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}

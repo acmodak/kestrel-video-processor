@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared state: the engine's settings and schema, its live status, and toasts.
+// Settings changes apply live (as in the engine): a control updates the page at
+// once and sends a small patch after a short pause; the engine's answer (values
+// as it applied them) replaces the local copy.
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, post } from "./api";
+import { errMsg, patchFor, setPath, type Obj } from "./util";
+
+export interface FieldSchema {
+  type: "float" | "int" | "choice" | "bool" | "string" | "points8" | "grid" | "conv_grid";
+  min?: number;
+  max?: number;
+  options?: string[];
+  note?: string;
+}
+export type Schema = Record<string, FieldSchema>;
+
+interface Store {
+  schema: Schema;
+  settings: Obj;
+  status: Obj | null;
+  connected: boolean;
+  setSettings: (s: Obj) => void;
+  change: (path: string, value: unknown) => void;
+  patch: (p: Obj) => Promise<Obj>;
+  toast: (msg: string) => void;
+  toastMsg: string;
+}
+
+const Ctx = createContext<Store | null>(null);
+export const useStore = () => useContext(Ctx)!;
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [schema, setSchema] = useState<Schema | null>(null);
+  const [settings, setSettings] = useState<Obj>({});
+  const [status, setStatus] = useState<Obj | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
+  const toastTimer = useRef<number>(0);
+  const pending = useRef(new Map<string, number>());
+
+  const toast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToastMsg(""), 2600);
+  }, []);
+
+  // Schema and settings, retried until the engine answers.
+  useEffect(() => {
+    let stop = false;
+    (async () => {
+      while (!stop) {
+        try {
+          const [sc, st] = await Promise.all([api<Schema>("schema"), api<Obj>("settings")]);
+          if (stop) return;
+          setSchema(sc);
+          setSettings(st);
+          return;
+        } catch {
+          setConnected(false);
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, []);
+
+  // Live status, four times a second (never two requests at once).
+  useEffect(() => {
+    let busy = false;
+    const id = window.setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        setStatus(await api<Obj>("status"));
+        setConnected(true);
+      } catch {
+        setConnected(false);
+      }
+      busy = false;
+    }, 250);
+    return () => clearInterval(id);
+  }, []);
+
+  const change = useCallback(
+    (path: string, value: unknown) => {
+      setSettings((s) => setPath(s, path, value));
+      clearTimeout(pending.current.get(path));
+      pending.current.set(
+        path,
+        window.setTimeout(async () => {
+          try {
+            setSettings(await post<Obj>("settings", patchFor(path, value)));
+          } catch (e) {
+            toast(errMsg(e));
+          }
+        }, 120),
+      );
+    },
+    [toast],
+  );
+
+  const patch = useCallback(async (p: Obj) => {
+    const s = await post<Obj>("settings", p);
+    setSettings(s);
+    return s;
+  }, []);
+
+  const value = useMemo<Store | null>(
+    () => (schema ? { schema, settings, status, connected, setSettings, change, patch, toast, toastMsg } : null),
+    [schema, settings, status, connected, change, patch, toast, toastMsg],
+  );
+  if (!value)
+    return (
+      <div className="boot">
+        <p>Waiting for the engine…</p>
+      </div>
+    );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+// Poll an API path while mounted.
+export function usePoll<T>(path: string | null, everyMs: number, deps: unknown[] = []): [T | null, () => void] {
+  const [data, setData] = useState<T | null>(null);
+  const tick = useRef(0);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!path) return;
+    let busy = false, stop = false;
+    const run = async () => {
+      if (busy || stop) return;
+      busy = true;
+      try {
+        const d = await api<T>(path);
+        if (!stop) setData(d);
+      } catch {
+        /* engine restarting */
+      }
+      busy = false;
+    };
+    run();
+    const id = window.setInterval(run, everyMs);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, everyMs, n, ...deps]);
+  return [data, () => setN(++tick.current)];
+}
