@@ -50,6 +50,25 @@ cmake -S . -B build -G Ninja -DKESTREL_WITH_DECKLINK=ON \
 DeckLink and TensorRT support have not been compiled against the real SDKs
 yet; expect small fixes on the first build.
 
+## Web UI
+
+The web UI is a React app (TypeScript, Vite) in `web/`. Its build is committed
+in `ui/kestrel_ui/web`, which `kestrel-ui` serves, so the box, the packages
+and `scripts/install.sh` need no Node. After changing anything in `web/`,
+rebuild and commit both:
+
+```sh
+cd web
+npm ci                # once
+npm run dev           # live-reloading UI on http://localhost:5173, using the
+                      # kestrel-ui on localhost:8080 (KESTREL_UI=http://box:8080 to change)
+npm run build         # type check, then build into ../ui/kestrel_ui/web
+```
+
+CI rebuilds it and fails when the committed build does not match `web/`. The
+UI talks only to the REST API (`docs/ui.md`), so a different front end can
+replace it without touching the server.
+
 ## Install as a service
 
 ```sh

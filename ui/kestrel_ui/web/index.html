@@ -4,78 +4,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Kestrel</title>
-<link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:,">
+  <script type="module" crossorigin src="./assets/index-BvNBZ5XU.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-41n-RVx1.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="mark" aria-hidden="true"></span>Kestrel <span id="conn" class="conn" title="engine connection"></span></div>
-  <nav id="tabs" class="tabs" role="tablist"></nav>
-  <div class="actions">
-    <select id="profile-select" aria-label="Profile"><option value="">Profile…</option></select>
-    <button id="revert-btn" class="btn ghost" hidden title="Undo every change since the last Save">Revert</button>
-    <button id="save-btn" class="btn" title="Keep these settings after a restart">Save</button>
-  </div>
-</header>
-
-<section class="strip" aria-label="Signal and live state">
-  <div class="card signal">
-    <div class="sig"><span class="lbl">Source</span><b id="s-in">–</b><small id="s-in2">–</small></div>
-    <div class="arrow" aria-hidden="true">→</div>
-    <div class="sig"><span class="lbl">Output</span><b id="s-out">–</b><small id="s-out2">–</small></div>
-  </div>
-  <div class="card kv">
-    <div><span class="lbl">Frame peak</span><b id="k-peak">–</b></div>
-    <div><span class="lbl">Fitted to</span><b id="k-target">–</b></div>
-    <div><span class="lbl">Avg light</span><b id="k-avg">–</b></div>
-    <div><span class="lbl">Scene cuts</span><b id="k-cuts">–</b></div>
-  </div>
-  <div class="card kv">
-    <div><span class="lbl">Shape</span><b id="k-aspect">–</b></div>
-    <div><span class="lbl">Interpolated</span><b id="k-synth">–</b></div>
-    <div><span class="lbl">Late / dropped</span><b id="k-late">–</b></div>
-    <div><span class="lbl">Clock</span><b id="k-clock">–</b></div>
-  </div>
-</section>
-
-<main class="grid">
-  <section class="col left">
-    <div class="card">
-      <h2>Picture</h2>
-      <div class="preview"><img id="preview" alt="Live picture preview"></div>
-      <div class="wf-head">
-        <h2 class="sub">Waveform</h2>
-        <div class="seg" id="wf-mode" role="group" aria-label="Waveform type">
-          <button data-v="max" title="Brightest of red, green and blue: what tone mapping looks at">Brightest</button>
-          <button data-v="luma" title="Luminance">Luma</button>
-          <button data-v="rgb" title="Red, green and blue over each other: where they meet they add up (yellow, cyan, white)">RGB</button>
-          <button data-v="parade" title="Red, green and blue side by side">Parade</button>
-        </div>
-        <select id="wf-scale" aria-label="Waveform scale">
-          <option value="source">Source nits</option>
-          <option value="display">On the display</option>
-        </select>
-        <label class="wf-opt" title="Draw the trace in the picture's own colours (Brightest and Luma)"><input type="checkbox" id="wf-colour"> Colour</label>
-        <input type="range" id="wf-gain" min="0.3" max="3" step="0.05" value="1" aria-label="Trace brightness" title="Trace brightness">
-      </div>
-      <canvas id="waveform" width="760" height="360"></canvas>
-      <div class="wf-legend" id="wf-legend"></div>
-    </div>
-  </section>
-
-  <section class="col mid">
-    <div class="card" id="panel"></div>
-  </section>
-
-  <section class="col right">
-    <div class="card"><h2>Tone curve <small id="curve-note"></small></h2><canvas id="curve" width="560" height="300"></canvas></div>
-    <div class="card"><h2>Histogram <small>source nits</small></h2><canvas id="hist" width="560" height="180"></canvas></div>
-    <div class="card"><h2>Peak over time <small>last 20 s</small></h2><canvas id="history" width="560" height="180"></canvas></div>
-  </section>
-</main>
-
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="app.js"></script>
+<div id="root"></div>
 </body>
 </html>

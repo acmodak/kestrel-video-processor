@@ -41,7 +41,7 @@ processed on the GPU and sent straight to the projector or TV.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
   subtitles and audio, geometry patterns, information.
 - **Software genlock** for capture: follows the source clock, absorbs drift.
-- **Web UI and REST API**: live waveform (brightest channel, luma, RGB,
+- **Web UI** (React) **and REST API**: a signal-chain view of the picture's path, live waveform (brightest channel, luma, RGB,
   parade; source or display scale), profiles, base settings to return to,
   revert of unsaved changes, daily backups, and a debug API (stage taps,
   per-frame trace, bypass switches, freeze/step, timings).

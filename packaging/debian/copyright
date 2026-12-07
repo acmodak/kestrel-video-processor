@@ -17,3 +17,9 @@ License: GPL-3.0-or-later with linking exception
  .
  The DeckLink API dispatch code compiled into kestreld is Blackmagic Design's,
  distributed under the licence in its header.
+
+Files: share/kestrel/ui/kestrel_ui/web/assets/barlow-*
+Copyright: 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+License: OFL-1.1
+ The Barlow typeface (latin subset, from the Fontsource package), licensed
+ under the SIL Open Font License 1.1; the full text is in web/fonts/OFL.txt.
