@@ -158,6 +158,11 @@ struct ProjectorSettings {
     int memory_narrow = 0;               // shapes below 1.9 (16:9, 1.85); 0 = leave the lens
     int memory_medium = 0;               // 1.9 to 2.2 (2.00, 2.20); 0 = use memory_wide
     int memory_wide = 0;                 // 2.2 and wider (scope)
+    // Picture mode chosen by the content, sent when a film or signal starts
+    // and when it changes between SDR and HDR ("" = leave the projector's).
+    // JVC: two hex characters ("0C" = User 1); Sony: preset number ("1").
+    std::string picture_mode_sdr;
+    std::string picture_mode_hdr;
 };
 
 struct OutputSettings {

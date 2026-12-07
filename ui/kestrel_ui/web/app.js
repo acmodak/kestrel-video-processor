@@ -19,6 +19,7 @@ const TABS = [
   ]},
   { id: "geometry", title: "Geometry", custom: renderGeometry },
   { id: "projector", title: "Projector", custom: renderProjector },
+  { id: "room", title: "Room", custom: renderRoom },
   { id: "motion", title: "Motion", groups: [
     ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength"]],
     ["Motion estimation", ["interp.flow_backend", "interp.model_path", "interp.flow_width", "interp.confidence", "interp.scene_cut"]],
@@ -703,6 +704,162 @@ function updateGenState() {
 
 // ---- projector ----------------------------------------------------------------------
 
+// Picture modes per content type. JVC codes from its external command
+// specification (Picture Mode, PM PM); Sony preset numbers depend on the model.
+const JVC_MODES = [["", "Leave as it is"], ["00", "Film"], ["01", "Cinema"], ["03", "Natural"], ["04", "HDR10"],
+  ["0B", "Frame Adapt HDR"], ["0C", "User 1"], ["0D", "User 2"], ["0E", "User 3"], ["0F", "User 4"], ["10", "User 5"],
+  ["11", "User 6"], ["14", "HLG"]];
+
+function renderPictureModes(p) {
+  const pj = settings.projector || {};
+  const g = document.createElement("div");
+  g.className = "group";
+  g.innerHTML = `<h3>Picture mode</h3>`;
+  if (pj.type !== "jvc" && pj.type !== "sony") {
+    g.insertAdjacentHTML("beforeend", `<p class="note">Choose a JVC or Sony projector above to switch its picture mode with the content.</p>`);
+    p.insertBefore(g, p.lastElementChild);
+    return;
+  }
+  const row = (key, name, help) => {
+    const v = pj[key] || "";
+    const ctl = pj.type === "jvc"
+      ? `<select data-pm="${key}">${JVC_MODES.concat(JVC_MODES.some(([c]) => c === v) ? [] : [[v, "Code " + v]]).map(([c, n]) => `<option value="${c}" ${c === v ? "selected" : ""}>${n}${c ? ` (${c})` : ""}</option>`).join("")}</select>`
+      : `<input type="text" inputmode="numeric" placeholder="leave as it is" value="${v}" data-pm="${key}">`;
+    return `<div class="row"><div><span class="name">${name}</span><span class="help">${help}</span></div>
+      <div class="ctl">${ctl}<button class="btn ghost" data-pmtest="${key}">Send now</button></div></div>`;
+  };
+  g.insertAdjacentHTML("beforeend", row("picture_mode_sdr", "For SDR films and sources", "Sent when the content becomes SDR") +
+    row("picture_mode_hdr", "For HDR films and sources", "Sent when the content becomes HDR. Kestrel already tone maps HDR, so this is usually a calibrated SDR/BT.2020 mode, not the projector's own HDR mode") +
+    `<p class="note">${pj.type === "jvc" ? "JVC modes from its control specification; not every model has every mode." : "Sony Calib. Preset numbers depend on the model: e.g. 0 Cinema Film 1, 1 Cinema Film 2, then the others in menu order. Check your projector's protocol manual."} Sent when the content changes between SDR and HDR, and when you change the choice here.</p>`);
+  g.querySelectorAll("[data-pm]").forEach((el) => (el.onchange = () => change("projector." + el.dataset.pm, el.value.trim())));
+  g.querySelectorAll("[data-pmtest]").forEach((b) => (b.onclick = async () => {
+    const code = (g.querySelector(`[data-pm="${b.dataset.pmtest}"]`).value || "").trim();
+    if (!code) return toast("Choose a mode first");
+    try {
+      await api("projector", { method: "POST", body: { picture_mode: code } });
+      toast("Sent picture mode " + code);
+      setTimeout(async () => {
+        const r = await api("projector", { method: "POST", body: { memory: 0 } });
+        toast(r.error ? "Projector: " + r.error : "Picture mode " + r.picture_mode + " set");
+      }, 2000);
+    } catch (e) { toast(e.message); }
+  }));
+  p.insertBefore(g, p.lastElementChild);
+}
+
+// ---- room control ---------------------------------------------------------------------
+
+const EVENT_NAMES = { hdr: "Content", aspect: "Film shape", playback: "Playback", input: "Input", game: "Game mode" };
+const VALUE_NAMES = { hdr: "HDR", sdr: "SDR", narrow: "narrow (16:9, 1.85)", medium: "medium (2.00 to 2.20)", wide: "scope (2.2 and wider)",
+  playing: "playing", paused: "paused", ended: "ended", idle: "idle", file: "file", decklink: "capture", patterns: "patterns",
+  testpattern: "test pattern", on: "on", off: "off" };
+const room = { cfg: null, edit: -1 };
+
+async function renderRoom(p) {
+  let R;
+  try { R = await api("room"); } catch (e) { p.innerHTML = `<p class="note">${e.message}</p>`; return; }
+  room.cfg = R.config; room.events = R.events;
+  const A = R.automation || {};
+  const now = Object.entries(R.state).map(([k, v]) => `<span class="chip"><small>${EVENT_NAMES[k]}</small> ${v ? VALUE_NAMES[v] || v : "–"}</span>`).join("");
+  p.innerHTML = `<div class="group"><h3>Now</h3><div class="chips" id="room-now">${now}</div></div>
+    <div class="group"><h3>Triggers</h3>
+      <p class="note">Send a message to another device when something changes: screen masking, a receiver or processor, lights, a control system. Triggers are kept at once (no Save needed) and are part of backups.</p>
+      <div class="list" id="trig-list"></div>
+      <div class="ctl left"><button class="btn" id="trig-add">Add a trigger</button></div>
+      <div id="trig-edit"></div>
+    </div>
+    <div class="group"><h3>Automation server</h3>
+      <div class="row"><div><span class="name">Accept control connections</span><span class="help">A plain text protocol over TCP for Control4, Crestron, Savant, RTI, Home Assistant and scripts (docs/automation.md)</span></div>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="au-on" ${room.cfg.automation.enabled ? "checked" : ""}><span></span></label></div></div>
+      <div class="row"><div><span class="name">Port</span><span class="help">${A.running ? `Listening on port ${A.port} · ${A.clients} connected` : A.error ? "Not running: " + A.error : "Not running"}</span></div>
+        <div class="ctl"><input type="number" min="1024" max="65535" id="au-port" value="${room.cfg.automation.port}"></div></div>
+      <p class="note">Anyone on your network can connect, as with the web UI. Keep the box on a trusted network.</p>
+    </div>`;
+  const saveCfg = async () => {
+    try { const r = await api("room", { method: "POST", body: room.cfg }); room.cfg = r.config; renderRoom(p); }
+    catch (e) { toast(e.message); renderRoom(p); }
+  };
+  $("au-on").onchange = (e) => { room.cfg.automation.enabled = e.target.checked; saveCfg(); };
+  $("au-port").onchange = (e) => { room.cfg.automation.port = +e.target.value; saveCfg(); };
+  $("trig-add").onclick = () => editTrigger(p, -1, saveCfg);
+  const list = $("trig-list");
+  if (!room.cfg.triggers.length) list.innerHTML = `<p class="note">No triggers yet.</p>`;
+  room.cfg.triggers.forEach((t, i) => {
+    const a = t.action, res = R.results[String(i)];
+    const what = a.type === "http" ? `${a.method} ${a.url}` : `${a.type.toUpperCase()} ${a.host}:${a.port} "${a.data}"`;
+    const it = document.createElement("div");
+    it.className = "item";
+    it.innerHTML = `<label class="switch"><input type="checkbox" ${t.enabled ? "checked" : ""}><span></span></label>
+      <span><b>${esc(t.name || "Trigger " + (i + 1))}</b><br><small>When ${EVENT_NAMES[t.on].toLowerCase()} ${t.is ? "becomes " + (VALUE_NAMES[t.is] || t.is) : "changes"}${t.delay ? `, after ${t.delay} s` : ""}: ${esc(what)}${res ? ` · ${res.at} ${res.error ? "failed: " + esc(res.error) : "sent"}` : ""}</small></span>
+      <button class="btn ghost" data-a="test">Test</button><button class="btn ghost" data-a="edit">Edit</button><button class="btn ghost" data-a="del">Delete</button>`;
+    it.querySelector("input").onchange = (e) => { t.enabled = e.target.checked; saveCfg(); };
+    it.querySelector('[data-a="test"]').onclick = async () => {
+      const r = await api(`room/test/${i}`, { method: "POST" }).catch((e) => ({ error: e.message }));
+      toast(r.error ? "Failed: " + r.error : "Sent"); renderRoom(p);
+    };
+    it.querySelector('[data-a="edit"]').onclick = () => editTrigger(p, i, saveCfg);
+    it.querySelector('[data-a="del"]').onclick = () => { room.cfg.triggers.splice(i, 1); saveCfg(); };
+    list.append(it);
+  });
+}
+
+// Keep the "Now" line live while the Room tab is open.
+async function updateRoomNow() {
+  const el = $("room-now");
+  if (!el || updateRoomNow.busy) return;
+  updateRoomNow.busy = true;
+  try {
+    const R = await api("room");
+    el.innerHTML = Object.entries(R.state).map(([k, v]) => `<span class="chip"><small>${EVENT_NAMES[k]}</small> ${v ? VALUE_NAMES[v] || v : "–"}</span>`).join("");
+  } catch (e) { /* engine restarting */ }
+  updateRoomNow.busy = false;
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function editTrigger(p, i, saveCfg) {
+  const t = i >= 0 ? JSON.parse(JSON.stringify(room.cfg.triggers[i]))
+    : { name: "", enabled: true, on: "aspect", is: "wide", delay: 0, action: { type: "tcp", host: "", port: 23, data: "" } };
+  const box = $("trig-edit");
+  const draw = () => {
+    const a = t.action;
+    box.innerHTML = `<div class="card sub-card">
+      <div class="row"><span class="name">Name</span><div class="ctl"><input type="text" id="te-name" value="${esc(t.name)}" placeholder="e.g. Masking to scope"></div></div>
+      <div class="row"><span class="name">When</span><div class="ctl">
+        <select id="te-on">${Object.keys(room.events).map((k) => `<option value="${k}" ${k === t.on ? "selected" : ""}>${EVENT_NAMES[k]}</option>`).join("")}</select>
+        <select id="te-is"><option value="">changes (any value)</option>${room.events[t.on].map((v) => `<option value="${v}" ${v === t.is ? "selected" : ""}>becomes ${VALUE_NAMES[v] || v}</option>`).join("")}</select></div></div>
+      <div class="row"><span class="name">Wait first</span><div class="ctl"><input type="number" min="0" max="60" step="0.5" id="te-delay" value="${t.delay}"> s</div></div>
+      <div class="row"><span class="name">Send</span><div class="ctl"><select id="te-type">${["tcp", "udp", "http"].map((x) => `<option value="${x}" ${x === a.type ? "selected" : ""}>${x === "http" ? "HTTP request" : x.toUpperCase() + " message"}</option>`).join("")}</select></div></div>
+      ${a.type === "http" ? `
+      <div class="row"><span class="name">Request</span><div class="ctl"><select id="te-method">${["GET", "POST", "PUT"].map((m) => `<option ${m === a.method ? "selected" : ""}>${m}</option>`).join("")}</select><input type="text" id="te-url" value="${esc(a.url || "")}" placeholder="http://controller/scene?mode={aspect}"></div></div>
+      <div class="row"><span class="name">Body</span><div class="ctl"><input type="text" id="te-body" value="${esc(a.body || "")}" placeholder="(POST / PUT only)"></div></div>` : `
+      <div class="row"><span class="name">To</span><div class="ctl"><input type="text" id="te-host" value="${esc(a.host || "")}" placeholder="IP address or name"><input type="number" id="te-port" min="1" max="65535" value="${a.port || 23}"></div></div>
+      <div class="row"><div><span class="name">Message</span><span class="help">Escapes: \\r \\n \\t \\xHH. Fields: {aspect} {ratio} {hdr} {playback} {input} {game} {width} {height} {fps}</span></div><div class="ctl"><input type="text" id="te-data" value="${esc(a.data || "")}" placeholder="e.g. MASK 2.40\\r"></div></div>`}
+      <div class="ctl left"><button class="btn" id="te-save">${i >= 0 ? "Save trigger" : "Add trigger"}</button><button class="btn ghost" id="te-cancel">Cancel</button></div></div>`;
+    const read = () => {
+      t.name = $("te-name").value; t.on = $("te-on").value; t.is = $("te-is").value; t.delay = +$("te-delay").value || 0;
+      if ($("te-url")) Object.assign(t.action, { method: $("te-method").value, url: $("te-url").value.trim(), body: $("te-body").value });
+      if ($("te-host")) Object.assign(t.action, { host: $("te-host").value.trim(), port: +$("te-port").value, data: $("te-data").value });
+    };
+    $("te-on").onchange = () => { read(); t.is = ""; draw(); };
+    $("te-type").onchange = (e) => {
+      read();
+      t.action = e.target.value === "http" ? { type: "http", method: "GET", url: "", body: "" }
+        : { type: e.target.value, host: t.action.host || "", port: t.action.port || 23, data: t.action.data || "" };
+      draw();
+    };
+    $("te-cancel").onclick = () => (box.innerHTML = "");
+    $("te-save").onclick = () => {
+      read();
+      if (i >= 0) room.cfg.triggers[i] = t; else room.cfg.triggers.push(t);
+      box.innerHTML = "";
+      saveCfg();
+    };
+  };
+  draw();
+  box.scrollIntoView({ block: "nearest" });
+}
+
 function renderProjector(p) {
   [["Connection", ["projector.type", "projector.host", "projector.port", "projector.password"]],
    ["Lens memories", ["projector.memory_narrow", "projector.memory_medium", "projector.memory_wide", "projector.follow", "projector.hold_seconds"]]].forEach(([title, paths]) => {
@@ -717,6 +874,7 @@ function renderProjector(p) {
     <div class="row"><div><span class="name">Recall a memory now</span><span class="help" id="pj-state">${st.error ? "Last attempt: " + st.error : st.memory ? "Last recalled: memory " + st.memory : "Nothing sent yet"}</span></div>
       <div class="ctl">${[1, 2, 3, 4, 5].map((n) => `<button class="btn ghost" data-mem="${n}">${n}</button>`).join("")}</div></div>
     <p class="note">JVC: memories 1–10 are the projector's Installation (lens) memories. Sony: 1 = 1.85:1, 2 = 2.35:1, 3 onwards = Custom 1, 2, 3. Save each lens setting on the projector first. Kestrel waits for the shape to settle, and in Film mode never moves the lens back to a narrower memory until the next film, so IMAX sections and studio logos don't swing it around.</p></div>`);
+  renderPictureModes(p);
   p.querySelectorAll("[data-mem]").forEach((b) => (b.onclick = async () => {
     try {
       await api("projector", { method: "POST", body: { memory: +b.dataset.mem } });
@@ -1000,6 +1158,7 @@ async function pollStatus() {
     history.push({ t: performance.now() / 1000, peak: tn.frame_peak_nits, target: tn.target_peak_nits, cut: tn.scene_cut });
     while (history.length && history[history.length - 1].t - history[0].t > 20) history.shift();
     if (tab === "cal") updateGenState();
+    if (tab === "room" && (pollStatus.n = (pollStatus.n || 0) + 1) % 4 === 0) updateRoomNow();
     if (tab === "subs" && JSON.stringify(status.tracks || {}) !== tracksSig && !document.activeElement.closest("#panel select, #panel input")) renderPanel();
     drawHist(status.histogram, tn.target_peak_nits);
     drawHistory();

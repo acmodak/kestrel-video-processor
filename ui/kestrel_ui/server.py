@@ -24,7 +24,11 @@
     POST /api/profiles/<name>/load
     DELETE /api/profiles/<name>
     POST /api/debug/<cmd>       bypass | trace | tap | freeze | step  (JSON body = arguments)
-    POST /api/projector         {"memory": n}: recall lens memory n now (testing the set-up)
+    POST /api/projector         {"memory": n}: recall lens memory n now (testing the set-up);
+                                {"picture_mode": "0C"}: switch the projector's picture mode now
+    GET  /api/room              room control: triggers, automation server, current events
+    POST /api/room              replace the room configuration (validated)
+    POST /api/room/test/<n>     run trigger n now
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
     GET  /api/luts              calibration LUTs on the box
     POST /api/luts/<name>       upload a .cube (raw body, up to 64 MB)
@@ -43,6 +47,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import backups as bk
+from . import room as rm
 from .engine_client import EngineClient, EngineError
 from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
@@ -56,11 +61,13 @@ KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
 class Api:
-    def __init__(self, engine, profiles, luts=None, store=None):
+    def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None):
         self.engine = engine
         self.profiles = profiles
         self.luts = luts
         self.store = store
+        self.room = room
+        self.automation = automation  # AutomationService (or None)
 
     def backup_if_due(self):
         """Daily backup of the saved settings (skipped when nothing changed)."""
@@ -142,6 +149,8 @@ class Api:
                 return 200, self.store.read(parts[1])
             if len(parts) == 3 and parts[2] == "restore" and method == "POST":
                 patch = self.store.restore(parts[1])
+                if self.automation and self.room:
+                    self.automation.apply(self.room.config()["automation"])
                 return 200, self._engine("set_settings", patch=patch)["settings"]
             if len(parts) == 2 and method == "DELETE":
                 self.store.delete(parts[1])
@@ -173,11 +182,29 @@ class Api:
                 return 400, {"error": "unknown key"}
             self._engine("key", name=parts[1])
             return 200, {"sent": parts[1]}
+        if head == "room" and self.room:
+            if len(parts) == 1 and method == "GET":
+                out = dict(self.room.snapshot(), config=self.room.config(), events=rm.EVENTS)
+                out["automation"] = self.automation.info() if self.automation else {"running": False}
+                return 200, out
+            if len(parts) == 1 and method == "POST":
+                cfg = self.room.set_config(body)
+                if self.automation:
+                    self.automation.apply(cfg["automation"])
+                return 200, {"config": cfg, "automation": self.automation.info() if self.automation else {}}
+            if len(parts) == 3 and parts[1] == "test" and method == "POST":
+                if not parts[2].isdigit():
+                    return 400, {"error": "trigger number expected"}
+                err = self.room.test(int(parts[2]))
+                return 200, {"error": err}
         if head == "projector" and method == "POST":
             mem = body.get("memory", 0) if isinstance(body, dict) else 0
             if not isinstance(mem, int) or not 0 <= mem <= 10:
                 return 400, {"error": "memory must be 0 to 10"}
-            r = self._engine("projector", memory=mem)
+            pm = body.get("picture_mode", "") if isinstance(body, dict) else ""
+            if not isinstance(pm, str) or len(pm) > 8:
+                return 400, {"error": "picture_mode must be a short code"}
+            r = self._engine("projector", memory=mem, picture_mode=pm)
             r.pop("ok", None)
             return 200, r
         if head == "debug" and len(parts) == 2 and method == "POST" and parts[1] in DEBUG_CMDS:
@@ -269,10 +296,47 @@ def _daily_backups(api, every_s=3600):
         time.sleep(every_s)
 
 
+class AutomationService:
+    """Runs the automation server and restarts it when its settings change."""
+
+    def __init__(self, room, bind):
+        self.room, self.bind = room, bind
+        self.srv, self.port, self.error = None, 0, ""
+        self.lock = threading.Lock()
+
+    def apply(self, a):
+        with self.lock:
+            want = a["port"] if a["enabled"] else 0
+            if self.srv and self.port == want:
+                return
+            if self.srv:
+                self.srv.shutdown()
+                self.srv.server_close()
+                self.srv, self.port = None, 0
+            self.error = ""
+            if want:
+                try:
+                    self.srv, self.port = rm.start_automation_server(self.room, self.bind, want), want
+                    print(f"kestrel-ui: automation on port {want}", flush=True)
+                except OSError as e:
+                    self.error = f"port {want}: {e.strerror or e}"
+                    print(f"kestrel-ui: automation not started: {self.error}", flush=True)
+
+    def info(self):
+        return {"running": self.srv is not None, "port": self.port, "error": self.error,
+                "clients": len(self.room.listeners)}
+
+
 def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts",
           state_dir="/var/lib/kestrel"):
     profiles = Profiles(profiles_dir)
-    api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles))
+    # The room watcher has its own connection, so polling never waits on the web UI.
+    room = rm.Room(os.path.join(state_dir, "room.json"), EngineClient(socket_path), profiles)
+    automation = AutomationService(room, bind)
+    automation.apply(room.config()["automation"])
+    threading.Thread(target=room.watch, daemon=True).start()
+    api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
+              room, automation)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     print(f"kestrel-ui on http://{bind}:{port}/ (engine: {socket_path})", flush=True)

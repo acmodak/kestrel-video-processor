@@ -770,6 +770,17 @@ bool Engine::present_one()
     if (realtime && settings_.projector.type != "none")
         if (int mem = lens_.update(settings_.projector, placement_.content_aspect, now()))
             projector_.recall(mem);
+    // Picture mode for the content: SDR or HDR, sent when the content type,
+    // the choice or the projector changes (not again for every film).
+    if (realtime && settings_.projector.type != "none") {
+        const auto &pp = settings_.projector;
+        const std::string want = src_info_.hdr ? pp.picture_mode_hdr : pp.picture_mode_sdr;
+        const std::string key = pp.type + "|" + pp.host + "|" + want;
+        if (!want.empty() && key != mode_sent_key_) {
+            projector_.picture_mode(want);
+            mode_sent_key_ = key;
+        }
+    }
 
     // Render and present.
     auto t_r = clk::now();
@@ -1349,7 +1360,8 @@ json Engine::status_json()
              return j;
          }()},
         {"menu_open", menu_.open()},
-        {"projector", {{"memory", projector_.last_sent()}, {"error", projector_.last_error()}}},
+        {"projector", {{"memory", projector_.last_sent()}, {"picture_mode", projector_.last_mode()},
+                       {"error", projector_.last_error()}}},
         {"tracks", tracks_json_},
         {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
                       {"position", position_.load()},
@@ -1536,7 +1548,21 @@ json Engine::handle(const json &req)
         int mem = req.value("memory", 0);
         if (mem > 0)
             projector_.recall(mem);
-        return {{"ok", true}, {"memory", projector_.last_sent()}, {"error", projector_.last_error()}};
+        std::string pm = req.value("picture_mode", std::string());
+        if (!pm.empty()) {
+            std::string type;
+            {
+                std::lock_guard<std::mutex> lk(settings_m_);
+                type = pending_.projector.type;
+            }
+            for (char &c : pm)
+                c = char(std::toupper(uint8_t(c)));
+            if (!picture_mode_valid(type, pm))
+                return {{"ok", false}, {"error", type == "sony" ? "Sony presets are numbers" : "JVC modes are two hex characters"}};
+            projector_.picture_mode(pm);
+        }
+        return {{"ok", true}, {"memory", projector_.last_sent()}, {"picture_mode", projector_.last_mode()},
+                {"error", projector_.last_error()}};
     }
     if (cmd == "bypass") {
         {

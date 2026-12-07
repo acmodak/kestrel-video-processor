@@ -10,8 +10,8 @@ Settings come in three layers:
            after the projector was set up and calibrated; "Restore base"
            makes them active again (then Save to keep them)
 
-Backups are single JSON files holding the saved settings, the base and every
-profile. One is made each day when something has changed (and on request),
+Backups are single JSON files holding the saved settings, the base, every
+profile and the room control set-up (triggers, automation server). One is made each day when something has changed (and on request),
 and the newest 30 are kept. A backup can be downloaded, uploaded to another
 box, and restored.
 """
@@ -73,11 +73,12 @@ def _write_json(path, data):
 
 
 class Store:
-    def __init__(self, directory, profiles, keep=KEEP, clock=None):
+    def __init__(self, directory, profiles, keep=KEEP, clock=None, room=None):
         self.dir = directory
         self.backups = os.path.join(directory, "backups")
         self.base_path = os.path.join(directory, "base.json")
         self.profiles = profiles
+        self.room = room
         self.keep = keep
         self.clock = clock or datetime.datetime.now
         os.makedirs(self.backups, exist_ok=True)
@@ -104,7 +105,10 @@ class Store:
 
     def _bundle(self, saved_settings):
         profiles = {n: self.profiles.load(n) for n in self.profiles.list()}
-        return {"format": FORMAT, "settings": strip_live(saved_settings), "base": self.base(), "profiles": profiles}
+        out = {"format": FORMAT, "settings": strip_live(saved_settings), "base": self.base(), "profiles": profiles}
+        if self.room:
+            out["room"] = self.room.config()
+        return out
 
     def list(self):
         out = []
@@ -163,7 +167,7 @@ class Store:
     def import_bundle(self, bundle):
         """Store an uploaded backup (e.g. from another box)."""
         validate(bundle)
-        return self._store({k: bundle[k] for k in ("format", "settings", "base", "profiles") if k in bundle})
+        return self._store({k: bundle[k] for k in ("format", "settings", "base", "profiles", "room") if k in bundle})
 
     def due(self, max_age_hours=24):
         """True when the newest backup is older than max_age_hours (or there is none)."""
@@ -183,6 +187,8 @@ class Store:
             self.set_base(bundle["base"])
         for pname, data in (bundle.get("profiles") or {}).items():
             self.profiles.save_raw(pname, data)
+        if self.room and isinstance(bundle.get("room"), dict):
+            self.room.set_config(bundle["room"])
         return for_restore(bundle["settings"])
 
 

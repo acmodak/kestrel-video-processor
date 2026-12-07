@@ -183,3 +183,49 @@ TEST(lens_memory_bands)
     CHECK(lens_memory_for(p, 2.39f) == 3);
     CHECK(lens_memory_for(p, 0) == 0);
 }
+
+TEST(jvc_picture_mode_bytes)
+{
+    std::vector<uint8_t> got;
+    {
+        FakeServer s([&got](int fd, std::vector<uint8_t> &) {
+            send(fd, "PJ_OK", 5, 0);
+            rd(fd, 5);
+            send(fd, "PJACK", 5, 0);
+            got = rd(fd, 10);
+            const uint8_t ack[] = {0x06, 0x89, 0x01, 'P', 'M', 0x0A};
+            send(fd, ack, sizeof ack, 0);
+        });
+        CHECK(jvc_picture_mode("127.0.0.1", s.port, "", "0C", 2000).empty());
+    }
+    const uint8_t want[] = {0x21, 0x89, 0x01, 'P', 'M', 'P', 'M', '0', 'C', 0x0A}; // User 1
+    CHECK(got.size() == 10 && memcmp(got.data(), want, 10) == 0);
+    CHECK(!jvc_picture_mode("127.0.0.1", 1, "", "user1", 200).empty());
+}
+
+TEST(sony_calib_preset_packet)
+{
+    std::vector<uint8_t> got;
+    {
+        FakeServer s([&got](int fd, std::vector<uint8_t> &) {
+            got = rd(fd, 12);
+            const uint8_t ok[] = {0x02, 0x0A, 'S', 'O', 'N', 'Y', 0x01, 0x00, 0x02, 0x00};
+            send(fd, ok, sizeof ok, 0);
+        });
+        CHECK(sony_calib_preset("127.0.0.1", s.port, "", 1, 2000).empty());
+    }
+    const uint8_t want[] = {0x02, 0x0A, 'S', 'O', 'N', 'Y', 0x00, 0x00, 0x02, 0x02, 0x00, 0x01};
+    CHECK(got.size() == 12 && memcmp(got.data(), want, 12) == 0);
+}
+
+TEST(picture_mode_codes_checked_per_projector)
+{
+    CHECK(picture_mode_valid("jvc", "0C") && picture_mode_valid("jvc", "") && !picture_mode_valid("jvc", "0c"));
+    CHECK(!picture_mode_valid("jvc", "C") && !picture_mode_valid("jvc", "0G"));
+    CHECK(picture_mode_valid("sony", "3") && !picture_mode_valid("sony", "0C") && !picture_mode_valid("sony", "70000"));
+    CHECK(!picture_mode_valid("none", "1"));
+    Settings s = merge_settings(Settings{}, {{"projector", {{"type", "jvc"}, {"picture_mode_hdr", "0b"},
+                                                           {"picture_mode_sdr", "xyz"}}}});
+    CHECK(s.projector.picture_mode_hdr == "0B"); // made upper case
+    CHECK(s.projector.picture_mode_sdr.empty()); // invalid: leave the projector alone
+}
