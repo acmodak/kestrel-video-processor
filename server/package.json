@@ -1,0 +1,20 @@
+{
+  "name": "kestrel-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "kestrel-ui on Node: the web UI's server and REST API in front of kestreld. Runs the TypeScript sources directly (Node 22.18+), no build step and no runtime dependencies.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "5.9.2"
+  }
+}
