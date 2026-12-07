@@ -64,6 +64,8 @@ export const LABELS: Record<string, [string, string?]> = {
   "calibration.generator_port": ["Port", "20002 unless the software says otherwise"],
   "calibration.lut_on_patterns": ["Apply the LUT to patches", "Off to measure and make a LUT; on to check one"],
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
+  "input.v4l2_device": ["V4L2 device", "For source v4l2: /dev/video0 is usually the HDMI input on RK3588 boards (v4l2-ctl --list-devices)"],
+  "input.capture_signal": ["Capture signal", "auto: as the device reports it. Set hdr10 or hlg if HDR shows washed out (some HDMI receivers do not report HDR)"],
   "input.loop": ["Loop file"],
   "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then falls back to the CPU"],
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],

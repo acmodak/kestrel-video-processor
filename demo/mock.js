@@ -142,7 +142,7 @@
 
   function reelName() {
     const src = settings.input.source;
-    return src === "file" || src === "decklink" ? "clip" : "testpattern";
+    return src === "file" || src === "decklink" || src === "v4l2" ? "clip" : "testpattern";
   }
   function frameIndex() {
     const reel = data.reels[reelName()];
@@ -401,7 +401,7 @@
       if (method === "POST") { room = clone(body); return { config: room, automation: { running: true, port: room.automation.port, clients: 0, error: "" } }; }
       return { config: room, state: roomState(currentFrame().status), results: {},
                events: { hdr: ["hdr", "sdr"], aspect: ["narrow", "medium", "wide"], playback: ["playing", "paused", "ended", "idle"],
-                         input: ["file", "decklink", "patterns", "testpattern", "idle"], game: ["on", "off"] },
+                         input: ["file", "decklink", "v4l2", "patterns", "testpattern", "idle"], game: ["on", "off"] },
                automation: room.automation.enabled ? { running: true, port: room.automation.port, clients: 0, error: "" } : { running: false } };
     }
     if (head === "key") { if (!KEYS.includes(parts[1])) throw new Error("unknown key"); return { sent: parts[1] }; }

@@ -137,6 +137,13 @@ bool Engine::open_source()
         KLOGE("engine", "built without the DeckLink SDK: no capture");
         return false;
 #endif
+    } else if (in.source == "v4l2") {
+#ifdef KESTREL_WITH_V4L2
+        source_ = make_v4l2_source(in.v4l2_device, in.capture_signal);
+#else
+        KLOGE("engine", "built without V4L2: no capture");
+        return false;
+#endif
     } else if (in.source == "patterns") {
         source_ = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
                                             in.pattern_signal == "hdr10", in.pattern_level);
@@ -345,7 +352,7 @@ void Engine::apply_settings_if_changed()
     // soon as it arrives. Auto: capture input above 30 fps (consoles, PCs).
     {
         const auto &gm = settings_.input.game_mode;
-        const bool live_fast = settings_.input.source == "decklink" && src_info_.fps > 30.5;
+        const bool live_fast = is_capture_source(settings_.input.source) && src_info_.fps > 30.5;
         bool game = gm == "on" || (gm == "auto" && live_fast);
         if (game != game_active_)
             KLOGI("engine", "game mode %s", game ? "on" : "off");
@@ -370,7 +377,8 @@ void Engine::apply_settings_if_changed()
     applied_audio_ = settings_.audio;
     {
         const auto &a = settings_.input, &b = open_input_;
-        if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device))
+        if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device ||
+                        a.v4l2_device != b.v4l2_device || a.capture_signal != b.capture_signal))
             reopen_ = true;
         // Set-up patterns are drawn at the output size for one signal.
         if (source_ && a.source == "patterns" &&
@@ -478,7 +486,7 @@ bool Engine::ingest_one(bool block)
         recycle(rec->working);
         return true;
     }
-    if (settings_.input.source == "decklink")
+    if (is_capture_source(settings_.input.source))
         clock_.observe_arrival(rec->pts, now());
     double t_ingest = ms_since(t0);
 
@@ -693,7 +701,7 @@ bool Engine::present_one()
             return false;
         }
         ClockMode mode = !realtime                                  ? ClockMode::Virtual
-                         : settings_.input.source == "decklink"     ? ClockMode::Live
+                         : is_capture_source(settings_.input.source) ? ClockMode::Live
                          : src_info_.has_audio                      ? ClockMode::Audio
                                                                     : ClockMode::Wall;
         double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;

@@ -32,7 +32,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
                                                 confidence, scene_cut, still_px, flow_fail, adapt_seconds)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
+                                                capture_signal, loop, hwdec,
                                                 game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
@@ -333,7 +334,7 @@ const std::vector<Choice> &choices()
          [](Settings &s) { return &s.scaling.downscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"auto", "cpu", "tensorrt", "ncnn", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
-        {"input.source", {"testpattern", "file", "decklink", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
+        {"input.source", {"testpattern", "file", "decklink", "v4l2", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
         {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
@@ -346,6 +347,7 @@ const std::vector<Choice> &choices()
         {"projector.follow", {"film", "always", "off"}, [](Settings &s) { return &s.projector.follow; }},
         {"input.pattern", setup_pattern_names(), [](Settings &s) { return &s.input.pattern; }},
         {"input.pattern_signal", {"sdr", "hdr10"}, [](Settings &s) { return &s.input.pattern_signal; }},
+        {"input.capture_signal", {"auto", "sdr", "hdr10", "hlg"}, [](Settings &s) { return &s.input.capture_signal; }},
     };
     return c;
 }
@@ -500,7 +502,7 @@ json settings_schema()
                           "geometry.enabled", "scaling.deband", "interp.enabled", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
+    for (const char *s : {"input.path", "input.v4l2_device", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
                           "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})
