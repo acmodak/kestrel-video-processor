@@ -17,7 +17,10 @@
 
   const data = { schema: null, defaults: null, reels: {} };
   const ready = (async () => {
-    const get = (p) => realFetch(p).then((r) => r.json());
+    // build.mjs names each file after its contents (data/clip.1a2b3c4d.json)
+    // so browsers may keep it for good; without a build, the plain names.
+    const files = window.KESTREL_DEMO_FILES || {};
+    const get = (p) => realFetch(files[p] || p).then((r) => r.json());
     const [schema, defaults, clip, tp] = await Promise.all([
       get("data/schema.json"), get("data/settings.json"), get("data/clip.json"), get("data/testpattern.json")]);
     Object.assign(data, { schema, defaults, reels: { clip, testpattern: tp } });

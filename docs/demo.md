@@ -58,3 +58,8 @@ tone curve, the preview picture (960 pixels wide), and the measured source pictu
 BT.2020, as an 8-bit PNG). The source picture comes from
 `GET /api/scopes?analysis=192`, which tools can also use to draw their own
 scopes.
+
+`demo/build.mjs` publishes each recording under a name taken from its
+contents (`data/clip.<hash>.json`), and `vercel.json` lets browsers keep those
+files for good. A new recording gets a new name, so visitors never see an old
+copy after a deploy.
