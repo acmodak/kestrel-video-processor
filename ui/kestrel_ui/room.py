@@ -401,7 +401,7 @@ class Room:
             self._engine("revert")
             return "OK"
         if cmd == "HELP":
-            return ("OK HELLO STATUS KEY PLAY PAUSE PROFILE GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
                     "events: " + " ".join(EVENTS))
         raise ValueError(f"unknown command {cmd} (HELP lists them)")
 
@@ -409,13 +409,16 @@ class Room:
 # ---- automation server -------------------------------------------------------------
 
 
-def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT):
-    """Serve the automation protocol on a thread. Returns the server."""
+def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
+    """Serve the automation protocol on a thread. Returns the server. With a
+    password set (auth.py), a connection sends `AUTH <password>` first."""
+    open_cmds = {"HELLO", "HELP", "AUTH"}
 
     class Handler(socketserver.StreamRequestHandler):
         def setup(self):
             super().setup()
             self.wlock = threading.Lock()
+            self.authed = None  # the secret signed in with; a new password changes it
             room.listeners.append(self.on_event)
             self.send("OK Kestrel ready")
 
@@ -431,7 +434,14 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT):
                 self.wfile.write((line + "\r\n").encode())
                 self.wfile.flush()
 
+        def allowed(self):
+            if auth is None or not auth.required:
+                return True
+            return self.authed is not None and self.authed == auth.data.get("secret")
+
         def on_event(self, name, value, state):
+            if not self.allowed():
+                return
             extra = f" {state.get('ratio')}" if name == "aspect" else ""
             self.send(f"EVENT {name} {value}{extra}")
 
@@ -444,6 +454,20 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT):
                 if line.upper() == "QUIT":
                     self.send("OK bye")
                     return
+                word = line.split(None, 1)[0].upper() if line else ""
+                if word == "AUTH":
+                    pw = line.split(None, 1)[1] if " " in line else ""
+                    if auth is None or not auth.required:
+                        self.send("OK no password is set")
+                    elif auth.attempt(self.client_address[0], pw):
+                        self.authed = auth.data.get("secret")
+                        self.send("OK")
+                    else:
+                        self.send("ERROR wrong password (or too many tries: wait a minute)")
+                    continue
+                if line and word not in open_cmds and not self.allowed():
+                    self.send("ERROR password needed: AUTH <password>")
+                    continue
                 reply = room.command(line)
                 if reply:
                     self.send(reply)

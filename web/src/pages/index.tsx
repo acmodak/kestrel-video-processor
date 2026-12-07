@@ -9,6 +9,7 @@ import { Patterns } from "./Patterns";
 import { Profiles } from "./Profiles";
 import { Projector } from "./Projector";
 import { Room } from "./Room";
+import { Security } from "./Security";
 import { Subtitles } from "./Subtitles";
 
 export interface Page {
@@ -59,5 +60,6 @@ export const PAGES: Page[] = [
   { id: "patterns", title: "Patterns", section: "Sources", render: () => <Patterns /> },
   { id: "cal", title: "Calibration", section: "Set-up", render: () => <Calibration /> },
   { id: "profiles", title: "Profiles & backups", section: "Set-up", render: () => <Profiles /> },
+  { id: "security", title: "Security", section: "Set-up", render: () => <Security /> },
   { id: "debug", title: "Debug", section: "Set-up", render: () => <Debug /> },
 ];

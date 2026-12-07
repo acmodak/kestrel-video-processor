@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """HTTP server: the web UI plus a REST API in front of kestreld's control socket.
 
+    GET  /api/auth              {"required", "signed_in"}  (always open)
+    POST /api/auth/login        {"password"}: sign this browser in (cookie)
+    POST /api/auth/logout
+    POST /api/auth/password     {"current", "new"}: set, change or ("" ) remove the password
+    When a password is set, every other /api/ call needs the session cookie or
+    HTTP Basic authentication (curl -u :PASSWORD ...); see auth.py.
+
     GET  /api/status            live state (signal, counters, tone, aspect, timings)
     GET  /api/scopes            tone curve, waveform, preview (PNG data URL)
                                 ?waveform=max|luma|rgb|parade &scale=source|display &colour=1
@@ -49,6 +56,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import backups as bk
+from .auth import Auth
 from . import room as rm
 from .engine_client import EngineClient, EngineError
 from .luts import MAX_BYTES, Luts
@@ -65,13 +73,14 @@ KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
 class Api:
-    def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None):
+    def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None):
         self.engine = engine
         self.profiles = profiles
         self.luts = luts
         self.store = store
         self.room = room
         self.automation = automation  # AutomationService (or None)
+        self.auth = auth or Auth(os.devnull)  # no password when none is given
 
     def backup_if_due(self):
         """Daily backup of the saved settings (skipped when nothing changed)."""
@@ -228,9 +237,11 @@ def make_handler(api):
         def log_message(self, fmt, *args):  # quiet: the UI polls several times a second
             pass
 
-        def _send(self, code, payload, ctype="application/json"):
+        def _send(self, code, payload, ctype="application/json", headers=()):
             data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(code)
+            for k, v in headers:
+                self.send_header(k, v)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
@@ -253,14 +264,55 @@ def make_handler(api):
                         body = json.loads(data)
                     except ValueError:
                         return self._send(400, {"error": "invalid JSON"})
+            u = urlparse(self.path)
+            if u.path == "/api/auth" or u.path.startswith("/api/auth/"):
+                return self._auth(method, u.path, body)
+            if not api.auth.request_ok(self.headers, self.client_address[0]):
+                if api.auth.blocked(self.client_address[0]):
+                    return self._send(429, {"error": "too many wrong passwords: wait a minute"})
+                return self._send(401, {"error": "sign in needed", "auth": True})
             try:
-                u = urlparse(self.path)
                 code, out = api.handle(method, u.path, body, parse_qs(u.query))
             except EngineError as e:
                 code, out = 503, {"error": str(e)}
             except (ValueError, OSError) as e:
                 code, out = 400, {"error": str(e)}
             self._send(code, out)
+
+        def _auth(self, method, path, body):
+            auth, addr = api.auth, self.client_address[0]
+            body = body if isinstance(body, dict) else {}
+            secure = (self.headers.get("X-Forwarded-Proto") or "") == "https"
+            if path == "/api/auth" and method == "GET":
+                return self._send(200, {"required": auth.required, "signed_in": auth.request_ok(self.headers, addr)})
+            if path == "/api/auth/login" and method == "POST":
+                if auth.blocked(addr):
+                    return self._send(429, {"error": "too many wrong passwords: wait a minute"})
+                if not auth.attempt(addr, body.get("password")):
+                    return self._send(401, {"error": "wrong password"})
+                hdr = [("Set-Cookie", auth.cookie(auth.new_session(), secure))] if auth.required else []
+                return self._send(200, {"signed_in": True}, headers=hdr)
+            if path == "/api/auth/logout" and method == "POST":
+                return self._send(200, {"signed_in": False}, headers=[("Set-Cookie", auth.clear_cookie())])
+            if path == "/api/auth/password" and method == "POST":
+                if auth.required:
+                    if not auth.request_ok(self.headers, addr):
+                        return self._send(401, {"error": "sign in needed", "auth": True})
+                    if auth.blocked(addr):
+                        return self._send(429, {"error": "too many wrong passwords: wait a minute"})
+                    if not auth.attempt(addr, body.get("current")):
+                        return self._send(401, {"error": "the current password is wrong"})
+                new = body.get("new") or ""
+                if not isinstance(new, str):
+                    return self._send(400, {"error": "the new password must be text"})
+                try:
+                    auth.set_password(new)
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                # This browser stays signed in; every other session ends.
+                hdr = [("Set-Cookie", auth.cookie(auth.new_session(), secure) if auth.required else auth.clear_cookie())]
+                return self._send(200, {"required": auth.required, "signed_in": True}, headers=hdr)
+            return self._send(404, {"error": "not found"})
 
         def _static(self):
             path = urlparse(self.path).path
@@ -305,8 +357,8 @@ def _daily_backups(api, every_s=3600):
 class AutomationService:
     """Runs the automation server and restarts it when its settings change."""
 
-    def __init__(self, room, bind):
-        self.room, self.bind = room, bind
+    def __init__(self, room, bind, auth=None):
+        self.room, self.bind, self.auth = room, bind, auth
         self.srv, self.port, self.error = None, 0, ""
         self.lock = threading.Lock()
 
@@ -322,7 +374,7 @@ class AutomationService:
             self.error = ""
             if want:
                 try:
-                    self.srv, self.port = rm.start_automation_server(self.room, self.bind, want), want
+                    self.srv, self.port = rm.start_automation_server(self.room, self.bind, want, self.auth), want
                     print(f"kestrel-ui: automation on port {want}", flush=True)
                 except OSError as e:
                     self.error = f"port {want}: {e.strerror or e}"
@@ -336,13 +388,14 @@ class AutomationService:
 def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts",
           state_dir="/var/lib/kestrel"):
     profiles = Profiles(profiles_dir)
+    auth = Auth(os.path.join(state_dir, "auth.json"))
     # The room watcher has its own connection, so polling never waits on the web UI.
     room = rm.Room(os.path.join(state_dir, "room.json"), EngineClient(socket_path), profiles)
-    automation = AutomationService(room, bind)
+    automation = AutomationService(room, bind, auth)
     automation.apply(room.config()["automation"])
     threading.Thread(target=room.watch, daemon=True).start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation)
+              room, automation, auth)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     print(f"kestrel-ui on http://{bind}:{port}/ (engine: {socket_path})", flush=True)

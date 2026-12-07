@@ -44,7 +44,8 @@ processed on the GPU and sent straight to the projector or TV.
 - **Web UI** (React) **and REST API**: a signal-chain view of the picture's path, live waveform (brightest channel, luma, RGB,
   parade; source or display scale), profiles, base settings to return to,
   revert of unsaved changes, daily backups, and a debug API (stage taps,
-  per-frame trace, bypass switches, freeze/step, timings).
+  per-frame trace, bypass switches, freeze/step, timings). An optional
+  password covers the web UI, the REST API and the automation server.
 
 Free software, non-commercial: **GNU GPL v3 or later** (`LICENSE`), with an
 additional permission to link with the DeckLink SDK, CUDA, TensorRT and the

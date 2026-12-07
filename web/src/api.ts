@@ -23,6 +23,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   } catch {
     /* empty or not JSON */
   }
+  if (r.status === 401 && (j as { auth?: boolean } | null)?.auth) window.dispatchEvent(new Event("kestrel-sign-in"));
   if (!r.ok) throw new ApiError((j as { error?: string } | null)?.error || r.statusText, r.status);
   return j as T;
 }

@@ -44,9 +44,10 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080
 | `--port` | `8080` | Port |
 | `--profiles` | `/var/lib/kestrel/profiles` | Where profiles are kept |
 
-The UI has **no password**. Anyone who can reach the port can change settings,
-switch inputs and write debug files into `/tmp`. Keep it on your home network
-and never forward the port from the internet. Use `--bind 127.0.0.1` together
+Out of the box the UI has **no password**: anyone who can reach the port can
+change settings, switch inputs and write debug files into `/tmp`. Set one on
+the Security tab (see "Security" below). Either way, keep it on your home
+network and never forward the port from the internet. Use `--bind 127.0.0.1` together
 with an SSH tunnel if the box sits on a network you don't trust.
 
 The UI is a separate process from the engine. Restarting it, or closing every
@@ -757,6 +758,33 @@ Profiles never contain the input, output or server settings, nor an alignment
 pattern. They are JSON files in `/var/lib/kestrel/profiles`, one per profile,
 so they can be copied between boxes or edited by hand.
 
+## Security
+
+![Security tab](img/ui/tab-security.png)
+
+By default anyone on the network can open the page. Set a password here and
+the web UI, the REST API and the automation server all ask for it.
+
+| Section | What it does |
+|---|---|
+| **Password** | Set one (at least 6 characters), change it (needs the current one) or remove it. Changing it signs out every other browser and connection; this browser stays in. |
+| **Sign out** | Ends the session in this browser. |
+
+- Browsers stay signed in for 30 days (an HttpOnly cookie).
+- Scripts send the password with HTTP Basic authentication, any user name:
+  `curl -u :PASSWORD http://box:8080/api/status`.
+- After five wrong passwords within a minute, that address has to wait a
+  minute.
+- Forgotten it? On the box: `sudo -u kestrel python3 -m kestrel_ui --clear-password`
+  (or `--set-password` to set a new one). The running UI picks it up straight
+  away.
+- The password is stored as a scrypt hash in `/var/lib/kestrel/auth.json`,
+  readable only by the `kestrel` user.
+
+The box speaks plain HTTP, which is not encrypted, so the password crosses the
+network as typed. Keep the box on your home network; to reach it from outside,
+use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
+
 ## Debug
 
 ![Debug tab](img/ui/tab-debug.png)
@@ -844,6 +872,11 @@ from home automation. Every response is JSON; errors come back as
 `{"error": "..."}` with status 400 (bad request), 404, or 503 (engine not
 answering).
 
+When a password is set (Security tab), every call except `/api/auth*` needs
+the session cookie or HTTP Basic authentication (`curl -u :PASSWORD`);
+without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
+429 while an address is waiting after too many wrong passwords.
+
 | Method and path | Does |
 |---|---|
 | `GET /api/status` | Live state: source, output, counters, tone, aspect, clock, timings, bypasses, histogram |
@@ -875,6 +908,10 @@ answering).
 | `GET /api/luts` | Calibration LUTs on the box: name, path, points, size |
 | `POST /api/luts/<name>` | Upload a `.cube` (the file is the request body, up to 64 MB) |
 | `DELETE /api/luts/<name>` | Delete a LUT |
+| `GET /api/auth` | `{"required": bool, "signed_in": bool}` |
+| `POST /api/auth/login` | `{"password": "..."}`; sets the session cookie |
+| `POST /api/auth/logout` | Ends this session |
+| `POST /api/auth/password` | `{"current": "...", "new": "..."}`; an empty `new` removes the password. Signs out everyone else |
 | `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks

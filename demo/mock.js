@@ -285,6 +285,10 @@
     const parts = path.split("/").slice(2).map(decodeURIComponent); // "", "api", ...
     const head = parts[0];
     if (head === "status") return status();
+    if (head === "auth") {
+      if (parts[1] === "password") throw new Error("Not in the demo: on a real box this sets the password");
+      return { required: false, signed_in: true };
+    }
     if (head === "schema") return data.schema;
     if (head === "settings") {
       if (method === "POST") sanitize(merge(settings, body || {}));
