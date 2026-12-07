@@ -4,6 +4,8 @@
     GET  /api/status            live state (signal, counters, tone, aspect, timings)
     GET  /api/scopes            tone curve, waveform, preview (PNG data URL)
                                 ?waveform=max|luma|rgb|parade &scale=source|display &colour=1
+                                &analysis=N: also the measured source picture, N pixels wide
+                                (PQ, BT.2020, 8-bit RGB, base64), for tools with their own scopes
     GET  /api/settings          current settings
     POST /api/settings          JSON patch, applied live
     GET  /api/schema            ranges and choices for every setting
@@ -100,8 +102,10 @@ class Api:
         if method == "GET" and head == "scopes":
             wf = query.get("waveform", ["max"])[0]
             sc = query.get("scale", ["source"])[0]
+            aw = query.get("analysis", ["0"])[0]
             r = self._engine("scopes", preview_width=320, waveform=wf if wf in WAVEFORMS else "max",
-                             scale=sc if sc in SCALES else "source", colour=query.get("colour", ["0"])[0] == "1")
+                             scale=sc if sc in SCALES else "source", colour=query.get("colour", ["0"])[0] == "1",
+                             analysis_width=int(aw) if aw.isdigit() else 0)
             p = r.pop("preview", None)
             r.pop("ok", None)
             if p:

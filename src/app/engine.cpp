@@ -1389,7 +1389,7 @@ static std::string base64(const std::vector<uint8_t> &d)
     return o;
 }
 
-json Engine::scopes_json(int pw, const WaveformParams &wfp)
+json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w)
 {
     AnalysisImage img;
     ToneDecision tone;
@@ -1466,6 +1466,19 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp)
                     int(std::lround(255.0f * std::pow(std::clamp(v[c], 0.0f, 1.0f), 1.0f / 2.2f)));
         }
     out["preview"] = {{"width", pw}, {"height", ph}, {"rgb", rgb}};
+    // Optionally the measured source picture itself (PQ, BT.2020, 8 bits per
+    // channel), for tools that draw their own scopes (and the web demo).
+    if (analysis_w > 0) {
+        const int aw = std::min(analysis_w, img.width), ah = std::max(2, aw * img.height / img.width);
+        std::vector<uint8_t> a(size_t(aw) * ah * 3);
+        for (int y = 0; y < ah; y++)
+            for (int x = 0; x < aw; x++) {
+                const float *p = img.px(x * img.width / aw, y * img.height / ah);
+                for (int c = 0; c < 3; c++)
+                    a[(size_t(y) * aw + x) * 3 + c] = uint8_t(std::lround(std::clamp(p[c], 0.0f, 1.0f) * 255.0f));
+            }
+        out["analysis"] = {{"width", aw}, {"height", ah}, {"pq_rgb", base64(a)}};
+    }
     return out;
 }
 
@@ -1508,7 +1521,8 @@ json Engine::handle(const json &req)
         wp.colour = req.value("colour", false);
         wp.columns = std::clamp(req.value("columns", 192), 32, 384);
         wp.levels = std::clamp(req.value("levels", 128), 32, 256);
-        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384), wp);
+        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384), wp,
+                           std::clamp(req.value("analysis_width", 0), 0, 384));
     }
     if (cmd == "schema")
         return {{"ok", true}, {"schema", settings_schema()}};

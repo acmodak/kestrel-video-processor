@@ -52,6 +52,8 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 ![Kestrel web UI](docs/img/ui.png)
 
+**Try the web UI in a browser** (no box needed): the demo runs the real interface on recorded frames; see [docs/demo.md](docs/demo.md) for hosting it (Vercel, or any static host).
+
 ## Status
 
 | Part | State |
