@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "osd/osd_render.hpp"
 
+#include "core/log.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -102,6 +104,16 @@ bool OsdRenderer::available() const
 #endif
 }
 
+#ifdef KESTREL_WITH_LIBASS
+// libass talks a lot at its default level (font choices); only its errors are warnings.
+static void osd_ass_log(int level, const char *fmt, va_list va, void *)
+{
+    if (level > 6)
+        return;
+    log_msgv(level <= 2 ? LogLevel::Warn : LogLevel::Debug, "osd", fmt, va);
+}
+#endif
+
 SubImage OsdRenderer::render(const MenuView &v, const RectF &area, float pa)
 {
     SubImage out;
@@ -110,6 +122,8 @@ SubImage OsdRenderer::render(const MenuView &v, const RectF &area, float pa)
         return out;
     if (!d_->lib) {
         d_->lib = ass_library_init();
+        if (d_->lib)
+            ass_set_message_cb(d_->lib, osd_ass_log, nullptr);
         d_->ren = d_->lib ? ass_renderer_init(d_->lib) : nullptr;
         if (!d_->ren)
             return out;

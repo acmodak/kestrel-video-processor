@@ -154,10 +154,7 @@ bool Engine::open_source()
 
 bool Engine::init()
 {
-    set_log_level(settings_.log_level == "debug"  ? LogLevel::Debug
-                  : settings_.log_level == "warn" ? LogLevel::Warn
-                  : settings_.log_level == "error" ? LogLevel::Error
-                                                   : LogLevel::Info);
+    set_log_level(parse_log_level(settings_.log_level));
     ctx_ = std::make_unique<GpuContext>();
     const auto &out = settings_.output;
     DisplayMode want{settings_.display.width, settings_.display.height,
@@ -315,6 +312,10 @@ void Engine::apply_settings_if_changed()
         return;
     {
         std::lock_guard<std::mutex> lk(settings_m_);
+        if (pending_.log_level != settings_.log_level) {
+            set_log_level(parse_log_level(pending_.log_level));
+            KLOGI("engine", "log level: %s", log_level_name(log_level()));
+        }
         settings_ = pending_;
         // Debug bypasses act on an effective copy.
         if (bypass_.tonemap) settings_.tonemap.enabled = false;
@@ -1662,6 +1663,17 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
 json Engine::handle(const json &req)
 {
     const std::string cmd = req.value("cmd", "");
+    if (cmd == "log") {
+        // Recent log lines for the web UI: those after `after` (a seq), newest last.
+        const uint64_t after = req.value("after", uint64_t(0));
+        const size_t max = std::min<size_t>(req.value("max", size_t(500)), 2000);
+        json lines = json::array();
+        for (const auto &e : recent_log(after, max))
+            lines.push_back({{"seq", e.seq}, {"time", e.time}, {"level", log_level_name(e.level)},
+                             {"module", e.module}, {"message", e.message}});
+        return {{"ok", true}, {"lines", lines}, {"last", last_log_seq()},
+                {"level", log_level_name(log_level())}};
+    }
     if (cmd == "status") {
         json st = status_json();
         std::lock_guard<std::mutex> lk(settings_m_);

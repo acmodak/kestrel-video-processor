@@ -2,6 +2,49 @@
 
 Everything below is also on the web UI's Debug tab.
 
+## Logs
+
+Both programs write one line per message:
+
+```
+08:52:01.795 warn  ffmpeg    hardware decoder cannot handle this stream; decoding on the CPU
+time         level module    message
+```
+
+- **Where:** under systemd, in the journal:
+  `journalctl -u kestreld -u kestrel-ui -f`. Lines carry the journal's
+  priority, so `journalctl -u kestreld -p warning` shows only problems (the
+  journal adds the time; the lines then have none of their own). Run by hand,
+  they go to the terminal with the local time.
+- **Levels:** `log_level` (web UI, Set-up → Logs; or `-v` for debug when run
+  by hand) is `debug`, `info` (default), `warn` or `error`, and changes at
+  once. Debug adds every decision worth seeing while chasing a problem: each
+  motion pair's consistency and speed, FFmpeg's own chatter. kestrel-ui has
+  `--log-level`.
+- **Repeats:** the same message within 5 seconds is printed once, then
+  `(last message repeated N more times)`.
+- **Modules:** `engine`, `gpu`, `placebo` (libplacebo), `ffmpeg` (Kestrel's
+  file and decoder handling), `libav` (FFmpeg's own messages: its errors are
+  logged as info, since many are routine probing; Kestrel warns about the
+  consequences itself), `flow`, `ncnn`, `tensorrt`, `subs`, `osd`, `audio`,
+  `capture`, `projector`, `calib`; in kestrel-ui `server`, `settings`,
+  `auth`, `room`, `automation`, `backup`.
+- **What kestrel-ui logs:** sign-in failures with the address (never the
+  password) and lockouts, password set or removed, room triggers that fire
+  or fail (passwords in trigger URLs are left out), automation clients,
+  saves / reverts / profiles / backups / LUTs, an engine that stops
+  answering and comes back, and any internal error with its traceback (the
+  request then gets a 500).
+- **In the web UI:** Set-up → **Logs** shows the last 2,000 lines of each
+  program, newest first, filtered by level, source and text, and **Download
+  for a bug report** saves both logs with the engine status as one text file
+  (no settings: they can hold the projector password). The same over HTTP:
+  `GET /api/logs?engine_after=SEQ&ui_after=SEQ` and `GET /api/logs/download`;
+  on the control socket: `{"cmd":"log","after":SEQ}`.
+
+Per-frame detail is not in the log (it would be 120 lines a second): use
+the trace below, the status counters and the Debug tab's timings.
+
 ## Offline runs
 
 File outputs never drop frames and wait for motion estimation, so runs are
@@ -22,6 +65,7 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | Need | Command |
 |---|---|
 | Per-stage time (ms/frame) | `{"cmd":"timings"}` |
+| Recent log lines (`seq`, `time`, `level`, `module`, `message`) | `{"cmd":"log","after":0}` |
 | Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
 | Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
 | Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |

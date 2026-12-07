@@ -80,6 +80,11 @@ class FakeEngine:
         if cmd == "save":
             self.saved = json.loads(json.dumps(self.settings))
             return {"ok": True}
+        if cmd == "log":
+            lines = [{"seq": 1, "time": 1765100000.0, "level": "info", "module": "engine", "message": "started"},
+                     {"seq": 2, "time": 1765100001.0, "level": "warn", "module": "flow", "message": "flow late"}]
+            return {"ok": True, "lines": [x for x in lines if x["seq"] > req.get("after", 0)], "last": 2,
+                    "level": "info"}
         if cmd in ("bypass", "trace", "tap", "freeze", "step"):
             return {"ok": True}
         return {"ok": False, "error": "unknown command"}

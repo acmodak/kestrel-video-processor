@@ -39,6 +39,11 @@
     POST /api/room              replace the room configuration (validated)
     POST /api/room/test/<n>     run trigger n now
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
+    GET  /api/logs              recent log lines of the engine and of kestrel-ui:
+                                ?engine_after=SEQ&ui_after=SEQ (only newer ones)
+                                -> {"engine": [...], "ui": [...], "engine_last", "ui_last", "level"};
+                                each line {"seq", "time" (Unix s), "level", "module", "message"}
+    GET  /api/logs/download     both logs and the status as text, for a bug report
     GET  /api/luts              calibration LUTs on the box
     POST /api/luts/<name>       upload a .cube (raw body, up to 64 MB)
     DELETE /api/luts/<name>
@@ -56,6 +61,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import backups as bk
+from . import logs
 from .auth import Auth
 from . import room as rm
 from .engine_client import EngineClient, EngineError
@@ -82,7 +88,23 @@ def preview_src(w, h, rgb):
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 SCALES = {"source", "display"}
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
+log = logs.get("server")
+slog = logs.get("settings")
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
+
+
+def _int(query, key):
+    v = (query.get(key) or ["0"])[0]
+    return int(v) if v.isdigit() else 0
+
+
+def _paths(patch, prefix=""):
+    """Setting paths in a JSON patch, for the log (values are not logged)."""
+    out = []
+    for k, v in patch.items():
+        p = f"{prefix}{k}"
+        out += _paths(v, p + ".") if isinstance(v, dict) else [p]
+    return out
 
 
 class Api:
@@ -109,6 +131,37 @@ class Api:
             out["base_differs"] = bk.diff(bk.for_restore(r["settings"]), bk.for_restore(self.store.base()))
         return out
 
+    def logs(self, engine_after=0, ui_after=0):
+        ui, ui_last = logs.ring.recent(ui_after)
+        out = {"ui": ui, "ui_last": ui_last, "engine": [], "engine_last": engine_after, "level": ""}
+        try:
+            r = self._engine("log", after=engine_after)
+            out.update(engine=r.get("lines", []), engine_last=r.get("last", engine_after), level=r.get("level", ""))
+        except (EngineError, ValueError, OSError) as e:
+            out["engine_error"] = str(e)  # engine stopped: the UI's own lines still help
+        return out
+
+    def logs_text(self):
+        """Both logs and the status, as text for a bug report. No settings
+        (they can hold the projector's password)."""
+        def lines(entries, src):
+            return [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(e['time']))}.{int(e['time'] % 1 * 1000):03d} "
+                    f"{src:<6} {e['level']:<5} {e['module']:<9} {e['message']}" for e in entries]
+        from . import __version__
+        out = [f"Kestrel logs, {time.strftime('%Y-%m-%d %H:%M:%S %Z')}, kestrel-ui {__version__}", ""]
+        try:
+            st = self._engine("status")["status"]
+            out += ["Status:", json.dumps(st, indent=1, sort_keys=True)[:20000], ""]
+        except (EngineError, ValueError, OSError) as e:
+            out += [f"Status: engine not reachable ({e})", ""]
+        r = self.logs()
+        merged = sorted([(e["time"], ln) for e, ln in zip(r["engine"], lines(r["engine"], "engine"))] +
+                        [(e["time"], ln) for e, ln in zip(r["ui"], lines(r["ui"], "ui"))])
+        out += ["Log (engine and web UI, oldest first):"] + [ln for _, ln in merged]
+        if r.get("engine_error"):
+            out.append(f"(engine log not available: {r['engine_error']})")
+        return "\n".join(out) + "\n"
+
     def _engine(self, cmd, **args):
         r = self.engine.call(cmd, **args)
         if not r.get("ok"):
@@ -121,6 +174,8 @@ class Api:
         if not parts:
             return 404, {"error": "not found"}
         head = parts[0]
+        if method == "GET" and head == "logs" and len(parts) == 1:
+            return 200, self.logs(_int(query, "engine_after"), _int(query, "ui_after"))
         if method == "GET" and head == "status":
             return 200, self._engine("status")["status"]
         if method == "GET" and head == "scopes":
@@ -145,57 +200,71 @@ class Api:
             if method == "POST":
                 if not isinstance(body, dict):
                     return 400, {"error": "expected a JSON object"}
+                slog.debug("changed: %s", ", ".join(_paths(body))[:300])
                 return 200, self._engine("set_settings", patch=body)["settings"]
         if method == "GET" and head == "schema":
             return 200, self._engine("schema")["schema"]
         if method == "POST" and head == "save":
             self._engine("save")
+            slog.info("settings saved")
             return 200, {"saved": True}
         if method == "POST" and head == "revert":
+            slog.info("unsaved changes reverted")
             return 200, self._engine("revert")["settings"]
         if method == "GET" and head == "layers":
             return 200, self._layers()
         if head == "base" and self.store:
             if len(parts) == 1 and method == "POST":
                 self.store.set_base(self._engine("get_settings")["settings"])
+                slog.info("current settings kept as the base")
                 return 200, self._layers()
             if len(parts) == 2 and parts[1] == "restore" and method == "POST":
                 base = self.store.base()
                 if base is None:
                     return 404, {"error": "no base settings yet"}
+                slog.info("base settings made active")
                 return 200, self._engine("set_settings", patch=bk.for_restore(base))["settings"]
             if len(parts) == 1 and method == "DELETE":
                 self.store.clear_base()
+                slog.info("base settings removed")
                 return 200, self._layers()
         if head == "backups" and self.store:
             if len(parts) == 1 and method == "GET":
                 return 200, {"backups": self.store.list()}
             if len(parts) == 1 and method == "POST":
                 name = self.store.backup(self._engine("get_saved")["settings"], force=True)
+                logs.get("backup").info("backup %s made", name)
                 return 200, {"backup": name}
             if len(parts) == 2 and parts[1] == "import" and method == "POST":
-                return 200, {"backup": self.store.import_bundle(body)}
+                name = self.store.import_bundle(body)
+                logs.get("backup").info("backup %s imported", name)
+                return 200, {"backup": name}
             if len(parts) == 2 and method == "GET":
                 return 200, self.store.read(parts[1])
             if len(parts) == 3 and parts[2] == "restore" and method == "POST":
                 patch = self.store.restore(parts[1])
+                logs.get("backup").info("backup %s restored", parts[1])
                 if self.automation and self.room:
                     self.automation.apply(self.room.config()["automation"])
                 return 200, self._engine("set_settings", patch=patch)["settings"]
             if len(parts) == 2 and method == "DELETE":
                 self.store.delete(parts[1])
+                logs.get("backup").info("backup %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
         if head == "profiles":
             if len(parts) == 1 and method == "GET":
                 return 200, {"profiles": self.profiles.list()}
             if len(parts) == 2 and method == "POST":
                 self.profiles.save(parts[1], self._engine("get_settings")["settings"])
+                slog.info("profile %s saved", parts[1])
                 return 200, {"saved": parts[1]}
             if len(parts) == 3 and parts[2] == "load" and method == "POST":
                 patch = self.profiles.load(parts[1])
+                slog.info("profile %s loaded", parts[1])
                 return 200, self._engine("set_settings", patch=patch)["settings"]
             if len(parts) == 2 and method == "DELETE":
                 self.profiles.delete(parts[1])
+                slog.info("profile %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
         if head == "luts" and self.luts:
             if len(parts) == 1 and method == "GET":
@@ -203,9 +272,12 @@ class Api:
             if len(parts) == 2 and method == "POST":
                 if not isinstance(body, (bytes, bytearray)):
                     return 400, {"error": "send the .cube file as the request body"}
-                return 200, self.luts.save(parts[1], bytes(body))
+                out = self.luts.save(parts[1], bytes(body))
+                slog.info("LUT %s uploaded (%d bytes)", parts[1], len(body))
+                return 200, out
             if len(parts) == 2 and method == "DELETE":
                 self.luts.delete(parts[1])
+                slog.info("LUT %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
         if head == "key" and len(parts) == 2 and method == "POST":
             if parts[1] not in KEYS:
@@ -219,6 +291,7 @@ class Api:
                 return 200, out
             if len(parts) == 1 and method == "POST":
                 cfg = self.room.set_config(body)
+                logs.get("room").info("room configuration saved (%d triggers)", len(cfg["triggers"]))
                 if self.automation:
                     self.automation.apply(cfg["automation"])
                 return 200, {"config": cfg, "automation": self.automation.info() if self.automation else {}}
@@ -286,12 +359,19 @@ def make_handler(api):
                 if api.auth.blocked(self.client_address[0]):
                     return self._send(429, {"error": "too many wrong passwords: wait a minute"})
                 return self._send(401, {"error": "sign in needed", "auth": True})
+            if method == "GET" and u.path == "/api/logs/download":
+                name = time.strftime("kestrel-logs-%Y%m%d-%H%M.txt")
+                return self._send(200, api.logs_text().encode(), "text/plain; charset=utf-8",
+                                  [("Content-Disposition", f'attachment; filename="{name}"')])
             try:
                 code, out = api.handle(method, u.path, body, parse_qs(u.query))
             except EngineError as e:
                 code, out = 503, {"error": str(e)}
             except (ValueError, OSError) as e:
                 code, out = 400, {"error": str(e)}
+            except Exception as e:  # a bug: answer, and leave a trace in the log
+                log.exception("%s %s failed", method, u.path)
+                code, out = 500, {"error": f"internal error ({e.__class__.__name__}); details in the log"}
             self._send(code, out)
 
         def _auth(self, method, path, body):
@@ -308,6 +388,7 @@ def make_handler(api):
                 hdr = [("Set-Cookie", auth.cookie(auth.new_session(), secure))] if auth.required else []
                 return self._send(200, {"signed_in": True}, headers=hdr)
             if path == "/api/auth/logout" and method == "POST":
+                logs.get("auth").debug("browser at %s signed out", addr)
                 return self._send(200, {"signed_in": False}, headers=[("Set-Cookie", auth.clear_cookie())])
             if path == "/api/auth/password" and method == "POST":
                 if auth.required:
@@ -363,9 +444,9 @@ def _daily_backups(api, every_s=3600):
         try:
             name = api.backup_if_due()
             if name:
-                print(f"kestrel-ui: backup {name}", flush=True)
+                logs.get("backup").info("daily backup %s made", name)
         except (EngineError, ValueError, OSError) as e:
-            print(f"kestrel-ui: backup skipped: {e}", flush=True)
+            logs.get("backup").warning("daily backup skipped: %s", e)
         time.sleep(every_s)
 
 
@@ -390,10 +471,10 @@ class AutomationService:
             if want:
                 try:
                     self.srv, self.port = rm.start_automation_server(self.room, self.bind, want, self.auth), want
-                    print(f"kestrel-ui: automation on port {want}", flush=True)
+                    logs.get("automation").info("listening on port %d", want)
                 except OSError as e:
                     self.error = f"port {want}: {e.strerror or e}"
-                    print(f"kestrel-ui: automation not started: {self.error}", flush=True)
+                    logs.get("automation").error("not started: %s", self.error)
 
     def info(self):
         return {"running": self.srv is not None, "port": self.port, "error": self.error,
@@ -413,7 +494,7 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
               room, automation, auth)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
-    print(f"kestrel-ui on http://{bind}:{port}/ (engine: {socket_path})", flush=True)
+    log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

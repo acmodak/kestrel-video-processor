@@ -228,6 +228,7 @@ if(KESTREL_BUILD_TESTS)
   add_executable(kestrel_tests
     tests/test_main.cpp
     tests/test_color.cpp
+    tests/test_log.cpp
     tests/test_peak_tracker.cpp
     tests/test_bars.cpp
     tests/test_cadence.cpp

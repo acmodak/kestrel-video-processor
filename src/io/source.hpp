@@ -72,6 +72,12 @@ std::unique_ptr<VideoSource> make_setup_pattern_source(int w, int h, const std::
 #ifdef KESTREL_WITH_FFMPEG
 // `audio` (nullptr: no sound) selects the device and bitstream passthrough.
 // `subs` chooses the subtitle track to start with.
+// Send FFmpeg's own messages through Kestrel's log (module "libav"): fatal
+// ones as warnings, its errors as info (many are routine: rejected hardware
+// decoders, concealed damage; Kestrel warns about consequences itself), the
+// rest as debug.
+void install_ffmpeg_log();
+
 std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool loop,
                                                 const AudioSettings *audio,
                                                 const std::string &hwdec = "auto",
