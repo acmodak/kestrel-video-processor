@@ -87,6 +87,7 @@ pages as a row you can scroll sideways.
 | Item | What it is |
 |---|---|
 | **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
+| **Theme** | **Auto** (the default) follows the device's light or dark setting and changes with it; **Light** or **Dark** fixes it for this browser. The picture, scopes and geometry editor stay dark in both, as on a monitor. |
 | **Profiles** | Quick load of a saved profile. |
 | **Revert** | Shown only while something is unsaved: back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
 | **Save** | Keep the current settings after a restart. A dot on it means there are unsaved changes. |

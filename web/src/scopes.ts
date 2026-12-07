@@ -55,7 +55,9 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
   const parade = wf.mode === "parade";
   const tr = wf.traces.map((t) => b64(t).map((v) => LIFT[v]));
   const col = wf.colour ? b64(wf.colour) : null;
+  // Theme colours outside the plot; the plot itself is always dark.
   const rust = cssVar("--rust"), slate = cssVar("--slate"), ink3 = cssVar("--ink3");
+  const pRust = cssVar("--plot-rust"), pSlate = cssVar("--plot-slate");
   ctx.fillStyle = cssVar("--scope-bg");
   ctx.fillRect(P.l, P.t, W, H);
 
@@ -109,7 +111,7 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
   ctx.textAlign = "left";
   if (wf.scale === "display") {
     // The top of this scale is the display's peak: anything there is clipped.
-    hline(ctx, P.l, P.l + W, P.t, rust);
+    hline(ctx, P.l, P.l + W, P.t, pRust);
     ctx.fillStyle = rust;
     ctx.fillText(`display peak ${nits(top)} nits`, P.l, P.t - 17);
     ctx.fillStyle = ink3;
@@ -119,7 +121,7 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
     ctx.fillStyle = ink3;
     ctx.fillText("source signal", P.l, P.t - 17);
     if (target) {
-      hline(ctx, P.l, P.l + W, Y(target), slate, [6, 4]);
+      hline(ctx, P.l, P.l + W, Y(target), pSlate, [6, 4]);
       ctx.fillStyle = slate;
       ctx.textAlign = "right";
       ctx.fillText(`fitted peak ${nits(target)}`, P.l + W, P.t - 17);
@@ -156,7 +158,8 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   const xl = Math.log10(0.01), xh = Math.log10(10000), yl = Math.log10(0.01), yh = Math.log10(ymax);
   const X = (v: number) => P.l + ((Math.log10(Math.max(v, 0.01)) - xl) / (xh - xl)) * W;
   const Y = (v: number) => P.t + H - ((Math.log10(Math.max(v, 0.01)) - yl) / (yh - yl)) * H;
-  const ink3 = cssVar("--ink3"), rust = cssVar("--rust"), slate = cssVar("--slate");
+  const ink3 = cssVar("--ink3"), rust = cssVar("--rust");
+  const pRust = cssVar("--plot-rust"), pSlate = cssVar("--plot-slate"), pMid = cssVar("--plot-mid");
   ctx.fillStyle = cssVar("--scope-bg");
   ctx.fillRect(P.l, P.t, W, H);
   ctx.fillStyle = ink3;
@@ -177,17 +180,17 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
     ctx.fillText(nits(v), P.l - 8, Y(v));
   });
   // As mastered (1:1), the display's peak, the fitted peak.
-  ctx.strokeStyle = ink3;
+  ctx.strokeStyle = pMid;
   ctx.setLineDash([3, 5]);
   ctx.beginPath();
   ctx.moveTo(X(0.01), Y(0.01));
   ctx.lineTo(X(ymax), Y(ymax));
   ctx.stroke();
   ctx.setLineDash([]);
-  hline(ctx, P.l, P.l + W, Y(c.display_peak_nits), rust, [1, 3]);
+  hline(ctx, P.l, P.l + W, Y(c.display_peak_nits), pRust, [1, 3]);
   ctx.fillStyle = rust;
   ctx.fillText(nits(c.display_peak_nits), P.l - 8, Y(c.display_peak_nits));
-  ctx.strokeStyle = slate;
+  ctx.strokeStyle = pSlate;
   ctx.setLineDash([6, 4]);
   ctx.beginPath();
   ctx.moveTo(X(c.target_peak_nits), P.t);
@@ -195,7 +198,7 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   ctx.stroke();
   ctx.setLineDash([]);
   // The curve.
-  ctx.strokeStyle = rust;
+  ctx.strokeStyle = pRust;
   ctx.lineWidth = 3;
   ctx.beginPath();
   c.in_nits.forEach((x, i) => (i ? ctx.lineTo(X(x), Y(c.out_nits[i])) : ctx.moveTo(X(x), Y(c.out_nits[i]))));
@@ -212,7 +215,7 @@ export function drawHist(cv: HTMLCanvasElement, hist: number[], target: number) 
   if (!hist || !hist.length) return;
   const mx = Math.max(...hist.slice(1), 1);
   const bw = W / hist.length;
-  const rust = cssVar("--rust"), body = cssVar("--slate");
+  const rust = cssVar("--plot-rust"), body = cssVar("--plot-slate");
   hist.forEach((v, i) => {
     if (!v) return;
     const h = (Math.log1p(v) / Math.log1p(mx)) * H;
@@ -247,7 +250,7 @@ export function drawHistory(cv: HTMLCanvasElement, history: HistoryPoint[]) {
     hline(ctx, P.l, P.l + W, Y(v), "rgba(239,232,220,0.08)", [2, 4]);
     ctx.fillText(nits(v), P.l - 8, Y(v));
   });
-  ctx.fillStyle = cssVar("--slate");
+  ctx.fillStyle = cssVar("--plot-slate");
   history.forEach((h) => h.cut && ctx.fillRect(X(h.t) - 1, P.t, 2, H));
   const line = (key: "peak" | "target", color: string, w: number) => {
     ctx.strokeStyle = color;
@@ -257,6 +260,6 @@ export function drawHistory(cv: HTMLCanvasElement, history: HistoryPoint[]) {
     ctx.stroke();
     ctx.lineWidth = 1;
   };
-  line("peak", cssVar("--ink3"), 1.5);
-  line("target", cssVar("--rust"), 3);
+  line("peak", cssVar("--plot-mid"), 1.5);
+  line("target", cssVar("--plot-rust"), 3);
 }

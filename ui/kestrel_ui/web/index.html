@@ -4,11 +4,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
+<script>
+  // Theme before the first paint: the saved choice, or the system's (Auto).
+  (function () {
+    var t = "auto";
+    try { t = localStorage.getItem("kestrel.theme") || "auto"; } catch (e) {}
+    if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+  })();
+</script>
 <title>Kestrel</title>
 <link rel="icon" href="data:,">
-  <script type="module" crossorigin src="./assets/index-BvNBZ5XU.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-41n-RVx1.css">
+  <script type="module" crossorigin src="./assets/index-Y-5zfi7H.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DrmQhgFG.css">
 </head>
 <body>
 <div id="root"></div>

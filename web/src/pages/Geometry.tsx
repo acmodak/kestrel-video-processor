@@ -165,7 +165,7 @@ export function Geometry() {
     ctx.fillStyle = cssVar("--scope-bg");
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     ctx.setLineDash([5, 5]);
-    ctx.strokeStyle = cssVar("--ink3");
+    ctx.strokeStyle = cssVar("--plot-mid");
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
     ctx.setLineDash([]);
     const line = (pts: Pt[], color: string, w: number) => {
@@ -180,7 +180,7 @@ export function Geometry() {
       ctx.stroke();
       ctx.lineWidth = 1;
     };
-    const S = 48, strong = cssVar("--ink2"), faint = cssVar("--line");
+    const S = 48, strong = cssVar("--plot-strong"), faint = cssVar("--plot-line");
     for (let i = 0; i <= 16; i++) {
       const t = i / 16, edge = i === 0 || i === 16;
       line(Array.from({ length: S + 1 }, (_, k): Pt => [t, k / S]), edge || i === 8 ? strong : faint, edge ? 2 : 1);
@@ -193,12 +193,12 @@ export function Geometry() {
     handles().forEach((h, i) => {
       const [x, y] = toCanvas(c, forward(g, h.n[0], h.n[1], mag));
       const on = i === sel;
-      ctx.fillStyle = on ? cssVar("--slate") : cssVar("--rust");
+      ctx.fillStyle = on ? cssVar("--plot-slate") : cssVar("--plot-rust");
       ctx.beginPath();
       ctx.arc(x, y, on ? 8 : mode === "grid" ? 4.5 : 6.5, 0, Math.PI * 2);
       ctx.fill();
       if (on) {
-        ctx.strokeStyle = cssVar("--slate");
+        ctx.strokeStyle = cssVar("--plot-slate");
         ctx.beginPath();
         ctx.arc(x, y, 15, 0, Math.PI * 2);
         ctx.stroke();
@@ -358,13 +358,13 @@ function Convergence({ g, send, patchNow, redraw, zone, setZone, map }: {
     const [x0, y0] = toCanvas(c, [0, 0]), [x1, y1] = toCanvas(c, [1, 1]);
     ctx.fillStyle = cssVar("--scope-bg");
     ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = cssVar("--line");
+    ctx.strokeStyle = cssVar("--plot-line");
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
     const S = 16; // drawn length per pixel of convergence (exaggerated)
     for (let j = 0; j < R; j++)
       for (let i = 0; i < C; i++) {
         const [x, y] = toCanvas(c, [i / (C - 1), j / (R - 1)]), v = g.conv[j][i], s = j * C + i === z;
-        ctx.fillStyle = s ? cssVar("--slate") : cssVar("--ink3");
+        ctx.fillStyle = s ? cssVar("--plot-slate") : cssVar("--plot-mid");
         ctx.beginPath();
         ctx.arc(x, y, s ? 7 : 4, 0, Math.PI * 2);
         ctx.fill();

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 .demo-banner {
-  background: #2b1a10; color: #f3dcc7; border-bottom: 1px solid #6b3a1f;
+  background: var(--rust-bg, #2b1a10); color: var(--ink, #f3dcc7); border-bottom: 1px solid var(--line2, #6b3a1f);
   font: 15px/1.4 Barlow, system-ui, sans-serif; padding: 8px 16px; text-align: center;
 }
-.demo-banner a { color: #f0a070; margin-left: 10px; }
+.demo-banner a { color: var(--rust, #f0a070); margin-left: 10px; }
