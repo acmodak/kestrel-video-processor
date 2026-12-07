@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/settings.hpp"
 
+#include "io/setup_patterns.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -30,7 +32,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, loop, hwdec,
-                                                game_mode)
+                                                game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
                                                 hold_seconds, memory_narrow, memory_medium, memory_wide)
@@ -50,30 +52,85 @@ bool GeometrySettings::any_correction() const
     for (float f : grid)
         if (f != 0)
             return true;
+    for (float f : conv)
+        if (f != 0)
+            return true;
     return barrel != 0 || barrel_k2 != 0 || curve_edge_height != 0 || curve_smile != 0 ||
            red_x != 0 || red_y != 0 || blue_x != 0 || blue_y != 0;
 }
 
-// Resample a grid of offsets (rows x cols x 2) to a new size with bilinear
+// Resample a grid of offsets (rows x cols x comps) to a new size with bilinear
 // interpolation, so changing the grid density keeps the shape already set.
-std::vector<float> resample_grid(const std::vector<float> &g, int cols, int rows, int ncols, int nrows)
+std::vector<float> resample_grid_n(const std::vector<float> &g, int comps, int cols, int rows, int ncols, int nrows)
 {
-    std::vector<float> out(size_t(ncols) * nrows * 2, 0.0f);
-    if (cols < 2 || rows < 2 || g.size() != size_t(cols) * rows * 2 || ncols < 2 || nrows < 2)
+    std::vector<float> out(size_t(std::max(ncols, 0)) * std::max(nrows, 0) * comps, 0.0f);
+    if (cols < 2 || rows < 2 || g.size() != size_t(cols) * rows * comps || ncols < 2 || nrows < 2)
         return out;
     for (int j = 0; j < nrows; j++)
         for (int i = 0; i < ncols; i++) {
             float x = float(i) / (ncols - 1) * (cols - 1), y = float(j) / (nrows - 1) * (rows - 1);
             int x0 = std::min(int(x), cols - 2), y0 = std::min(int(y), rows - 2);
             float fx = x - x0, fy = y - y0;
-            for (int c = 0; c < 2; c++) {
-                auto at = [&](int xx, int yy) { return g[(size_t(yy) * cols + xx) * 2 + c]; };
+            for (int c = 0; c < comps; c++) {
+                auto at = [&](int xx, int yy) { return g[(size_t(yy) * cols + xx) * comps + c]; };
                 float top = at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx;
                 float bot = at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx;
-                out[(size_t(j) * ncols + i) * 2 + c] = top * (1 - fy) + bot * fy;
+                out[(size_t(j) * ncols + i) * comps + c] = top * (1 - fy) + bot * fy;
             }
         }
     return out;
+}
+
+std::vector<float> resample_grid(const std::vector<float> &g, int cols, int rows, int ncols, int nrows)
+{
+    return resample_grid_n(g, 2, cols, rows, ncols, nrows);
+}
+
+// A rows x cols grid of `comps`-value points as nested JSON arrays.
+static json grid_to_json(const std::vector<float> &g, int comps, int cols, int rows)
+{
+    json out = json::array();
+    for (int r = 0; r < rows; r++) {
+        json row = json::array();
+        for (int c = 0; c < cols; c++) {
+            json pt = json::array();
+            for (int k = 0; k < comps; k++) {
+                size_t i = (size_t(r) * cols + c) * comps + k;
+                pt.push_back(i < g.size() ? g[i] : 0.0f);
+            }
+            row.push_back(pt);
+        }
+        out.push_back(row);
+    }
+    return out;
+}
+
+// Reads a grid stored as rows of points. If its own size differs from the
+// wanted cols x rows (the user changed the density), it is resampled.
+static std::vector<float> grid_from_json(const json &j, const char *key, int comps, int want_c, int want_r,
+                                         std::vector<float> have, int have_c, int have_r)
+{
+    if (j.contains(key) && j[key].is_array()) {
+        const auto &rows = j[key];
+        have_r = int(rows.size());
+        have_c = have_r && rows[0].is_array() ? int(rows[0].size()) : 0;
+        have.assign(size_t(have_c) * have_r * comps, 0.0f);
+        for (int r = 0; r < have_r; r++) {
+            if (!rows[r].is_array())
+                continue;
+            for (int c = 0; c < have_c && c < int(rows[r].size()); c++) {
+                const auto &pt = rows[r][c];
+                if (!pt.is_array() || int(pt.size()) != comps)
+                    continue;
+                for (int k = 0; k < comps; k++)
+                    if (pt[k].is_number())
+                        have[(size_t(r) * have_c + c) * comps + k] = pt[k].get<float>();
+            }
+        }
+    }
+    if (have_c == want_c && have_r == want_r)
+        return have;
+    return resample_grid_n(have, comps, have_c, have_r, want_c, want_r);
 }
 
 static void to_json(json &j, const GeometrySettings &g)
@@ -81,16 +138,6 @@ static void to_json(json &j, const GeometrySettings &g)
     json pts = json::array();
     for (auto &p : g.points)
         pts.push_back({p[0], p[1]});
-    json grid = json::array();
-    for (int r = 0; r < g.grid_rows; r++) {
-        json row = json::array();
-        for (int c = 0; c < g.grid_cols; c++) {
-            size_t k = (size_t(r) * g.grid_cols + c) * 2;
-            row.push_back({k + 1 < g.grid.size() ? g.grid[k] : 0.0f,
-                           k + 1 < g.grid.size() ? g.grid[k + 1] : 0.0f});
-        }
-        grid.push_back(row);
-    }
     j = json{{"enabled", g.enabled},
              {"points", pts},
              {"barrel", g.barrel},
@@ -100,9 +147,12 @@ static void to_json(json &j, const GeometrySettings &g)
              {"curve_smile", g.curve_smile},
              {"grid_cols", g.grid_cols},
              {"grid_rows", g.grid_rows},
-             {"grid", grid},
+             {"grid", grid_to_json(g.grid, 2, g.grid_cols, g.grid_rows)},
              {"red_x", g.red_x}, {"red_y", g.red_y},
              {"blue_x", g.blue_x}, {"blue_y", g.blue_y},
+             {"conv_cols", g.conv_cols},
+             {"conv_rows", g.conv_rows},
+             {"conv", grid_to_json(g.conv, 4, g.conv_cols, g.conv_rows)},
              {"pattern", g.pattern},
              {"pattern_focus", g.pattern_focus}};
 }
@@ -130,32 +180,15 @@ static void from_json(const json &j, GeometrySettings &g)
             }
         }
     }
-    // The grid is stored as rows of [dx, dy] pairs. If its own size differs from
-    // grid_cols x grid_rows (the user changed the density), it is resampled.
+    // Grids are stored as rows of points; a changed density resamples them.
     int want_c = j.value("grid_cols", g.grid_cols), want_r = j.value("grid_rows", g.grid_rows);
-    int have_c = g.grid_cols, have_r = g.grid_rows;
-    std::vector<float> have = g.grid;
-    if (j.contains("grid") && j["grid"].is_array()) {
-        const auto &rows = j["grid"];
-        have_r = int(rows.size());
-        have_c = have_r && rows[0].is_array() ? int(rows[0].size()) : 0;
-        have.assign(size_t(have_c) * have_r * 2, 0.0f);
-        for (int r = 0; r < have_r; r++) {
-            if (!rows[r].is_array())
-                continue;
-            for (int c = 0; c < have_c && c < int(rows[r].size()); c++) {
-                const auto &pt = rows[r][c];
-                if (pt.is_array() && pt.size() == 2 && pt[0].is_number() && pt[1].is_number()) {
-                    have[(size_t(r) * have_c + c) * 2] = pt[0].get<float>();
-                    have[(size_t(r) * have_c + c) * 2 + 1] = pt[1].get<float>();
-                }
-            }
-        }
-    }
+    g.grid = grid_from_json(j, "grid", 2, want_c, want_r, g.grid, g.grid_cols, g.grid_rows);
     g.grid_cols = want_c;
     g.grid_rows = want_r;
-    g.grid = (have_c == want_c && have_r == want_r) ? have
-                                                    : resample_grid(have, have_c, have_r, want_c, want_r);
+    int conv_c = j.value("conv_cols", g.conv_cols), conv_r = j.value("conv_rows", g.conv_rows);
+    g.conv = grid_from_json(j, "conv", 4, conv_c, conv_r, g.conv, g.conv_cols, g.conv_rows);
+    g.conv_cols = conv_c;
+    g.conv_rows = conv_r;
 }
 
 void to_json(json &j, const Settings &s)
@@ -248,6 +281,7 @@ const std::vector<Range<float>> &float_ranges()
         {"interp.confidence", 0, 1, [](Settings &s) { return &s.interp.confidence; }},
         {"interp.scene_cut", 0.5f, 50, [](Settings &s) { return &s.interp.scene_cut; }},
         {"audio.delay_ms", -500, 500, [](Settings &s) { return &s.audio.delay_ms; }},
+        {"input.pattern_level", 0, 100, [](Settings &s) { return &s.input.pattern_level; }},
     };
     return r;
 }
@@ -270,7 +304,7 @@ const std::vector<Range<int>> &int_ranges()
         {"projector.memory_narrow", 0, 10, [](Settings &s) { return &s.projector.memory_narrow; }},
         {"projector.memory_medium", 0, 10, [](Settings &s) { return &s.projector.memory_medium; }},
         {"projector.memory_wide", 0, 10, [](Settings &s) { return &s.projector.memory_wide; }},
-        {"geometry.pattern_focus", -1, 100 + 17 * 17 - 1, [](Settings &s) { return &s.geometry.pattern_focus; }},
+        {"geometry.pattern_focus", -1, 1000 + 9 * 9 - 1, [](Settings &s) { return &s.geometry.pattern_focus; }},
     };
     return r;
 }
@@ -291,7 +325,7 @@ const std::vector<Choice> &choices()
          [](Settings &s) { return &s.scaling.downscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"cpu", "tensorrt", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
-        {"input.source", {"testpattern", "file", "decklink", "idle"}, [](Settings &s) { return &s.input.source; }},
+        {"input.source", {"testpattern", "file", "decklink", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
         {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
@@ -302,6 +336,8 @@ const std::vector<Choice> &choices()
         {"projector.type", {"none", "jvc", "sony"}, [](Settings &s) { return &s.projector.type; }},
         {"calibration.generator", {"off", "resolve"}, [](Settings &s) { return &s.calibration.generator; }},
         {"projector.follow", {"film", "always", "off"}, [](Settings &s) { return &s.projector.follow; }},
+        {"input.pattern", setup_pattern_names(), [](Settings &s) { return &s.input.pattern; }},
+        {"input.pattern_signal", {"sdr", "hdr10"}, [](Settings &s) { return &s.input.pattern_signal; }},
     };
     return c;
 }
@@ -348,6 +384,23 @@ std::vector<std::string> Settings::sanitize()
         for (float &f : g.grid)
             f = std::isfinite(f) ? std::clamp(f, -0.1f, 0.1f) : 0.0f;
     }
+    {
+        auto &g = geometry;
+        // Zone convergence: 0 x 0 (off) or 3..9 on each axis.
+        bool off = g.conv_cols <= 0 || g.conv_rows <= 0;
+        int c = off ? 0 : std::clamp(g.conv_cols, 3, 9), r = off ? 0 : std::clamp(g.conv_rows, 3, 9);
+        if (c != g.conv_cols || r != g.conv_rows || g.conv.size() != size_t(c) * r * 4) {
+            if (g.conv.size() == size_t(g.conv_cols) * g.conv_rows * 4 && !off)
+                g.conv = resample_grid_n(g.conv, 4, g.conv_cols, g.conv_rows, c, r);
+            else
+                g.conv.assign(size_t(c) * r * 4, 0.0f);
+            g.conv_cols = c;
+            g.conv_rows = r;
+            changed.emplace_back("geometry.conv");
+        }
+        for (float &f : g.conv)
+            f = std::isfinite(f) ? std::clamp(f, -4.0f, 4.0f) : 0.0f;
+    }
     if (tonemap.scene_high < tonemap.scene_low)
         std::swap(tonemap.scene_high, tonemap.scene_low);
     if (tonemap.max_peak_nits < tonemap.min_peak_nits)
@@ -382,6 +435,20 @@ bool load_settings(const std::string &path, Settings &out, std::string *err)
     }
 }
 
+Settings persistable(const Settings &s)
+{
+    Settings keep = s;
+    // Alignment patterns are a live aid only: never start up with one.
+    keep.geometry.pattern = "off";
+    keep.geometry.pattern_focus = -1;
+    // Calibration sessions are live: never start up showing patches.
+    keep.calibration.generator = "off";
+    // Track numbers belong to one film.
+    keep.audio.track = -1;
+    keep.subtitles.track = -1;
+    return keep;
+}
+
 bool save_settings(const std::string &path, const Settings &s, std::string *err)
 {
     std::string tmp = path + ".tmp";
@@ -391,16 +458,7 @@ bool save_settings(const std::string &path, const Settings &s, std::string *err)
             if (err) *err = "cannot write " + tmp;
             return false;
         }
-        // Alignment patterns are a live aid only: never start up with one.
-        Settings keep = s;
-        keep.geometry.pattern = "off";
-        keep.geometry.pattern_focus = -1;
-        // Calibration sessions are live: never start up showing patches.
-        keep.calibration.generator = "off";
-        // Track numbers belong to one film.
-        keep.audio.track = -1;
-        keep.subtitles.track = -1;
-        f << json(keep).dump(2) << "\n";
+        f << json(persistable(s)).dump(2) << "\n";
         if (!f.good()) {
             if (err) *err = "write failed";
             return false;
@@ -434,6 +492,9 @@ json settings_schema()
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
     out["geometry.grid_rows"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
     out["geometry.grid"] = {{"type", "grid"}, {"min", -0.1}, {"max", 0.1}};
+    out["geometry.conv_cols"] = {{"type", "int"}, {"min", 0}, {"max", 9}, {"note", "0 or 3..9"}};
+    out["geometry.conv_rows"] = {{"type", "int"}, {"min", 0}, {"max", 9}, {"note", "0 or 3..9"}};
+    out["geometry.conv"] = {{"type", "conv_grid"}, {"min", -4}, {"max", 4}};
     return out;
 }
 

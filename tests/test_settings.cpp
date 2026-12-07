@@ -45,3 +45,60 @@ TEST(settings_audio_section)
     CHECK(m.audio.passthrough);
     CHECK_NEAR(m.audio.delay_ms, 500, 1e-6); // clamped
 }
+
+TEST(settings_zone_convergence_round_trip_and_resample)
+{
+    Settings s;
+    s.geometry.conv_cols = 3;
+    s.geometry.conv_rows = 3;
+    s.geometry.conv.assign(3 * 3 * 4, 0.0f);
+    s.geometry.conv[(1 * 3 + 2) * 4 + 3] = 1.5f; // middle row, right column: blue dy
+    s.sanitize();
+    nlohmann::json j = s;
+    CHECK(j["geometry"]["conv"].size() == 3);
+    CHECK(j["geometry"]["conv"][1][2].size() == 4);
+    Settings r = j.get<Settings>();
+    CHECK(r.geometry.conv.size() == 36);
+    CHECK_NEAR(r.geometry.conv[(1 * 3 + 2) * 4 + 3], 1.5, 1e-6);
+    CHECK(r.geometry.any_correction() == false); // correction is off
+    r.geometry.enabled = true;
+    CHECK(r.geometry.any_correction());
+    // A denser grid keeps the shift at the same place on the screen.
+    Settings d = merge_settings(r, {{"geometry", {{"conv_cols", 5}, {"conv_rows", 3}}}});
+    CHECK(d.geometry.conv.size() == size_t(5 * 3 * 4));
+    CHECK_NEAR(d.geometry.conv[(1 * 5 + 4) * 4 + 3], 1.5, 1e-6);
+    CHECK_NEAR(d.geometry.conv[(1 * 5 + 3) * 4 + 3], 0.75, 1e-6);
+    // Out of range values are clamped; a bad size turns zones off or into range.
+    Settings c = merge_settings(d, {{"geometry", {{"conv_cols", 40}, {"conv_rows", 2}}}});
+    CHECK(c.geometry.conv_cols == 9 && c.geometry.conv_rows == 3);
+    Settings o = merge_settings(d, {{"geometry", {{"conv_cols", 0}}}});
+    CHECK(o.geometry.conv_cols == 0 && o.geometry.conv_rows == 0 && o.geometry.conv.empty());
+}
+
+TEST(settings_persistable_drops_live_choices)
+{
+    Settings s;
+    s.geometry.pattern = "convergence";
+    s.geometry.pattern_focus = 1004;
+    s.calibration.generator = "resolve";
+    s.subtitles.track = 3;
+    s.input.source = "patterns";
+    Settings p = persistable(s);
+    CHECK(p.geometry.pattern == "off");
+    CHECK(p.geometry.pattern_focus == -1);
+    CHECK(p.calibration.generator == "off");
+    CHECK(p.subtitles.track == -1);
+    CHECK(p.input.source == "patterns"); // a choice of input is kept
+}
+
+TEST(settings_pattern_choices)
+{
+    Settings s = merge_settings(Settings{}, {{"input", {{"source", "patterns"}, {"pattern", "sharpness"},
+                                                       {"pattern_signal", "hdr10"}, {"pattern_level", 150}}}});
+    CHECK(s.input.source == "patterns");
+    CHECK(s.input.pattern == "sharpness");
+    CHECK(s.input.pattern_signal == "hdr10");
+    CHECK_NEAR(s.input.pattern_level, 100, 1e-6);
+    Settings b = merge_settings(s, {{"input", {{"pattern", "nonsense"}}}});
+    CHECK(b.input.pattern == "black_clipping");
+}

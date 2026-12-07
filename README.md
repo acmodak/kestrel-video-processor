@@ -13,9 +13,12 @@ processed on the GPU and sent straight to the projector or TV.
   stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
   the bars kept in view.
 - **Geometry:** 8-point keystone, a fine warp grid (up to 17 × 17 points),
-  curved-screen and off-centre lens correction, red / blue panel convergence,
-  and alignment patterns drawn through the correction, with a visual editor in
-  the web UI.
+  curved-screen and off-centre lens correction, red / blue panel convergence
+  for the whole picture and by zones, and alignment patterns drawn through the
+  correction, with a visual editor in the web UI.
+- **Set-up patterns** built in: black and white clipping, grey steps and
+  ramps, colour bars and saturation, sharpness, framing, windows, full fields
+  and HDR highlight clipping, in SDR or HDR10, through the whole chain.
 - **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
   reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
   built at full resolution on the GPU, with scene-cut and confidence fallbacks.
@@ -33,8 +36,10 @@ processed on the GPU and sent straight to the projector or TV.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
   subtitles and audio, geometry patterns, information.
 - **Software genlock** for capture: follows the source clock, absorbs drift.
-- **Web UI and REST API**, profiles, and a debug API (stage taps, per-frame
-  trace, bypass switches, freeze/step, timings).
+- **Web UI and REST API**: live waveform (brightest channel, luma, RGB,
+  parade; source or display scale), profiles, base settings to return to,
+  revert of unsaved changes, daily backups, and a debug API (stage taps,
+  per-frame trace, bypass switches, freeze/step, timings).
 
 Free software, non-commercial: **GNU GPL v3 or later** (`LICENSE`), with an
 additional permission to link with the DeckLink SDK, CUDA, TensorRT and the

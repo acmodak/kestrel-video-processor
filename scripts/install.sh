@@ -103,7 +103,7 @@ cmake --install "$ROOT/build"
 # /etc/systemd/system (which would hide the installed ones): clear them.
 rm -rf /opt/kestrel
 rm -f /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
-install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts
+install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts /var/lib/kestrel/backups
 if [[ -f /etc/kestrel/kestrel.json ]]; then
     echo "keeping existing /etc/kestrel/kestrel.json"
 else

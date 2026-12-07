@@ -13,7 +13,7 @@ if [ "$1" = configure ]; then
     done
 
     install -d -o kestrel -g kestrel -m 755 /etc/kestrel /var/lib/kestrel
-    install -d -o kestrel -g kestrel -m 755 /var/lib/kestrel/profiles /var/lib/kestrel/luts
+    install -d -o kestrel -g kestrel -m 755 /var/lib/kestrel/profiles /var/lib/kestrel/luts /var/lib/kestrel/backups
     # The engine owns its settings file (the web UI saves to it), so it is copied
     # once rather than shipped as a conffile.
     if [ ! -e /etc/kestrel/kestrel.json ]; then

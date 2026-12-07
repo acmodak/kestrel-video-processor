@@ -67,6 +67,8 @@ public:
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
+// Built-in set-up patterns (io/setup_patterns.hpp), drawn at w x h.
+std::unique_ptr<VideoSource> make_setup_pattern_source(int w, int h, const std::string &name, bool hdr, float level);
 #ifdef KESTREL_WITH_FFMPEG
 // `audio` (nullptr: no sound) selects the device and bitstream passthrough.
 // `subs` chooses the subtitle track to start with.

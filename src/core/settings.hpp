@@ -68,10 +68,16 @@ struct GeometrySettings {
     std::vector<float> grid;             // rows * cols * 2, row-major
     // Panel convergence: shift of red and blue against green, in output pixels.
     float red_x = 0, red_y = 0, blue_x = 0, blue_y = 0;
+    // Zone convergence: a cols x rows grid of extra {red dx, red dy, blue dx,
+    // blue dy} shifts (output pixels) spread over the screen, interpolated
+    // between points and added to the whole-picture shift. 0 x 0 = off.
+    int conv_cols = 0, conv_rows = 0;    // 3..9 each when on
+    std::vector<float> conv;             // rows * cols * 4, row-major
     // Alignment pattern drawn through the warp, replacing the picture:
     // off | grid | points | convergence.
     std::string pattern = "off";
-    int pattern_focus = -1;              // highlighted point: 0..7 keystone, 100 + k grid point k
+    int pattern_focus = -1;              // highlighted point: 0..7 keystone, 100 + k grid point k,
+                                         // 1000 + k convergence zone point k
 
     bool any_correction() const;         // something besides the pattern changes the picture
 };
@@ -116,6 +122,11 @@ struct InputSettings {
     // Low latency for games: no look-ahead, no interpolation, shortest queue.
     // auto: on for capture input above 30 fps.
     std::string game_mode = "auto";      // off | on | auto
+    // Built-in set-up patterns (source "patterns"), drawn at the output size and
+    // sent through the whole chain (tone mapping, LUT, geometry), like a test disc.
+    std::string pattern = "black_clipping"; // see io/setup_patterns.hpp
+    std::string pattern_signal = "sdr";  // sdr (BT.709) | hdr10 (PQ, BT.2020)
+    float pattern_level = 50.0f;         // % signal, for window and full_field
 };
 
 struct SubtitleSettings {
@@ -185,6 +196,10 @@ struct Settings {
 void to_json(nlohmann::json &j, const Settings &s);
 void from_json(const nlohmann::json &j, Settings &s);
 
+// The settings as they are written to the config file: live-only choices
+// (alignment and calibration patterns, per-film track numbers) reset.
+Settings persistable(const Settings &s);
+
 // Merge a partial JSON object (e.g. from the web UI) into settings.
 Settings merge_settings(const Settings &base, const nlohmann::json &patch);
 
@@ -196,5 +211,7 @@ nlohmann::json settings_schema();
 
 // Resample a cols x rows grid of {dx, dy} offsets to ncols x nrows (bilinear).
 std::vector<float> resample_grid(const std::vector<float> &g, int cols, int rows, int ncols, int nrows);
+// The same for any number of values per point.
+std::vector<float> resample_grid_n(const std::vector<float> &g, int comps, int cols, int rows, int ncols, int nrows);
 
 } // namespace kestrel
