@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Install Kestrel's .deb packages, check the result, then purge them.
+# Run as root on a clean Ubuntu 24.04 system or container (CI does), so the
+# packages' own dependencies are what makes it work.
+#
+#   scripts/test-package-install.sh DIR_WITH_DEBS
+#
+# A software Vulkan driver (mesa-vulkan-drivers) is installed for the engine run.
+set -euo pipefail
+
+DEBS="$(cd "${1:?directory with the .deb files}" && pwd)"
+FAILS=0
+pass() { printf 'PASS %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*"; FAILS=$((FAILS + 1)); }
+as_kestrel() { runuser -u kestrel -- "$@"; }
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq mesa-vulkan-drivers curl >/dev/null
+
+echo "== install"
+apt-get install -y -qq "$DEBS"/kestrel_*.deb "$DEBS"/kestrel-tensorrt_*.deb
+dpkg -s kestrel kestrel-tensorrt | grep -E '^(Package|Version|Status):'
+
+echo "== files and user"
+for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rife-trt.so \
+         /usr/lib/systemd/system/kestreld.service /usr/lib/systemd/system/kestrel-ui.service \
+         /usr/share/kestrel/ui/kestrel_ui/web/index.html /usr/share/kestrel/kodi/playercorefactory.xml \
+         /usr/share/kestrel/tools/export_rife_onnx.py /etc/kestrel/kestrel.json /usr/share/doc/kestrel/copyright; do
+    [[ -e "$f" ]] || fail "missing $f"
+done
+getent passwd kestrel >/dev/null && pass "kestrel user" || fail "no kestrel user"
+[[ "$(stat -c %U /etc/kestrel/kestrel.json)" == kestrel ]] && pass "settings owned by kestrel" || fail "settings owner"
+grep -q "ExecStart=/usr/bin/kestreld" /usr/lib/systemd/system/kestreld.service && pass "unit points at /usr/bin" || fail "unit path"
+grep -q "/usr/bin/kestrel-play" /usr/share/kestrel/kodi/playercorefactory.xml && pass "Kodi file points at /usr/bin" || fail "Kodi path"
+
+echo "== engine"
+v=$(kestreld --version); echo "$v"
+[[ "$v" == *"capture: DeckLink"* ]] && pass "built with capture" || fail "no capture support"
+log=$(mktemp)
+if as_kestrel kestreld -c /etc/kestrel/kestrel.json --socket '' -i testpattern -o null -n 24 \
+        -s '{"display":{"width":640,"height":360},"interp":{"enabled":true,"flow_backend":"tensorrt","model_path":"/none.engine"}}' >"$log" 2>&1; then
+    grep -q "done: 24 presented" "$log" && pass "engine ran as the kestrel user" || fail "engine counters"
+    grep -q "libnvinfer.so" "$log" && pass "RIFE plugin found; missing TensorRT explained" || fail "plugin message"
+    grep "flow" "$log" | head -2
+else
+    fail "engine failed"; tail -20 "$log"
+fi
+
+echo "== web UI"
+(cd /usr/share/kestrel/ui && PYTHONDONTWRITEBYTECODE=1 as_kestrel timeout 8 python3 -m kestrel_ui \
+    --socket /run/none.sock --port 18080 --profiles /var/lib/kestrel/profiles >/dev/null 2>&1 &)
+ok=0
+for _ in $(seq 20); do
+    if curl -sf http://127.0.0.1:18080/ | grep -q "<title>Kestrel"; then ok=1; break; fi
+    sleep 0.3
+done
+[[ $ok == 1 ]] && pass "web UI serves its page" || fail "web UI"
+kestrel-play --help >/dev/null && pass "kestrel-play runs" || fail "kestrel-play"
+
+echo "== purge"
+apt-get purge -y -qq kestrel-tensorrt kestrel
+for d in /etc/kestrel /var/lib/kestrel /usr/share/kestrel /usr/lib/kestrel /usr/bin/kestreld; do
+    [[ -e "$d" ]] && fail "left behind: $d"
+done
+[[ $FAILS == 0 ]] && pass "purge removed everything" || true
+
+echo
+if [[ $FAILS -gt 0 ]]; then echo "$FAILS check(s) failed"; exit 1; fi
+echo "package install test passed"

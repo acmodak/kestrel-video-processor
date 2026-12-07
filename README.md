@@ -46,7 +46,7 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 75 unit tests |
+| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 78 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
@@ -57,15 +57,30 @@ NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
 | On-screen menu (libass-drawn, remote / web / API keys) | done, 8 unit tests |
 | Calibration: Resolve-protocol pattern generator, LUT upload, SDR/HDR10 LUTs | done; exact patch values checked end to end; not yet run against real calibration software |
 | Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 16 UI tests; guide in `docs/ui.md` |
-| DeckLink capture (optional) | compiles and links against SDK 12 headers; not run on a card |
-| RIFE on TensorRT | compiles against current TensorRT headers; not run on a GPU |
+| DeckLink capture | built into the packages (driver found at run time); not run on a card |
+| RIFE on TensorRT (plugin, package `kestrel-tensorrt`) | builds against TensorRT 10 and 11 headers; plugin loading tested with a stand-in; not run on a GPU |
 | Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
 | Training tools (`tools/train/`): film-like examples from high-frame-rate footage, fine-tuning scored through a PyTorch copy of Kestrel's synthesis (checked against the engine), evaluation, export | done; whole chain run on synthetic clips on CPU; no real fine-tune yet |
 | Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
 | Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
+| Packages: `.deb` for Ubuntu 24.04, test builds published from `main` after CI (install, run and purge checked on a clean system) | done |
 | Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
 
-## Quick start
+## Install
+
+Test builds for Ubuntu 24.04 are on the
+[Releases page](https://github.com/acmodak/kestrel-video-processor/releases)
+(pre-releases: they pass the automated tests but have not yet run on real
+hardware):
+
+```sh
+sudo apt install ./kestrel_*_amd64.deb
+```
+
+Then follow [docs/install.md](docs/install.md) (NVIDIA driver, how the picture
+reaches the screen, capture, RIFE).
+
+## Build from source
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config libplacebo-dev \
@@ -85,7 +100,7 @@ build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
 cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 ```
 
-More: [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
+More: [install](docs/install.md) · [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
 [capture](docs/capture.md)

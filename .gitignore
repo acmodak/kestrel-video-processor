@@ -4,3 +4,4 @@ __pycache__/
 *.engine
 *.onnx
 /out/
+build-pkg/

@@ -1,4 +1,7 @@
-# Build and install
+# Build and install from source
+
+Most people should install the packages instead (`docs/install.md`). Building
+from source is for development and for systems the packages don't cover.
 
 Tested on Ubuntu 24.04 / Debian 13. Needs libplacebo ≥ 6.338.
 
@@ -29,8 +32,14 @@ Options:
 | `KESTREL_WITH_FFMPEG` | ON | file playback |
 | `KESTREL_WITH_ALSA` | ON | audio for file playback |
 | `KESTREL_WITH_X11` | ON | fullscreen window output (shares the screen with Kodi) |
-| `KESTREL_WITH_DECKLINK` | OFF | capture; set `DECKLINK_SDK_DIR` to the Desktop Video SDK's `Linux/include` |
-| `KESTREL_WITH_TENSORRT` | OFF | RIFE motion estimation; needs CUDA and TensorRT 10 |
+| `KESTREL_WITH_DECKLINK` | OFF | capture; set `DECKLINK_SDK_DIR` to the Desktop Video SDK's `Linux/include` (headers only: the driver is found at run time) |
+| `KESTREL_WITH_TENSORRT` | OFF | builds the RIFE plugin `libkestrel-rife-trt.so`; needs CUDA and TensorRT (`TENSORRT_DIR`) |
+| `KESTREL_TENSORRT_STUBS` | OFF | link the plugin against stand-ins with NVIDIA's library names instead of the real libraries (package builds; set `CUDA_INCLUDE_DIR`, `KESTREL_TENSORRT_MAJOR`) |
+| `KESTREL_PACKAGE_VERSION` | project version | shown by `kestreld --version`, used for packages |
+
+The RIFE backend is a plugin so that `kestreld` runs on machines without
+NVIDIA's libraries. kestreld looks for it in `$KESTREL_PLUGIN_DIR`, next to
+itself (so a build tree works as is), then in `<prefix>/lib/kestrel`.
 
 ```sh
 cmake -S . -B build -G Ninja -DKESTREL_WITH_DECKLINK=ON \
@@ -44,15 +53,23 @@ yet; expect small fixes on the first build.
 ## Install as a service
 
 ```sh
-sudo ninja -C build install                 # kestreld, /etc/kestrel/kestrel.json, unit
-sudo useradd -r -G video,render,audio kestrel
-sudo mkdir -p /opt/kestrel && sudo cp -r ui /opt/kestrel/
-sudo cp packaging/kestrel-ui.service /lib/systemd/system/
-sudo systemctl disable --now display-manager  # the display must be free
-sudo systemctl enable --now kestreld kestrel-ui
+sudo scripts/install.sh            # add --decklink DIR / --tensorrt DIR as needed
 ```
 
-Open `http://<box>:8080/`.
+The script installs build dependencies, builds, runs the tests, then runs
+`cmake --install` (prefix `/usr/local`: `bin/`, `lib/kestrel/`,
+`lib/systemd/system/`, `share/kestrel/`), creates the `kestrel` user,
+`/etc/kestrel/kestrel.json` and `/var/lib/kestrel`, stops the desktop and
+starts `kestreld` and `kestrel-ui`. Open `http://<box>:8080/`.
+
+## Packages
+
+```sh
+scripts/build-packages.sh                         # build-pkg/packages/*.deb
+sudo scripts/test-package-install.sh build-pkg/packages   # install, check, purge
+```
+
+`docs/install.md` describes the packages and how releases are made.
 
 ## Motion interpolation with RIFE
 
@@ -92,6 +109,12 @@ Kestrel builds the in-between frames itself at full resolution
 4. Build a TensorRT engine for your GPU:
    ```sh
    trtexec --onnx=rife.onnx --fp16 --saveEngine=/var/lib/kestrel/rife_1920x1080.engine
+   ```
+   Kestrel needs its RIFE plugin: package `kestrel-tensorrt`, or a build with
+   `-DKESTREL_WITH_TENSORRT=ON`. The packaged plugin is built for TensorRT 10
+   and CUDA 12; check what it loads with:
+   ```sh
+   journalctl -u kestreld | grep flow
    ```
 5. Settings: `interp.enabled = true`, `interp.flow_backend = "tensorrt"`,
    `interp.model_path = "/var/lib/kestrel/rife_1920x1080.engine"`,

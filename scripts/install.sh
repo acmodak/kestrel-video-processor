@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Kestrel installer for Debian / Ubuntu (x86-64, Nvidia GPU).
+# Kestrel installer for Debian / Ubuntu (x86-64, Nvidia GPU): builds from source.
+# Most people should install the prebuilt packages instead (docs/install.md);
+# this script is for development and for systems the packages don't cover.
 #
 #   sudo scripts/install.sh                      # build, test, install, start services
 #   sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include
@@ -9,7 +11,7 @@
 #
 # Options:
 #   --decklink DIR   enable capture (DIR = the DeckLink SDK's Linux/include)
-#   --tensorrt DIR   enable RIFE on TensorRT (DIR = TensorRT prefix with include/ and lib/)
+#   --tensorrt DIR   build the RIFE/TensorRT plugin (DIR = TensorRT prefix with include/ and lib/)
 #   --prefix DIR     install prefix (default /usr/local)
 #   --no-service     install files but do not create the user or start services
 #   --keep-desktop   do not stop the display manager (direct output needs it stopped)
@@ -96,18 +98,17 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
 fi
 
 say "Installing to $PREFIX"
-install -Dm755 "$ROOT/build/kestreld" "$PREFIX/bin/kestreld"
-install -Dm755 "$ROOT/packaging/kestrel-play" "$PREFIX/bin/kestrel-play"
-install -d /etc/kestrel /opt/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts
+cmake --install "$ROOT/build"
+# Earlier versions of this script put the UI in /opt/kestrel and the units in
+# /etc/systemd/system (which would hide the installed ones): clear them.
+rm -rf /opt/kestrel
+rm -f /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
+install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts
 if [[ -f /etc/kestrel/kestrel.json ]]; then
     echo "keeping existing /etc/kestrel/kestrel.json"
 else
-    install -m644 "$ROOT/config/kestrel.json" /etc/kestrel/kestrel.json
+    install -m644 "$PREFIX/share/kestrel/kestrel.json" /etc/kestrel/kestrel.json
 fi
-rm -rf /opt/kestrel/ui && cp -r "$ROOT/ui" /opt/kestrel/ui
-sed "s#/usr/local/bin/kestreld#$PREFIX/bin/kestreld#" "$ROOT/packaging/kestreld.service" \
-    > /etc/systemd/system/kestreld.service
-install -m644 "$ROOT/packaging/kestrel-ui.service" /etc/systemd/system/kestrel-ui.service
 
 if [[ $SERVICE -eq 1 ]]; then
     say "Creating the service user and starting Kestrel"
@@ -123,7 +124,7 @@ if [[ $SERVICE -eq 1 ]]; then
     systemctl --no-pager --lines=5 status kestreld || true
     IP=$(hostname -I 2>/dev/null | awk '{print $1}')
     say "Done. Open http://${IP:-<this-box>}:8080/"
-    echo "Kodi: copy packaging/kodi/playercorefactory.xml to ~/.kodi/userdata/ (see docs/kodi.md)"
+    echo "Kodi: copy $PREFIX/share/kestrel/kodi/playercorefactory.xml to ~/.kodi/userdata/ (see docs/kodi.md)"
 else
     systemctl daemon-reload 2>/dev/null || true
     say "Installed. Start with: systemctl enable --now kestreld kestrel-ui"

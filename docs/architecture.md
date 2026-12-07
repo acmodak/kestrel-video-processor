@@ -9,7 +9,10 @@ browser / phone ──HTTP──► kestrel-ui (Python) ──Unix socket, JSON 
 ```
 
 - **kestreld** does everything that touches frames, in real time. C++20,
-  libplacebo on Vulkan, FFmpeg, ALSA, DeckLink SDK, TensorRT.
+  libplacebo on Vulkan, FFmpeg, ALSA, DeckLink SDK. Optional hardware
+  libraries are found at run time, so one build runs everywhere: Blackmagic's
+  driver through the SDK's dispatch code, TensorRT through the RIFE plugin
+  (`libkestrel-rife-trt.so`, loaded with `dlopen` only when selected).
 - **kestrel-ui** serves the web page and REST API and keeps profiles. If it
   restarts, the picture keeps going.
 

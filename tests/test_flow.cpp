@@ -56,3 +56,43 @@ TEST(flow_factory_falls_back_to_cpu)
     CHECK(e != nullptr);
     CHECK(std::string(e->name()) == "cpu-lk");
 }
+
+// The plugin loader: kestrel_tests sits next to the fake plugins in the build tree.
+TEST(flow_plugin_loads_and_estimates)
+{
+    std::string why;
+    auto e = load_flow_plugin("libkestrel-fake-flow.so", "good.model", 32, 18, &why);
+    CHECK(e != nullptr);
+    if (!e)
+        return;
+    CHECK(std::string(e->name()) == "fake-plugin");
+    FlowImage a = pattern(32, 18, 0, 0);
+    FlowField f;
+    CHECK(e->estimate(a, a, f));
+    CHECK(f.valid());
+    CHECK_NEAR(f.fwd[0], 2.0, 1e-6);
+    CHECK_NEAR(f.bwd[1], 1.0, 1e-6);
+}
+
+TEST(flow_plugin_failures_are_explained)
+{
+    std::string why;
+    CHECK(load_flow_plugin("libkestrel-nonexistent.so", "good.model", 32, 18, &why) == nullptr);
+    CHECK(why.find("not installed") != std::string::npos);
+    why.clear();
+    CHECK(load_flow_plugin("libkestrel-fake-flow.so", "bad.model", 32, 18, &why) == nullptr);
+    CHECK(why.find("could not load model") != std::string::npos);
+    why.clear();
+    CHECK(load_flow_plugin("libkestrel-fake-flow-old.so", "good.model", 32, 18, &why) == nullptr);
+    CHECK(why.find("another Kestrel version") != std::string::npos);
+}
+
+TEST(tensorrt_backend_without_plugin_falls_back_to_cpu)
+{
+    InterpSettings s;
+    s.flow_backend = "tensorrt";
+    s.model_path = "/nonexistent.engine";
+    auto e = make_flow_estimator(s, 480, 270);
+    CHECK(e != nullptr);
+    CHECK(std::string(e->name()) == "cpu-lk");
+}

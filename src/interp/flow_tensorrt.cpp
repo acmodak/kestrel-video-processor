@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// RIFE motion estimation with TensorRT (built with -DKESTREL_WITH_TENSORRT=ON).
+// RIFE motion estimation with TensorRT: the plugin libkestrel-rife-trt.so
+// (built with -DKESTREL_WITH_TENSORRT=ON, shipped as the kestrel-tensorrt package).
+// kestreld loads it with dlopen only when interp.flow_backend is "tensorrt", so the
+// engine itself never needs TensorRT or CUDA installed. Logging resolves to
+// kestreld's own log functions (kestreld exports its symbols).
 //
 // STATUS: written against the TensorRT 10 API, not yet compiled or run here
 // (TensorRT is not available in the build environment).
@@ -124,12 +128,18 @@ private:
 
 } // namespace
 
-std::unique_ptr<FlowEstimator> make_tensorrt_flow(const std::string &path, int w, int h)
+} // namespace kestrel
+
+extern "C" __attribute__((visibility("default"))) int kestrel_plugin_abi()
 {
-    auto t = std::make_unique<TrtFlow>();
-    if (path.empty() || !t->init(path, w, h))
-        return nullptr;
-    return t;
+    return kestrel::KESTREL_PLUGIN_ABI;
 }
 
-} // namespace kestrel
+extern "C" __attribute__((visibility("default"))) kestrel::FlowEstimator *
+kestrel_make_flow(const char *model, int w, int h)
+{
+    auto t = std::make_unique<kestrel::TrtFlow>();
+    if (!model || !*model || !t->init(model, w, h))
+        return nullptr;
+    return t.release();
+}

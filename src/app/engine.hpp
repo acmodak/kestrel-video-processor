@@ -209,6 +209,7 @@ private:
     std::atomic<double> position_{0};
     std::atomic<bool> ended_{false};
     bool idle_shown_ = false;
+    std::chrono::steady_clock::time_point next_open_try_{};
     void apply_transport();
     void handle_actions();
     void fit_target_color(pl_frame &target);

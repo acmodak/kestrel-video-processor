@@ -1,4 +1,4 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Play a file on Kestrel (used by Kodi's external player hook).
-cd /opt/kestrel/ui && exec /usr/bin/python3 -m kestrel_ui.play "$@"
+cd @KESTREL_DATA_DIR@/ui && PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 -m kestrel_ui.play "$@"

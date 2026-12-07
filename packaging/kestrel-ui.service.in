@@ -9,7 +9,8 @@ Type=simple
 User=kestrel
 Group=kestrel
 StateDirectory=kestrel
-WorkingDirectory=/opt/kestrel/ui
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=@KESTREL_DATA_DIR@/ui
 ExecStart=/usr/bin/python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080 --profiles /var/lib/kestrel/profiles
 Restart=on-failure
 RestartSec=2

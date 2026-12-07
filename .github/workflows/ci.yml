@@ -5,6 +5,7 @@
 # driver (lavapipe): slow, but it renders the same pipeline, so pictures can be
 # checked against reference frames. NVIDIA-only parts (TensorRT, NVDEC) and
 # hardware (DeckLink, HDMI out) are compile-checked here and tested on a real PC.
+# Packages are built and test-installed by prerelease.yml after this passes on main.
 name: CI
 
 on:
@@ -110,11 +111,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cuda"
           for w in "$RUNNER_TEMP"/wheels/*.whl; do unzip -q -o "$w" 'nvidia/*/include/*' -d "$RUNNER_TEMP/cuda"; done
 
-      - name: Compile the TensorRT flow backend (no link; needs NVIDIA's libraries)
+      - name: Build the RIFE/TensorRT plugin (linked against stand-ins for NVIDIA's libraries)
         run: |
-          g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers \
-            -Isrc -isystem "$RUNNER_TEMP/trt/include" \
-            -isystem "$RUNNER_TEMP/cuda/nvidia/cuda_runtime/include" \
-            -isystem "$RUNNER_TEMP/cuda/nvidia/cuda_nvcc/include" \
-            -DKESTREL_WITH_TENSORRT=1 src/interp/flow_tensorrt.cpp
-          echo "flow_tensorrt.cpp compiles against TensorRT ${{ matrix.tensorrt }}"
+          major="${{ matrix.tensorrt }}"; major="${major#v}"; major="${major%%.*}"
+          cmake -S . -B build-trt -G Ninja -DKESTREL_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-Werror \
+            -DKESTREL_WITH_TENSORRT=ON -DKESTREL_TENSORRT_STUBS=ON -DKESTREL_TENSORRT_MAJOR="$major" \
+            -DTENSORRT_DIR="$RUNNER_TEMP/trt" \
+            -DCUDA_INCLUDE_DIR="$RUNNER_TEMP/cuda/nvidia/cuda_runtime/include;$RUNNER_TEMP/cuda/nvidia/cuda_nvcc/include"
+          cmake --build build-trt --target kestrel_rife_trt
+          readelf -d build-trt/libkestrel-rife-trt.so | grep NEEDED
+          readelf -d build-trt/libkestrel-rife-trt.so | grep -q "libnvinfer.so.$major"
+          echo "plugin builds against TensorRT ${{ matrix.tensorrt }}"

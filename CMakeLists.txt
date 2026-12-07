@@ -14,11 +14,22 @@ endif()
 option(KESTREL_WITH_FFMPEG   "File player source (FFmpeg decode)"          ON)
 option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_X11      "Fullscreen X11 window output (with Kodi)"    ON)
-option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK)" OFF)
-option(KESTREL_WITH_TENSORRT "RIFE flow estimation with TensorRT"          OFF)
+option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK headers; the driver is found at run time)" OFF)
+option(KESTREL_WITH_TENSORRT "Build the RIFE/TensorRT plugin (libkestrel-rife-trt.so)" OFF)
 option(KESTREL_BUILD_TESTS   "Unit tests"                                  ON)
 
 set(DECKLINK_SDK_DIR "" CACHE PATH "Path to the DeckLink SDK's Linux/include directory")
+
+# Version shown by `kestreld --version` and used for packages. Pre-release builds
+# pass e.g. -DKESTREL_PACKAGE_VERSION=0.1.0~alpha20261206.77bf798 ("~" sorts
+# before the final 0.1.0, so the release upgrades over every alpha).
+set(KESTREL_PACKAGE_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string for kestreld --version and packages")
+
+include(GNUInstallDirs)
+# Installed layout (prefix /usr for packages, /usr/local for scripts/install.sh).
+set(KESTREL_PLUGIN_DIR "${CMAKE_INSTALL_PREFIX}/lib/kestrel")
+set(KESTREL_DATA_DIR "${CMAKE_INSTALL_FULL_DATADIR}/kestrel")
+set(KESTREL_BIN_DIR "${CMAKE_INSTALL_FULL_BINDIR}")
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
@@ -49,7 +60,9 @@ add_library(kestrel_core STATIC
   src/osd/osd_render.cpp
 )
 target_include_directories(kestrel_core PUBLIC src)
-target_link_libraries(kestrel_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
+target_link_libraries(kestrel_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads ${CMAKE_DL_LIBS})
+set_source_files_properties(src/interp/flow.cpp PROPERTIES
+  COMPILE_DEFINITIONS "KESTREL_PLUGIN_DIR=\"${KESTREL_PLUGIN_DIR}\"")
 
 # Text subtitles (SRT, ASS, WebVTT) are drawn by libass. Without it, only image
 # subtitles (PGS, DVD, DVB) are shown.
@@ -116,29 +129,76 @@ if(KESTREL_WITH_DECKLINK)
   list(APPEND KESTREL_APP_LIBS ${CMAKE_DL_LIBS})
 endif()
 
-if(KESTREL_WITH_TENSORRT)
-  find_package(CUDAToolkit REQUIRED)
-  set(TENSORRT_DIR "" CACHE PATH "TensorRT install prefix (with include/ and lib/), if not in a system path")
-  find_path(TENSORRT_INCLUDE NvInfer.h HINTS ${TENSORRT_DIR}/include REQUIRED)
-  find_library(NVINFER nvinfer HINTS ${TENSORRT_DIR}/lib REQUIRED)
-  list(APPEND KESTREL_APP_SOURCES src/interp/flow_tensorrt.cpp)
-  list(APPEND KESTREL_APP_LIBS ${NVINFER} CUDA::cudart)
-  list(APPEND KESTREL_APP_DEFS KESTREL_WITH_TENSORRT=1)
-endif()
-
 add_executable(kestreld ${KESTREL_APP_SOURCES})
 target_link_libraries(kestreld PRIVATE ${KESTREL_APP_LIBS})
-target_compile_definitions(kestreld PRIVATE ${KESTREL_APP_DEFS})
+target_compile_definitions(kestreld PRIVATE ${KESTREL_APP_DEFS} KESTREL_VERSION="${KESTREL_PACKAGE_VERSION}")
+# Plugins call back into kestreld (logging), so it exports its symbols.
+set_target_properties(kestreld PROPERTIES ENABLE_EXPORTS ON)
 if(KESTREL_WITH_DECKLINK)
   target_include_directories(kestreld PRIVATE ${DECKLINK_SDK_DIR})
 endif()
+
+# ---- RIFE on TensorRT: a plugin, so kestreld runs without NVIDIA's libraries ----
 if(KESTREL_WITH_TENSORRT)
-  target_include_directories(kestreld SYSTEM PRIVATE ${TENSORRT_INCLUDE})
+  set(TENSORRT_DIR "" CACHE PATH "TensorRT install prefix (with include/ and lib/), if not in a system path")
+  option(KESTREL_TENSORRT_STUBS
+    "Link the plugin against empty stand-ins for libnvinfer/libcudart (package builds on machines without TensorRT; needs only the headers)" OFF)
+  set(KESTREL_TENSORRT_MAJOR 10 CACHE STRING "TensorRT major version the plugin is built for (stub builds)")
+  set(KESTREL_CUDA_MAJOR 12 CACHE STRING "CUDA runtime major version the plugin is built for (stub builds)")
+  find_path(TENSORRT_INCLUDE NvInfer.h HINTS ${TENSORRT_DIR}/include REQUIRED)
+
+  add_library(kestrel_rife_trt MODULE src/interp/flow_tensorrt.cpp)
+  set_target_properties(kestrel_rife_trt PROPERTIES OUTPUT_NAME kestrel-rife-trt PREFIX lib)
+  target_include_directories(kestrel_rife_trt PRIVATE src)
+  target_include_directories(kestrel_rife_trt SYSTEM PRIVATE ${TENSORRT_INCLUDE})
+  target_link_libraries(kestrel_rife_trt PRIVATE nlohmann_json::nlohmann_json)
+
+  if(KESTREL_TENSORRT_STUBS)
+    set(CUDA_INCLUDE_DIR "" CACHE STRING "Directories with the CUDA runtime headers, ;-separated (stub builds)")
+    target_include_directories(kestrel_rife_trt SYSTEM PRIVATE ${CUDA_INCLUDE_DIR})
+    # The stand-ins define nothing, so keep the linker from dropping them.
+    target_link_options(kestrel_rife_trt PRIVATE "-Wl,--no-as-needed")
+    # Empty libraries carrying NVIDIA's sonames: the plugin records the right
+    # DT_NEEDED entries and resolves the real libraries on the user's machine.
+    foreach(stub nvinfer:libnvinfer.so.${KESTREL_TENSORRT_MAJOR} cudart:libcudart.so.${KESTREL_CUDA_MAJOR})
+      string(REPLACE ":" ";" parts ${stub})
+      list(GET parts 0 name)
+      list(GET parts 1 soname)
+      add_library(stub_${name} SHARED cmake/empty.c)
+      set_target_properties(stub_${name} PROPERTIES OUTPUT_NAME ${name}_stub
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs NO_SONAME ON)
+      target_link_options(stub_${name} PRIVATE "-Wl,-soname,${soname}")
+      target_link_libraries(kestrel_rife_trt PRIVATE stub_${name})
+    endforeach()
+  else()
+    find_package(CUDAToolkit REQUIRED)
+    find_library(NVINFER nvinfer HINTS ${TENSORRT_DIR}/lib REQUIRED)
+    target_link_libraries(kestrel_rife_trt PRIVATE ${NVINFER} CUDA::cudart)
+  endif()
+  install(TARGETS kestrel_rife_trt LIBRARY DESTINATION lib/kestrel COMPONENT tensorrt)
 endif()
 
-install(TARGETS kestreld RUNTIME DESTINATION bin)
-install(FILES config/kestrel.json DESTINATION /etc/kestrel)
-install(FILES packaging/kestreld.service DESTINATION lib/systemd/system)
+# ---- installed files ---------------------------------------------------------
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME kestrel)
+foreach(f kestreld.service kestrel-ui.service kestrel-play kodi/playercorefactory.xml)
+  configure_file(packaging/${f}.in ${CMAKE_BINARY_DIR}/packaging/${f} @ONLY)
+endforeach()
+
+install(TARGETS kestreld RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}/packaging/kestrel-ui.service
+        DESTINATION lib/systemd/system)
+# The default settings; the first install copies them to /etc/kestrel/kestrel.json,
+# which the engine then owns (it saves changes there), so it is not a conffile.
+install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
+install(FILES ${CMAKE_BINARY_DIR}/packaging/kodi/playercorefactory.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi)
+install(DIRECTORY ui/kestrel_ui DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/ui
+        PATTERN __pycache__ EXCLUDE)
+# Model tools (run with python3; they need PyTorch and a RIFE checkout).
+install(DIRECTORY tools/ DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/tools PATTERN __pycache__ EXCLUDE)
+install(FILES LICENSE LICENSE-EXCEPTION.md README.md docs/install.md docs/kodi.md docs/capture.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+
+include(cmake/Packaging.cmake)
 
 if(KESTREL_BUILD_TESTS)
   enable_testing()
@@ -160,5 +220,25 @@ if(KESTREL_BUILD_TESTS)
     tests/test_clock.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
+  set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)
   add_test(NAME kestrel_tests COMMAND kestrel_tests)
+
+  # Stand-in plugins for the plugin loader tests (current and a mismatched ABI).
+  foreach(variant "kestrel-fake-flow:" "kestrel-fake-flow-old:FAKE_ABI=999")
+    string(REPLACE ":" ";" parts "${variant}")
+    list(GET parts 0 name)
+    list(LENGTH parts n)
+    string(REPLACE "-" "_" tgt ${name})
+    add_library(${tgt} MODULE tests/fake_flow_plugin.cpp)
+    set_target_properties(${tgt} PROPERTIES OUTPUT_NAME ${name} PREFIX lib)
+    target_include_directories(${tgt} PRIVATE src)
+    target_link_libraries(${tgt} PRIVATE nlohmann_json::nlohmann_json)
+    if(n GREATER 1)
+      list(GET parts 1 def)
+      if(def)
+        target_compile_definitions(${tgt} PRIVATE ${def})
+      endif()
+    endif()
+    add_dependencies(kestrel_tests ${tgt})
+  endforeach()
 endif()
