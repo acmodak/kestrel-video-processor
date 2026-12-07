@@ -4,6 +4,7 @@ import getpass
 import os
 import sys
 
+from . import logs
 from .auth import Auth
 from .server import serve
 
@@ -17,6 +18,7 @@ def main():
     p.add_argument("--luts", default="/var/lib/kestrel/luts", help="calibration LUT directory")
     p.add_argument("--state", default="/var/lib/kestrel", help="base settings, backups, room set-up, password")
     p.add_argument("--set-password", action="store_true", help="set the web UI / automation password and exit")
+    p.add_argument("--log-level", default="info", choices=sorted(logs.LEVELS), help="lines to log (default info)")
     p.add_argument("--clear-password", action="store_true", help="remove the password and exit (if it is forgotten)")
     a = p.parse_args()
     if a.set_password or a.clear_password:
@@ -34,6 +36,7 @@ def main():
             sys.exit(str(e))
         print("Password set: everyone else is signed out.")
         return
+    logs.setup(a.log_level)
     serve(a.socket, a.bind, a.port, a.profiles, a.luts, a.state)
 
 

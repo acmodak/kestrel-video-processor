@@ -154,10 +154,9 @@ bool Engine::open_source()
 
 bool Engine::init()
 {
-    set_log_level(settings_.log_level == "debug"  ? LogLevel::Debug
-                  : settings_.log_level == "warn" ? LogLevel::Warn
-                  : settings_.log_level == "error" ? LogLevel::Error
-                                                   : LogLevel::Info);
+    set_log_level(parse_log_level(settings_.log_level));
+    if (log_level() == LogLevel::Debug)
+        debug_since_ = clk::now();
     ctx_ = std::make_unique<GpuContext>();
     const auto &out = settings_.output;
     DisplayMode want{settings_.display.width, settings_.display.height,
@@ -315,6 +314,11 @@ void Engine::apply_settings_if_changed()
         return;
     {
         std::lock_guard<std::mutex> lk(settings_m_);
+        if (pending_.log_level != settings_.log_level) {
+            set_log_level(parse_log_level(pending_.log_level));
+            debug_since_ = log_level() == LogLevel::Debug ? clk::now() : clk::time_point{};
+            KLOGI("engine", "log level: %s", log_level_name(log_level()));
+        }
         settings_ = pending_;
         // Debug bypasses act on an effective copy.
         if (bypass_.tonemap) settings_.tonemap.enabled = false;
@@ -650,6 +654,15 @@ float Engine::adaptive_strength(int64_t a, double fps)
 bool Engine::present_one()
 {
     auto t_frame = clk::now();
+    // Debug logging left on goes back to info after log_debug_hours.
+    if (debug_since_ != clk::time_point{} && settings_.log_debug_hours > 0 &&
+        t_frame - debug_since_ > std::chrono::duration<double>(settings_.log_debug_hours * 3600.0)) {
+        debug_since_ = {};
+        KLOGI("engine", "debug logging on for %g h: back to info (log_debug_hours)", settings_.log_debug_hours);
+        std::lock_guard<std::mutex> lk(settings_m_);
+        pending_.log_level = "info";
+        settings_version_++;
+    }
     apply_settings_if_changed();
     // A capture asked for on the command line (offline runs are too quick for the socket).
     if (!opt_.tap_stage.empty() && !tap_cli_done_ && counters_.presented >= opt_.tap_after) {
@@ -1450,7 +1463,17 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
     }
     if (fallback)
         j["fallback"] = fallback;
-    std::fprintf(trace_, "%s\n", j.dump().c_str());
+    const std::string line = j.dump();
+    std::lock_guard<std::mutex> lk(status_m_);
+    if (!trace_)
+        return;
+    std::fprintf(trace_, "%s\n", line.c_str());
+    trace_bytes_ += (long long)line.size() + 1;
+    if (trace_max_ > 0 && trace_bytes_ >= trace_max_) {
+        std::fclose(trace_);
+        trace_ = nullptr;
+        KLOGW("debug", "trace %s stopped at its size limit (%lld MB)", trace_path_.c_str(), trace_max_ >> 20);
+    }
 }
 
 json Engine::status_json()
@@ -1662,6 +1685,17 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
 json Engine::handle(const json &req)
 {
     const std::string cmd = req.value("cmd", "");
+    if (cmd == "log") {
+        // Recent log lines for the web UI: those after `after` (a seq), newest last.
+        const uint64_t after = req.value("after", uint64_t(0));
+        const size_t max = std::min<size_t>(req.value("max", size_t(500)), 2000);
+        json lines = json::array();
+        for (const auto &e : recent_log(after, max))
+            lines.push_back({{"seq", e.seq}, {"time", e.time}, {"level", log_level_name(e.level)},
+                             {"module", e.module}, {"message", e.message}});
+        return {{"ok", true}, {"lines", lines}, {"last", last_log_seq()},
+                {"level", log_level_name(log_level())}};
+    }
     if (cmd == "status") {
         json st = status_json();
         std::lock_guard<std::mutex> lk(settings_m_);
@@ -1768,7 +1802,10 @@ json Engine::handle(const json &req)
         return {{"ok", true}};
     }
     if (cmd == "trace") {
+        // One line per output frame (~40 MB an hour at 120 Hz): it stops by
+        // itself at max_mb (default 256, at most 4096) so it cannot fill the disk.
         std::string path = req.value("path", "");
+        const double max_mb = std::clamp(req.value("max_mb", 256.0), 0.01, 4096.0);
         std::lock_guard<std::mutex> lk(status_m_);
         if (trace_) {
             std::fclose(trace_);
@@ -1778,6 +1815,10 @@ json Engine::handle(const json &req)
             trace_ = std::fopen(path.c_str(), "w");
             if (!trace_)
                 return {{"ok", false}, {"error", "cannot write " + path}};
+            trace_path_ = path;
+            trace_bytes_ = 0;
+            trace_max_ = (long long)(max_mb * 1024 * 1024);
+            KLOGI("debug", "trace to %s (stops at %.0f MB)", path.c_str(), max_mb);
         }
         return {{"ok", true}, {"tracing", trace_ != nullptr}};
     }

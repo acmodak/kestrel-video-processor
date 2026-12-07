@@ -30,6 +30,11 @@ import threading
 import time
 import urllib.request
 
+from . import logs
+
+log = logs.get("room")
+alog = logs.get("automation")
+
 EVENTS = {
     "hdr": ["hdr", "sdr"],
     "aspect": ["narrow", "medium", "wide"],
@@ -269,8 +274,20 @@ class Room:
         if t.get("delay"):
             time.sleep(t["delay"])
         err = self.runner(t["action"], state)
+        self._log_result(i, t, err, f"on {t['on']} {state.get(t['on'], '')}")
         with self.lock:
             self.results[i] = {"at": time.strftime("%H:%M:%S"), "error": err}
+
+    @staticmethod
+    def _log_result(i, t, err, why):
+        a = t["action"]
+        # A URL may carry a user name and password: never log them.
+        where = re.sub(r"//[^/@]*@", "//", a.get("url") or "") or f"{a.get('type')} {a.get('host')}:{a.get('port')}"
+        name = f"trigger {i + 1}" + (f" ({t['name']})" if t.get("name") else "")
+        if err:
+            log.warning("%s %s -> %s failed: %s", name, why, where, err)
+        else:
+            log.info("%s %s -> %s", name, why, where)
 
     def test(self, i):
         """Run trigger i now (from the web UI). Returns "" or an error."""
@@ -280,6 +297,7 @@ class Room:
         with self.lock:
             state = dict(self.state)
         err = self.runner(trig[i]["action"], state)
+        self._log_result(i, trig[i], err, "(test)")
         with self.lock:
             self.results[i] = {"at": time.strftime("%H:%M:%S"), "error": err}
         return err
@@ -290,6 +308,7 @@ class Room:
 
     def watch(self, every_s=0.25, settings_every_s=1.0):
         """Poll the engine forever (run on a thread)."""
+        down = None  # logged once per outage, not every poll
         while True:
             try:
                 st = self.engine.call("status").get("status", {})
@@ -297,9 +316,14 @@ class Room:
                 if self.clock() - self._settings_at >= settings_every_s:
                     settings = self.engine.call("get_settings").get("settings")
                     self._settings_at = self.clock()
+                if down:
+                    log.info("engine reachable again")
+                    down = None
                 self.observe(st, settings)
-            except Exception:  # engine restarting: keep trying
-                pass
+            except Exception as e:  # engine restarting: keep trying
+                if down is None:
+                    down = str(e) or e.__class__.__name__
+                    log.warning("engine not reachable (%s): room events paused until it is back", down)
             time.sleep(every_s)
 
     # ---- automation commands ------------------------------------------------------
@@ -420,6 +444,7 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
             self.wlock = threading.Lock()
             self.authed = None  # the secret signed in with; a new password changes it
             room.listeners.append(self.on_event)
+            alog.info("client %s connected", self.client_address[0])
             self.send("OK Kestrel ready")
 
         def finish(self):
@@ -427,6 +452,7 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
                 room.listeners.remove(self.on_event)
             except ValueError:
                 pass
+            alog.info("client %s disconnected", self.client_address[0])
             super().finish()
 
         def send(self, line):
@@ -469,6 +495,10 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
                     self.send("ERROR password needed: AUTH <password>")
                     continue
                 reply = room.command(line)
+                if reply and reply.startswith("ERROR"):
+                    alog.info("%s: %s -> %s", self.client_address[0], line[:80], reply)
+                elif line:
+                    alog.debug("%s: %s", self.client_address[0], line[:80])
                 if reply:
                     self.send(reply)
 

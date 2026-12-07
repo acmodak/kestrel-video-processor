@@ -284,10 +284,51 @@
   // ---- the API -----------------------------------------------------------------------------
 
   const DEMO = "Not in the demo: this needs the real box";
+  // ---- log lines (the Logs page) ------------------------------------------------------------
+  const logLines = { engine: [], ui: [] };
+  const logSeq = { engine: 0, ui: 0 };
+  const addLog = (src, level, module, message) => {
+    logLines[src].push({ seq: ++logSeq[src], time: Date.now() / 1000, level, module, message });
+    if (logLines[src].length > 500) logLines[src].shift();
+  };
+  addLog("engine", "info", "engine", "kestreld (demo) started");
+  addLog("engine", "info", "gpu", "Vulkan device: simulated");
+  addLog("engine", "info", "flow", "no RIFE model set (interp.model_path / interp.ncnn_model_path): using the CPU estimator");
+  addLog("engine", "info", "flow", "motion estimator: cpu-lk");
+  addLog("engine", "info", "engine", "clock: audio");
+  addLog("ui", "info", "server", "web UI on http://0.0.0.0:8080/ (engine: /run/kestrel/kestreld.sock)");
+  addLog("ui", "info", "automation", "listening on port 44077");
+  const logFiles = { folder: "", keep_days: 0, compress: true };
+  let logTick = 0;
+  setInterval(() => {
+    logTick++;
+    addLog("engine", "debug", "flow", `pair ${logTick * 24}: ${(40 + (logTick * 7) % 25).toFixed(1)}% inconsistent, speed ${(2 + (logTick % 5)).toFixed(2)} flow px`);
+    if (logTick % 7 === 0) addLog("engine", "info", "tonemap", "scene cut: new shot");
+    if (logTick % 23 === 0) addLog("ui", "warn", "room", "trigger 1 (masking) on aspect wide -> tcp 192.168.1.40:23 failed: demo: no network here");
+  }, 3000);
+  const logDownload = () => ["Kestrel logs (demo)", "", ...[...logLines.engine.map((l) => ["engine", l]), ...logLines.ui.map((l) => ["ui", l])]
+    .sort((a, b) => a[1].time - b[1].time)
+    .map(([s, l]) => `${new Date(l.time * 1000).toISOString()} ${s.padEnd(6)} ${l.level.padEnd(5)} ${l.module.padEnd(9)} ${l.message}`)].join("\n") + "\n";
+
   function api(method, path, query, body) {
     const parts = path.split("/").slice(2).map(decodeURIComponent); // "", "api", ...
     const head = parts[0];
     if (head === "status") return status();
+    if (head === "logs" && parts[1] === "files") {
+      const info = () => ({ config: logFiles, today_bytes: 184320, waiting: [], dir: "/var/lib/kestrel/logs",
+        last_move: logFiles.folder ? { at: "2026-12-07 00:00", file: "kestrel-2026-12-06.log.gz", error: "" } : { at: "", file: "", error: "" } });
+      if (method === "GET") return info();
+      if (parts[2] === "test") return { error: "demo: no folders here" };
+      if (parts[2] === "move") return { ...info(), done: [] };
+      if (body && body.folder && !body.folder.startsWith("/")) throw new Error("the folder must be a full path");
+      Object.assign(logFiles, body || {});
+      return info();
+    }
+    if (head === "logs") {
+      const ea = Number(query.get("engine_after") || 0), ua = Number(query.get("ui_after") || 0);
+      return { engine: logLines.engine.filter((l) => l.seq > ea), ui: logLines.ui.filter((l) => l.seq > ua),
+        engine_last: logSeq.engine, ui_last: logSeq.ui, level: settings.log_level || "info" };
+    }
     if (head === "auth") {
       if (parts[1] === "password") throw new Error("Not in the demo: on a real box this sets the password");
       return { required: false, signed_in: true };
@@ -379,6 +420,9 @@
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (!url.pathname.startsWith("/api/")) return realFetch(input, init);
     await ready;
+    if (url.pathname === "/api/logs/download")
+      return new Response(logDownload(), { status: 200, headers: { "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="kestrel-logs-demo.txt"' } });
     let body = init.body;
     if (typeof body === "string") { try { body = JSON.parse(body); } catch (e) { /* raw upload */ } }
     try {

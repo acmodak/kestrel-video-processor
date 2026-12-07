@@ -120,6 +120,8 @@ private:
     Settings saved_;               // as in the config file (under settings_m_)
     bool unsaved_locked() const;   // pending_ differs from saved_ (hold settings_m_)
     std::atomic<uint64_t> settings_version_{1};
+    // When debug logging was turned on (for log_debug_hours); zero when it is off.
+    std::chrono::steady_clock::time_point debug_since_{};
     uint64_t applied_version_ = 0;
     std::mutex settings_m_;
     EngineOptions opt_;
@@ -185,7 +187,9 @@ private:
     std::atomic<int> preview_every_ms_{200};  // 0: every frame (recording the demo)
     int64_t preview_done_ms_ = 0;           // ingest lane only
     CadenceStep last_step_;
-    FILE *trace_ = nullptr;
+    FILE *trace_ = nullptr;      // under status_m_
+    std::string trace_path_;
+    long long trace_bytes_ = 0, trace_max_ = 0; // a trace stops by itself at trace_max_
     std::string tap_stage_, tap_path_;
     std::atomic<bool> tap_pending_{false};
     std::atomic<bool> frozen_{false};

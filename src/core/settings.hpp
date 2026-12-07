@@ -208,6 +208,9 @@ struct Settings {
     OutputSettings output;
     ServerSettings server;
     std::string log_level = "info";
+    // Debug logging writes a lot (every motion pair): it turns itself back to
+    // info after this many hours. 0: stays on.
+    float log_debug_hours = 24.0f;
 
     // Clamp every value into its valid range. Returns the names of fields changed.
     std::vector<std::string> sanitize();

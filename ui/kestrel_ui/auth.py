@@ -28,6 +28,10 @@ import secrets
 import threading
 import time
 
+from . import logs
+
+log = logs.get("auth")
+
 SESSION_DAYS = 30
 COOKIE = "kestrel_session"
 MAX_FAILS = 5
@@ -105,6 +109,7 @@ class Auth:
                     os.remove(self.path)
                 except FileNotFoundError:
                     pass
+                log.info("password removed: the web UI and the automation server are open")
                 return
             if len(password) < MIN_LENGTH:
                 raise ValueError(f"use at least {MIN_LENGTH} characters")
@@ -117,6 +122,7 @@ class Auth:
                 json.dump(d, f)
             os.replace(tmp, self.path)
             self.data = d
+        log.info("password set: every other browser and connection is signed out")
 
     # ---- sessions -------------------------------------------------------------------
 
@@ -183,6 +189,11 @@ class Auth:
         if not ok:
             with self.lock:
                 self.fails.setdefault(addr, []).append(self.clock())
+            if self.blocked(addr):
+                log.warning("%s: %d wrong passwords within %d s; refused for a minute", addr or "?", MAX_FAILS,
+                            FAIL_WINDOW_S)
+            else:
+                log.warning("wrong password from %s", addr or "?")
         else:
             with self.lock:
                 self.fails.pop(addr, None)

@@ -788,6 +788,21 @@ The box speaks plain HTTP, which is not encrypted, so the password crosses the
 network as typed. Keep the box on your home network; to reach it from outside,
 use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
 
+## Logs
+
+The last lines of the engine and of the web UI server, newest first, every
+2 seconds (switch **Live** off to read without the list moving). **Show**
+picks the lowest level (All includes debug lines; **Problems** = warnings
+and errors), **From** the program, **Containing** filters by text. **Log
+level** sets what the engine logs, at once. **Download for a bug report**
+saves both logs and the engine status as a text file. **Debug turns off
+after** puts debug logging back to info after that many hours (default 24).
+**Daily log files**: each day's log is written to a file and, after midnight,
+moved to the folder you set (e.g. a NAS share mounted on the box: **Test**
+checks that Kestrel can write there) or deleted when no folder is set; **Keep
+there for** removes Kestrel's older files from that folder. The full history
+stays in the journal on the box (`docs/debugging.md`, "Logs").
+
 ## Debug
 
 ![Debug tab](img/ui/tab-debug.png)
@@ -908,6 +923,12 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/room` | Room control: configuration (`automation`, `triggers`), current events (`state`), last result of each trigger, automation server state |
 | `POST /api/room` | Replace the room configuration (checked; see docs/automation.md) |
 | `POST /api/room/test/<n>` | Send trigger n now (counting from 0) |
+| `GET /api/logs` | Recent log lines of both programs: `?engine_after=SEQ&ui_after=SEQ` returns only newer ones; each line has `seq`, `time` (Unix seconds), `level`, `module`, `message` |
+| `GET /api/logs/download` | Both logs and the engine status as a text file, for a bug report |
+| `GET /api/logs/files` | Daily log files: configuration (`folder`, `keep_days`, `compress`), today's size, files waiting, last move |
+| `POST /api/logs/files` | Set that configuration (the folder is checked by writing to it) |
+| `POST /api/logs/files/test` | `{"folder": "/mnt/nas/kestrel-logs"}` → `{"error": ""}` or why Kestrel can't write there |
+| `POST /api/logs/files/move` | Move (or delete) finished days now |
 | `GET /api/luts` | Calibration LUTs on the box: name, path, points, size |
 | `POST /api/luts/<name>` | Upload a `.cube` (the file is the request body, up to 64 MB) |
 | `DELETE /api/luts/<name>` | Delete a LUT |
@@ -986,6 +1007,7 @@ curl -s -X POST $B/projector -d '{"memory":2}'
 | A grid stays over the film | An alignment pattern was left on: Geometry → Pattern **Off**, or press Back / Stop on the remote. |
 | Picture soft after geometry correction | Large corrections resample a lot. Correct optically first (lens shift, zoom, placement) and keep digital corrections small. |
 | Geometry looks fine in the UI preview but wrong on the screen | The preview shows the picture before geometry correction. Judge geometry on the screen with a pattern. |
+| Something misbehaves and you don't know why | Set-up → Logs, **Show: Problems**. Set Log level to debug while you repeat it, then download the log for a bug report. |
 | Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Output rate, or check Debug → Timings for the slow stage. |
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
 | No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |

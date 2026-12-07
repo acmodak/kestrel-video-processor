@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Calibration } from "./Calibration";
 import { Debug } from "./Debug";
 import { GroupsPage, Remote } from "./Generic";
+import { Logs } from "./Logs";
 import { Geometry } from "./Geometry";
 import { Patterns } from "./Patterns";
 import { Profiles } from "./Profiles";
@@ -62,5 +63,6 @@ export const PAGES: Page[] = [
   { id: "cal", title: "Calibration", section: "Set-up", render: () => <Calibration /> },
   { id: "profiles", title: "Profiles & backups", section: "Set-up", render: () => <Profiles /> },
   { id: "security", title: "Security", section: "Set-up", render: () => <Security /> },
+  { id: "logs", title: "Logs", section: "Set-up", render: () => <Logs /> },
   { id: "debug", title: "Debug", section: "Set-up", render: () => <Debug /> },
 ];

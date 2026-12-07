@@ -19,6 +19,7 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
+#include <libavutil/log.h>
 }
 #define PL_LIBAV_IMPLEMENTATION 0
 #include <libplacebo/utils/libav.h>
@@ -883,6 +884,37 @@ std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool lo
     auto s = std::make_unique<FfmpegSource>(path, loop, audio, subs);
     s->set_hwdec(hwdec);
     return s;
+}
+
+namespace {
+void ffmpeg_log(void *avcl, int level, const char *fmt, va_list vl)
+{
+    if (level > AV_LOG_VERBOSE)
+        return;
+    // FFmpeg reports routine things as errors (each hardware decoder it probes
+    // and rejects, a damaged packet it conceals); Kestrel warns about the
+    // consequences itself ("decoding on the CPU"). So only fatal ones warn.
+    const LogLevel kl = level <= AV_LOG_FATAL ? LogLevel::Warn : level <= AV_LOG_ERROR ? LogLevel::Info
+                                                                                        : LogLevel::Debug;
+    // FFmpeg may send one line in pieces: collect them per thread until the newline.
+    thread_local std::string pending;
+    thread_local int print_prefix = 1;
+    char part[1024];
+    av_log_format_line2(avcl, level, fmt, vl, part, sizeof part, &print_prefix);
+    pending += part;
+    if (pending.empty() || pending.back() != '\n') {
+        if (pending.size() < 4096)
+            return;
+    }
+    if (kl >= log_level())
+        log_msg(kl, "libav", "%s", pending.c_str());
+    pending.clear();
+}
+} // namespace
+
+void install_ffmpeg_log()
+{
+    av_log_set_callback(ffmpeg_log);
 }
 
 } // namespace kestrel

@@ -2,6 +2,101 @@
 
 Everything below is also on the web UI's Debug tab.
 
+## Logs
+
+Both programs write one line per message:
+
+```
+08:52:01.795 warn  ffmpeg    hardware decoder cannot handle this stream; decoding on the CPU
+time         level module    message
+```
+
+- **Where:** under systemd, in the journal:
+  `journalctl -u kestreld -u kestrel-ui -f`. Lines carry the journal's
+  priority, so `journalctl -u kestreld -p warning` shows only problems (the
+  journal adds the time; the lines then have none of their own). Run by hand,
+  they go to the terminal with the local time.
+- **Levels:** `log_level` (web UI, Set-up → Logs; or `-v` for debug when run
+  by hand) is `debug`, `info` (default), `warn` or `error`, and changes at
+  once. Debug adds every decision worth seeing while chasing a problem: each
+  motion pair's consistency and speed, FFmpeg's own chatter. kestrel-ui has
+  `--log-level`.
+- **Repeats:** the same message within 5 seconds is printed once, then
+  `(last message repeated N more times)`.
+- **Modules:** `engine`, `gpu`, `placebo` (libplacebo), `ffmpeg` (Kestrel's
+  file and decoder handling), `libav` (FFmpeg's own messages: its errors are
+  logged as info, since many are routine probing; Kestrel warns about the
+  consequences itself), `flow`, `ncnn`, `tensorrt`, `subs`, `osd`, `audio`,
+  `capture`, `projector`, `calib`; in kestrel-ui `server`, `settings`,
+  `auth`, `room`, `automation`, `backup`.
+- **What kestrel-ui logs:** sign-in failures with the address (never the
+  password) and lockouts, password set or removed, room triggers that fire
+  or fail (passwords in trigger URLs are left out), automation clients,
+  saves / reverts / profiles / backups / LUTs, an engine that stops
+  answering and comes back, and any internal error with its traceback (the
+  request then gets a 500).
+- **In the web UI:** Set-up → **Logs** shows the last 2,000 lines of each
+  program, newest first, filtered by level, source and text, and **Download
+  for a bug report** saves both logs with the engine status as one text file
+  (no settings: they can hold the projector password). The same over HTTP:
+  `GET /api/logs?engine_after=SEQ&ui_after=SEQ` and `GET /api/logs/download`;
+  on the control socket: `{"cmd":"log","after":SEQ}`.
+
+Per-frame detail is not in the log (it would be 120 lines a second): use
+the trace below, the status counters and the Debug tab's timings.
+
+### Keeping the size down
+
+Kestrel runs for months, so nothing it logs can grow without end:
+
+| What | Limit |
+|---|---|
+| Lines per module | bursts of 200, then 50 a second; extra lines are counted (`(N lines dropped …)`), not written |
+| Repeated lines | printed once per 5 s with a count |
+| Debug level | turns itself back to info after `log_debug_hours` (default 24; 0 = stays on) |
+| The journal | per service at most 5,000 lines per 30 s (the units' `LogRateLimit…`); the journal's own size cap (Ubuntu: 10 % of the disk, at most 4 GB, oldest removed first) |
+| Web UI memory | the last 2,000 lines of each program |
+| Frame trace | stops by itself at 256 MB (`max_mb` in the trace command, up to 4 GB) |
+| Daily log files | at most 200 MB a day; moved away or deleted after the day (below) |
+
+To see or set the journal's size on the box:
+
+```sh
+journalctl --disk-usage
+sudo journalctl --vacuum-size=500M        # shrink it now
+# a lasting cap for the whole box (every service, not only Kestrel):
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=500M\n' | sudo tee /etc/systemd/journald.conf.d/size.conf
+sudo systemctl restart systemd-journald
+```
+
+### Daily log files
+
+kestrel-ui writes every day's lines of both programs to
+`/var/lib/kestrel/logs/kestrel-YYYY-MM-DD.log`. After midnight the day's file
+is compressed (`.gz`, unless switched off) and **moved to the folder set on
+the Logs page**; with no folder it is **deleted**. Days left over from a
+power-off are handled at the next start.
+
+- The folder is usually a NAS share mounted on the box, e.g. in
+  `/etc/fstab`: `//nas/logs /mnt/nas/kestrel-logs cifs credentials=/etc/nas.cred,uid=kestrel,gid=kestrel,_netdev,nofail 0 0`
+  (NFS works the same way). The `kestrel` user must be able to write there:
+  the page's **Test** button checks it, and saving checks it again.
+- If the folder can't be written (NAS off, share not mounted), the file waits
+  on the box and is tried every hour; after 7 days it is deleted and the log
+  says so.
+- **Keep there for** removes Kestrel's own `kestrel-YYYY-MM-DD.log[.gz]` files
+  older than that many days from the folder (0 keeps them all); nothing else
+  in the folder is touched.
+- Lines are collected while kestrel-ui runs; if it is stopped, the journal
+  still has them. API: `GET/POST /api/logs/files`, `POST /api/logs/files/test`,
+  `POST /api/logs/files/move`.
+
+Sending logs to another machine as they happen (a syslog server, Graylog,
+Loki) is a job for the box's own tools: rsyslog forwarding or
+`systemd-journal-upload`. Kestrel's lines arrive there with their journal
+priority.
+
 ## Offline runs
 
 File outputs never drop frames and wait for motion estimation, so runs are
@@ -22,6 +117,7 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | Need | Command |
 |---|---|
 | Per-stage time (ms/frame) | `{"cmd":"timings"}` |
+| Recent log lines (`seq`, `time`, `level`, `module`, `message`) | `{"cmd":"log","after":0}` |
 | Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
 | Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
 | Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |

@@ -391,6 +391,44 @@ r = ask({"cmd": "revert"})
 assert r["settings"]["tonemap"]["brightness"] != 0.5 and not r["unsaved"], ("revert", r)
 assert r["settings"]["geometry"]["pattern"] == "grid", "revert must leave a live pattern alone"
 assert ask({"cmd": "get_saved"})["settings"]["geometry"]["pattern"] == "off"
+# Logging: recent lines over the socket, and the level changes live.
+lg = ask({"cmd": "log"})
+assert lg.get("ok") and lg["level"] == "info" and lg["last"] > 0, lg
+assert any(l["module"] == "gpu" and "Vulkan device" in l["message"] for l in lg["lines"]), lg["lines"][:5]
+# FFmpeg's own messages come through the logger, never as warnings for routine probing.
+assert not any(l["module"] == "libav" and l["level"] == "warn" for l in lg["lines"]), lg["lines"]
+assert all({"seq", "time", "level", "module", "message"} <= set(l) for l in lg["lines"])
+ask({"cmd": "set_settings", "patch": {"log_level": "debug"}})
+import time as _t
+for _ in range(50):
+    lg2 = ask({"cmd": "log", "after": lg["last"]})
+    if lg2["level"] == "debug" and any(l["message"] == "log level: debug" for l in lg2["lines"]):
+        break
+    _t.sleep(0.1)
+else:
+    raise AssertionError(("log level did not change live", lg2))
+assert all(l["seq"] > lg["last"] for l in lg2["lines"])
+# Debug logging turns itself off after log_debug_hours (here ~2 s).
+ask({"cmd": "set_settings", "patch": {"log_debug_hours": 0.0005}})
+for _ in range(80):
+    if ask({"cmd": "log", "after": lg2["last"]})["level"] == "info":
+        break
+    _t.sleep(0.1)
+else:
+    raise AssertionError("debug logging did not turn itself off")
+assert ask({"cmd": "get_settings"})["settings"]["log_level"] == "info"
+ask({"cmd": "set_settings", "patch": {"log_debug_hours": 24}})
+# A trace stops by itself at its size limit.
+import os as _os, tempfile as _tf
+tp = _os.path.join(_tf.mkdtemp(), "t.jsonl")
+assert ask({"cmd": "trace", "path": tp, "max_mb": 0.01})["tracing"]
+for _ in range(100):
+    if any("stopped at its size limit" in l["message"] for l in ask({"cmd": "log", "after": lg["last"]})["lines"]):
+        break
+    _t.sleep(0.1)
+else:
+    raise AssertionError("trace did not stop at its limit")
+assert 10000 <= _os.path.getsize(tp) < 12000, _os.path.getsize(tp)
 # The web UI's picture: its own copy at the asked width once frames come in.
 import base64, time
 for _ in range(50):
@@ -406,6 +444,23 @@ print("status, get_settings, set_settings, unsaved, revert and preview ok")
 EOF
 then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/sock.log"; fi
 kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+say "Logging into the journal: priorities marked, no own timestamps"
+# systemd sets JOURNAL_STREAM to the device:inode of the stream it connected;
+# here a file stands in for the journal stream.
+JLOG="$WORK/journal.log"
+: >"$JLOG"
+if JOURNAL_STREAM="$(stat -c '%d:%i' "$JLOG")" "$K" -c /dev/null --socket '' -i testpattern -o null -n 4 \
+        -s '{"display":{"width":640,"height":360},"interp":{"enabled":true,"flow_backend":"nvof"}}' 2>>"$JLOG" >/dev/null; then
+    if grep -q '^<6>info  engine' "$JLOG" && grep -q '^<4>warn  flow' "$JLOG" && ! grep -qE '^[0-9]{2}:[0-9]{2}' "$JLOG"; then
+        pass "journal lines carry priorities (<6> info, <4> warn)"
+    else
+        fail "journal format"; head -5 "$JLOG"
+    fi
+else
+    fail "engine failed (journal run)"; tail -5 "$JLOG"
+fi
 
 # ---------------------------------------------------------------------------
 say "Window output (X11)"

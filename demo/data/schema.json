@@ -403,6 +403,11 @@
   "min": 0.0,
   "type": "float"
  },
+ "log_debug_hours": {
+  "max": 168.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "log_level": {
   "options": [
    "debug",

@@ -5,6 +5,7 @@
 #include "core/log.hpp"
 
 #ifdef KESTREL_WITH_FFMPEG
+#include "io/source.hpp"
 #include "io/spdif.hpp"
 extern "C" {
 #include <libavformat/avformat.h>
@@ -93,6 +94,7 @@ int main(int argc, char **argv)
     int frames = -1;
     bool verbose = false, print = false;
     EngineOptions eo;
+    install_ffmpeg_log();
 
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -202,6 +204,7 @@ int main(int argc, char **argv)
         ctl.start(socket_path, [&](const nlohmann::json &req) { return engine.handle(req); });
 
     int rc = engine.run();
+    flush_log();
     ctl.stop();
     return rc;
 }

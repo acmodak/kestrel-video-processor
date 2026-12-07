@@ -121,6 +121,7 @@
   "strength": 1.0,
   "target_hz": 120.0
  },
+ "log_debug_hours": 24.0,
  "log_level": "info",
  "output": {
   "display_index": 0,
