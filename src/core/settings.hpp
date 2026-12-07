@@ -100,6 +100,17 @@ struct InterpSettings {
     float strength = 1.0f;               // 1: full motion; lower keeps frames nearer the originals
     float confidence = 0.5f;             // below this, pixels fall back to the nearest frame
     float scene_cut = 6.0f;              // % PQ average jump treated as a cut (no blending)
+    // Still areas (titles, logos, a locked-off background) keep the real frame:
+    // where motion around a pixel is below this many source pixels per frame,
+    // the nearer real frame is shown instead of a made one. 0: off.
+    float still_px = 0.5f;
+    // When the motion estimate fails over more than this % of the picture (a whip
+    // pan or flash that jumps in one frame), the pair is treated like a cut. 100: off.
+    float flow_fail = 80.0f;
+    // Motion-adaptive smoothness: full `strength` only for motion at least as fast
+    // as crossing the screen in this many seconds, fading to none at a quarter of
+    // that speed; the look-ahead ramps it in before a pan and out after. 0: off.
+    float adapt_seconds = 0.0f;
 };
 
 struct CalibrationSettings {

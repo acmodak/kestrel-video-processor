@@ -6,7 +6,9 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <vector>
 
@@ -31,6 +33,62 @@ FlowImage to_luma(const FlowImage &in)
     for (size_t i = 0; i < n; i++)
         out.data[i] = 0.2627f * r[i] + 0.6780f * g[i] + 0.0593f * b[i];
     return out;
+}
+
+FlowStats measure_flow(const FlowField &f)
+{
+    FlowStats st;
+    if (!f.valid() || f.bwd.size() != f.fwd.size())
+        return st;
+    const int w = f.width, h = f.height;
+    // Bilinear sample of the backward field at (x, y), clamped to the edge,
+    // like the synthesis shader's texture().
+    auto bwd_at = [&](float x, float y, float &u, float &v) {
+        x = std::clamp(x, 0.0f, float(w - 1));
+        y = std::clamp(y, 0.0f, float(h - 1));
+        int x0 = std::min(int(x), w - 2 < 0 ? 0 : w - 2), y0 = std::min(int(y), h - 2 < 0 ? 0 : h - 2);
+        int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+        float fx = x - x0, fy = y - y0;
+        auto at = [&](int xx, int yy, int c) { return f.bwd[(size_t(yy) * w + xx) * 2 + c]; };
+        for (int c = 0; c < 2; c++) {
+            float top = at(x0, y0, c) + (at(x1, y0, c) - at(x0, y0, c)) * fx;
+            float bot = at(x0, y1, c) + (at(x1, y1, c) - at(x0, y1, c)) * fx;
+            (c == 0 ? u : v) = top + (bot - top) * fy;
+        }
+    };
+    std::vector<float> speeds;
+    speeds.reserve(size_t(w) * h);
+    size_t counted = 0, bad = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const size_t i = (size_t(y) * w + x) * 2;
+            const float dx = f.fwd[i], dy = f.fwd[i + 1];
+            const float tx = x + dx, ty = y + dy;
+            if (tx < 0 || ty < 0 || tx > w - 1 || ty > h - 1)
+                continue; // moved out of the picture: nothing to compare with
+            float bu, bv;
+            bwd_at(tx, ty, bu, bv);
+            const float mag = std::hypot(dx, dy);
+            const float err = std::hypot(dx + bu, dy + bv);
+            counted++;
+            // One flow pixel, plus a little for fast motion (estimates of large
+            // motion are less exact without being wrong).
+            if (err > 1.0f + 0.1f * mag)
+                bad++;
+            else
+                speeds.push_back(mag);
+        }
+    if (counted == 0)
+        return st;
+    st.inconsistent = float(double(bad) / double(counted));
+    if (!speeds.empty()) {
+        auto k = speeds.begin() + std::ptrdiff_t(speeds.size() * 9 / 10);
+        if (k == speeds.end())
+            --k;
+        std::nth_element(speeds.begin(), k, speeds.end());
+        st.speed = *k;
+    }
+    return st;
 }
 
 static std::vector<std::string> plugin_dirs()

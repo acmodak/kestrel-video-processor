@@ -103,7 +103,15 @@ private:
     bool open_source();
     nlohmann::json status_json();
     nlohmann::json scopes_json(int preview_w, const WaveformParams &wf, int analysis_w = 0, int preview_every_ms = 200);
+    // How far each pair's motion can be trusted, and how fast it is (picture
+    // widths per source frame): decides flow failure and adaptive smoothness.
+    struct PairMotion {
+        float inconsistent = 0, widths_per_frame = 0;
+    };
+    // Smoothness for the pair starting at frame `a` (motion-adaptive mode).
+    float adaptive_strength(int64_t a, double fps);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
+                     float strength, const PairMotion *motion,
                      const char *fallback);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
 
@@ -144,7 +152,9 @@ private:
     std::mutex flow_m_;
     std::condition_variable flow_cv_;
     std::deque<FlowJob> flow_jobs_;
+    int flow_pending_ = 0; // jobs queued or running (under flow_m_)
     std::map<int64_t, std::shared_ptr<FlowField>> flow_done_;
+    std::map<int64_t, PairMotion> flow_stats_;
     std::unique_ptr<FlowEstimator> flow_est_;
     std::string flow_backend_;
     std::atomic<double> flow_ms_{0};
@@ -160,8 +170,8 @@ private:
     Bypass bypass_;
     StageTimes times_;
     struct Counters {
-        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, dropped = 0,
-                scene_cuts = 0, render_errors = 0;
+        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0,
+                dropped = 0, scene_cuts = 0, render_errors = 0;
     } counters_;
     ToneDecision last_tone_;
     ActiveArea last_area_;

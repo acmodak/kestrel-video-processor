@@ -25,6 +25,10 @@ struct SynthParams {
     float t = 0.5f;
     float confidence = 0.5f; // consistency below this falls back to the nearest frame
     bool use_flow = true;    // false: plain cross-fade
+    // Where motion at and around a pixel (both directions) is below this many
+    // flow pixels, show the nearer real frame: still titles, logos and grain
+    // stay as filmed. 0: off (output identical to before).
+    float still = 0.0f;
 };
 
 class Synthesizer {

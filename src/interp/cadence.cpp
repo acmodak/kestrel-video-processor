@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace kestrel {
 
@@ -54,6 +55,50 @@ CadenceStep plan_step(double time, const std::vector<double> &ft,
         s.t = t;
     }
     return s;
+}
+
+CadenceStep with_strength(const CadenceStep &s, float strength)
+{
+    if (!s.synthesize())
+        return s;
+    CadenceParams p;
+    p.mode = InterpMode::Flow;
+    p.strength = strength;
+    const float t = apply_strength(s.t, p);
+    // Same snapping as plan_step: a step pulled onto a real frame shows it.
+    const float snap = 0.03f;
+    CadenceStep o = s;
+    if (t < snap) {
+        o.b = o.a;
+        o.t = 0;
+    } else if (t > 1.0f - snap) {
+        o.a = o.b;
+        o.t = 0;
+    } else {
+        o.t = t;
+    }
+    return o;
+}
+
+float adapt_factor(float widths_per_s, float adapt_seconds)
+{
+    if (adapt_seconds <= 0)
+        return 1.0f;
+    const float full = 1.0f / adapt_seconds, none = 0.25f * full;
+    const float x = std::clamp((widths_per_s - none) / (full - none), 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+float ramp_factor(const std::vector<float> &f, int radius)
+{
+    float best = 0;
+    for (int k = 0; k < int(f.size()); k++) {
+        if (f[size_t(k)] < 0)
+            continue;
+        const float fall = 1.0f - float(std::abs(k - radius)) / float(radius + 1);
+        best = std::max(best, f[size_t(k)] * fall);
+    }
+    return best;
 }
 
 double snap_frame_rate(double fps)

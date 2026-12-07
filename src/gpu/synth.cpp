@@ -5,6 +5,8 @@
 
 #include <libplacebo/shaders/custom.h>
 
+#include <algorithm>
+
 namespace kestrel {
 
 bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out)
@@ -62,6 +64,18 @@ static const char *kSynthBody = R"(
             warped = (texture(tex_a, xa) * wa + texture(tex_b, xb) * wb) / (wa + wb);
         float trust = smoothstep(0.5 * conf, conf, max(ca, cb));
         color = mix(near_c, warped, trust);
+
+        if (still_px > 0.0) {
+            // Largest motion here and one flow pixel around, either direction.
+            float m = 0.0;
+            for (int i = 0; i < 5; i++) {
+                vec2 o = i == 0 ? vec2(0.0) : i == 1 ? vec2(1.0, 0.0) : i == 2 ? vec2(-1.0, 0.0)
+                       : i == 3 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+                vec2 q = uv + o * flow_inv;
+                m = max(m, max(length(texture(flow_fwd, q).xy), length(texture(flow_bwd, q).xy)));
+            }
+            color = mix(near_c, color, smoothstep(still_px, 2.0 * still_px, m));
+        }
     }
     color.a = 1.0;
 )";
@@ -84,6 +98,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     float flow_inv[2] = {use_flow ? 1.0f / flow->width : 0.0f, use_flow ? 1.0f / flow->height : 0.0f};
     float out_size[2] = {float(a.width), float(a.height)};
     float t = p.t, conf = std::max(p.confidence, 1e-3f), uf = use_flow ? 1.0f : 0.0f;
+    float still = use_flow ? std::max(p.still, 0.0f) : 0.0f;
 
     pl_shader_desc descs[4] = {};
     descs[0].desc = {.name = "tex_a", .type = PL_DESC_SAMPLED_TEX};
@@ -97,12 +112,13 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     descs[3].desc = {.name = "flow_bwd", .type = PL_DESC_SAMPLED_TEX};
     descs[3].binding = {.object = fb, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
 
-    pl_shader_var vars[5] = {
+    pl_shader_var vars[6] = {
         {.var = pl_var_vec2("flow_inv"), .data = flow_inv},
         {.var = pl_var_vec2("out_size"), .data = out_size},
         {.var = pl_var_float("t_val"), .data = &t, .dynamic = true},
         {.var = pl_var_float("conf"), .data = &conf},
         {.var = pl_var_float("use_flow"), .data = &uf},
+        {.var = pl_var_float("still_px"), .data = &still},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -115,7 +131,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     cs.descriptors = descs;
     cs.num_descriptors = 4;
     cs.variables = vars;
-    cs.num_variables = 5;
+    cs.num_variables = 6;
     cs.compute = true;
     cs.output_w = a.width;
     cs.output_h = a.height;

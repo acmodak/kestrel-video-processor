@@ -71,6 +71,21 @@ class Synthesis(unittest.TestCase):
         wrong = synthesize(a, b, z, z, 0.5)
         self.assertGreater((wrong - truth)[..., 8:-8].abs().mean().item(), 5 * err)
 
+    def test_still_areas_keep_the_real_frame(self):
+        from kestrel_synth import synthesize
+        torch.manual_seed(1)
+        a, b = torch.rand(1, 3, 32, 64), torch.rand(1, 3, 32, 64)
+        z = torch.zeros(1, 2, 32, 64)
+        # No motion anywhere: off, the two frames are mixed; on, the nearer one is shown.
+        self.assertFalse(torch.allclose(synthesize(a, b, z, z, 0.4), a, atol=1e-3))
+        self.assertTrue(torch.allclose(synthesize(a, b, z, z, 0.4, still=0.25), a, atol=1e-6))
+        self.assertTrue(torch.allclose(synthesize(a, b, z, z, 0.6, still=0.25), b, atol=1e-6))
+        # Moving areas are untouched.
+        fwd = torch.zeros(1, 2, 32, 64)
+        fwd[:, 0] = 4.0
+        self.assertTrue(torch.allclose(synthesize(a, b, fwd, -fwd, 0.4),
+                                       synthesize(a, b, fwd, -fwd, 0.4, still=0.25), atol=1e-6))
+
 
 if __name__ == "__main__":
     unittest.main()

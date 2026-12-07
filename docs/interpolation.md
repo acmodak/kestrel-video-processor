@@ -19,6 +19,44 @@ frames (t = 0.2, 0.4, 0.6, 0.8).
 `interp.strength` below 1 keeps some of the film's cadence; `interp.confidence`
 sets how readily it falls back.
 
+## Safeguards
+
+- **Still areas keep the real frame** (`interp.still_px`, default 0.5 source
+  pixels per frame). Where the motion at a pixel and one flow pixel around it,
+  in both directions, is below this, the nearer real frame is shown instead of a
+  made one. Burned-in titles, logos, a locked-off background and its film grain
+  stay exactly as filmed instead of being mixed from two frames. 0 turns it off,
+  and the output is then identical to before.
+- **Motion that cannot be followed is treated like a cut** (`interp.flow_fail`,
+  default 80 %). Each pair's motion is checked forward against backward; when
+  more of the picture than this fails (a whip pan, a flash, a jump in one
+  frame), the pair is shown as real frames, the same as at a cut. Ordinary
+  motion on the CPU estimator stays well below 80 %; a cut is near 100 %.
+  100 turns it off.
+
+## Smoothing only fast motion
+
+`interp.adapt_seconds` (0 = off, the default) makes smoothness follow the
+motion: full `interp.strength` for motion at least as fast as crossing the
+screen in that many seconds, none at a quarter of that speed, rising smoothly
+in between. Speed is the 90th percentile of the pair's motion, so a large
+moving object counts as well as a pan. The look-ahead spreads it over three
+pairs each side (an eighth of a second at 24 fps), so smoothing starts just
+before a pan and ends just after it, and it never reaches across a cut.
+
+Slow scenes then keep the film's cadence while pans are smoothed. 8 seconds is
+a reasonable first try (a pan across the screen in 8 s is clearly juddery at
+24 fps); larger values smooth more.
+
+## Checking what it did
+
+`{"cmd":"trace","path":"/tmp/trace.jsonl"}` on the control socket writes one
+line per output frame: the pair and position (`a`, `b`, `t`), whether it was
+made (`synth`), the `strength` used, the share of the motion that failed its
+check (`inconsistent`), the motion `speed` in picture widths per second, and
+the `fallback` reason when a frame was not made (`scene-cut`, `flow-late`,
+`flow-fail`). The status counters include `flow_failed`.
+
 ## Try it offline first
 
 `tools/interp_prototype.py` runs RIFE on your own clips and compares:

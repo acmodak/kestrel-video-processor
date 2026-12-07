@@ -107,13 +107,16 @@
   "source": "testpattern"
  },
  "interp": {
+  "adapt_seconds": 0.0,
   "confidence": 0.5,
   "enabled": false,
   "flow_backend": "cpu",
+  "flow_fail": 80.0,
   "flow_width": 480,
   "mode": "flow",
   "model_path": "",
   "scene_cut": 6.0,
+  "still_px": 0.5,
   "strength": 1.0,
   "target_hz": 120.0
  },
