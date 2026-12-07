@@ -7,18 +7,25 @@
 
 namespace kestrel {
 
-Analyzer::~Analyzer() { pl_tex_destroy(ctx_.gpu(), &small_); }
+Analyzer::~Analyzer()
+{
+    pl_tex_destroy(ctx_.gpu(), &small_);
+    pl_tex_destroy(ctx_.gpu(), &preview_);
+}
 
-bool Analyzer::render_small(const WorkingFrame &f, int w, int h, std::vector<float> &rgba)
+bool Analyzer::render_small(const WorkingFrame &f, int w, int h, std::vector<float> &rgba, pl_tex *tex)
 {
     pl_gpu gpu = ctx_.gpu();
-    if (!tex_ensure(gpu, &small_, tex_desc(w, h, ctx_.fmt_readback(), true, false, false, true)))
+    if (!tex)
+        tex = &small_;
+    if (!tex_ensure(gpu, tex, tex_desc(w, h, ctx_.fmt_readback(), true, false, false, true)))
         return false;
+    pl_tex target = *tex;
 
     pl_frame src = working_pl_frame(f);
     pl_frame dst{};
     dst.num_planes = 1;
-    dst.planes[0].texture = small_;
+    dst.planes[0].texture = target;
     dst.planes[0].components = 4;
     for (int i = 0; i < 4; i++)
         dst.planes[0].component_mapping[i] = i;
@@ -35,7 +42,7 @@ bool Analyzer::render_small(const WorkingFrame &f, int w, int h, std::vector<flo
         return false;
 
     rgba.resize(size_t(w) * h * 4);
-    return tex_download(gpu, small_, rgba.data());
+    return tex_download(gpu, target, rgba.data());
 }
 
 bool Analyzer::measure_image(const WorkingFrame &f, int w, int h, AnalysisImage &out)
@@ -43,6 +50,13 @@ bool Analyzer::measure_image(const WorkingFrame &f, int w, int h, AnalysisImage 
     out.width = w;
     out.height = h;
     return render_small(f, w, h, out.rgba);
+}
+
+bool Analyzer::preview_image(const WorkingFrame &f, int w, int h, AnalysisImage &out)
+{
+    out.width = w;
+    out.height = h;
+    return render_small(f, w, h, out.rgba, &preview_);
 }
 
 bool Analyzer::flow_image(const WorkingFrame &f, int w, int h, FlowImage &out)

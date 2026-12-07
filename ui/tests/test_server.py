@@ -130,9 +130,10 @@ class ServerTest(unittest.TestCase):
         c = self.engine.calls[-1]
         self.assertEqual((c["waveform"], c["scale"], c["colour"]), ("max", "source", False))
 
-    def test_scopes_preview_is_png(self):
-        _, s = self.req("/api/scopes")
-        self.assertTrue(s["preview"]["src"].startswith("data:image/png;base64,"))
+    def test_scopes_preview_is_an_image(self):
+        _, s = self.req("/api/scopes?preview=640")
+        self.assertRegex(s["preview"]["src"], r"^data:image/(png|jpeg);base64,")
+        self.assertEqual(self.engine.calls[-1]["preview_width"], 640)
 
     def test_profiles_round_trip_excludes_box_settings(self):
         self.assertEqual(self.req("/api/profiles/Film", "POST")[0], 200)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The monitor column: the processed picture, the waveform, and one of the tone
 // curve, histogram or peak history.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { drawCurve, drawHist, drawHistory, drawWaveform, type Curve, type HistoryPoint, type Waveform } from "../scopes";
 import { usePoll, useStore } from "../store";
 import { Seg } from "../ui";
@@ -31,11 +31,32 @@ const LEGEND: Record<Waveform["mode"], string> = {
   parade: "Red, green and blue side by side, each across the whole picture: compare channel levels.",
 };
 
+/** Preview width to ask for: what the picture box shows in device pixels,
+ * in steps of 128 so resizing doesn't change it all the time. */
+function usePreviewWidth(ref: RefObject<HTMLDivElement | null>) {
+  const [w, setW] = useState(640);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const px = el.clientWidth * (window.devicePixelRatio || 1);
+      setW(Math.min(1280, Math.max(256, Math.ceil(px / 128) * 128)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return w;
+}
+
 export function Monitor() {
   const { status } = useStore();
+  const previewRef = useRef<HTMLDivElement>(null);
+  const pw = usePreviewWidth(previewRef);
   const [wf, setWf] = useState<WfOpts>(loadWf);
   const [graph, setGraph] = useState<"curve" | "hist" | "history">("curve");
-  const [scopes] = usePoll<Scopes>(`scopes?waveform=${wf.mode}&scale=${wf.scale}&colour=${wf.colour ? 1 : 0}`, 500);
+  const [scopes] = usePoll<Scopes>(`scopes?waveform=${wf.mode}&scale=${wf.scale}&colour=${wf.colour ? 1 : 0}&preview=${pw}`, 500);
   const wfRef = useRef<HTMLCanvasElement>(null), curveRef = useRef<HTMLCanvasElement>(null);
   const histRef = useRef<HTMLCanvasElement>(null), histoRef = useRef<HTMLCanvasElement>(null);
   const history = useRef<HistoryPoint[]>([]);
@@ -69,7 +90,7 @@ export function Monitor() {
   return (
     <aside className="monitor" aria-label="Picture and scopes">
       <section className="pane picture">
-        <div className="preview">{scopes?.preview && <img src={scopes.preview.src} alt="Live picture" />}</div>
+        <div className="preview" ref={previewRef}>{scopes?.preview && <img src={scopes.preview.src} alt="Live picture" />}</div>
         <p className="cap">Processed picture, before geometry correction</p>
       </section>
 

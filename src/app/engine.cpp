@@ -20,6 +20,11 @@ double ms_since(clk::time_point t0)
     return std::chrono::duration<double, std::milli>(clk::now() - t0).count();
 }
 
+int64_t steady_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(clk::now().time_since_epoch()).count();
+}
+
 // Exponential average for timings.
 void avg(double &acc, double v) { acc = acc == 0 ? v : acc * 0.9 + v * 0.1; }
 
@@ -501,6 +506,20 @@ bool Engine::ingest_one(bool block)
     }
     double t_analysis = ms_since(t1);
 
+    // The web UI's picture, only while it is being looked at.
+    AnalysisImage preview;
+    {
+        const int64_t now = steady_ms();
+        const int pw = preview_w_.load();
+        if (pw > 0 && now - preview_asked_ms_.load() < 3000 && now - preview_done_ms_ >= preview_every_ms_.load()) {
+            const int ph = std::max(2, int(std::lround(double(pw) * rec->working.height / rec->working.width)));
+            if (analyzer_->preview_image(rec->working, pw, ph, preview))
+                preview_done_ms_ = now;
+            else
+                preview = {};
+        }
+    }
+
     {
         std::lock_guard<std::mutex> lk(status_m_);
         counters_.ingested++;
@@ -508,6 +527,8 @@ bool Engine::ingest_one(bool block)
         avg(times_.analysis, t_analysis);
         last_stats_ = rec->stats;
         last_img_ = img;
+        if (preview.width > 0)
+            last_preview_ = std::move(preview);
     }
     recs_.push_back(std::move(rec));
     return true;
@@ -1389,14 +1410,20 @@ static std::string base64(const std::vector<uint8_t> &d)
     return o;
 }
 
-json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w)
+json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int preview_every_ms)
 {
-    AnalysisImage img;
+    AnalysisImage img, pv;
     ToneDecision tone;
     Settings s;
+    if (pw > 0) {
+        preview_w_ = pw;
+        preview_every_ms_ = preview_every_ms;
+        preview_asked_ms_ = steady_ms();
+    }
     {
         std::lock_guard<std::mutex> lk(status_m_);
         img = last_img_;
+        pv = last_preview_;
         tone = last_tone_;
     }
     {
@@ -1444,28 +1471,61 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w)
             out["waveform"]["colour"] = base64(w.colour);
     }
 
-    // Preview: PQ -> nits -> a simple display rendering for the browser (sRGB).
-    const int ph = std::max(2, pw * img.height / img.width);
-    std::vector<int> rgb(size_t(pw) * ph * 3);
-    const float white = std::max(tone.target_peak_nits, 100.0f);
-    for (int y = 0; y < ph; y++)
-        for (int x = 0; x < pw; x++) {
-            const float *p = img.px(x * img.width / pw, y * img.height / ph);
-            float lin[3];
-            for (int c = 0; c < 3; c++) {
-                float n = nits_from_pq(p[c]) / white;
-                lin[c] = n / (1.0f + n) * 2.0f; // soft roll-off, white near 1
-            }
-            // BT.2020 -> BT.709 primaries.
-            float r = 1.6605f * lin[0] - 0.5876f * lin[1] - 0.0728f * lin[2];
-            float g = -0.1246f * lin[0] + 1.1329f * lin[1] - 0.0083f * lin[2];
-            float b = -0.0182f * lin[0] - 0.1006f * lin[1] + 1.1187f * lin[2];
-            float v[3] = {r, g, b};
-            for (int c = 0; c < 3; c++)
-                rgb[(size_t(y) * pw + x) * 3 + c] =
-                    int(std::lround(255.0f * std::pow(std::clamp(v[c], 0.0f, 1.0f), 1.0f / 2.2f)));
+    // Preview: the picture through the current tone curve, shown as sRGB in
+    // the browser (display nits / display peak). Drawn from its own larger
+    // copy when there is one, else from the measurement copy.
+    const AnalysisImage &src = pv.width > 0 ? pv : img;
+    const int ph = std::max(2, pw * src.height / src.width);
+    std::vector<uint8_t> rgb(size_t(pw) * ph * 3);
+    {
+        // The curve maps each pixel's brightest channel (as the tone mapper
+        // measures it); the other channels are scaled with it, so hue and
+        // saturation are kept. Both tables are over PQ codes (1024 points).
+        constexpr int N = 1024;
+        std::vector<float> xs(N);
+        for (int i = 0; i < N; i++)
+            xs[i] = nits_from_pq(i / float(N - 1));
+        auto ys = Pipeline::sample_curve(s, target, xs);
+        const float peak = std::max(s.display.peak_nits, 1.0f);
+        auto lerp = [&](const std::vector<float> &t, float pq) {
+            float f = std::clamp(pq, 0.0f, 1.0f) * (N - 1);
+            int i = std::min(int(f), N - 2);
+            return t[i] + (t[i + 1] - t[i]) * (f - i);
+        };
+        // sRGB encoding table over linear 0..1.
+        std::vector<uint8_t> enc(4096);
+        for (int i = 0; i < 4096; i++) {
+            float l = i / 4095.0f;
+            float v = l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
+            enc[i] = uint8_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
         }
-    out["preview"] = {{"width", pw}, {"height", ph}, {"rgb", rgb}};
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                // Bilinear sample (the copy is usually the same size or a bit larger).
+                float fx = std::clamp((x + 0.5f) * src.width / pw - 0.5f, 0.0f, float(src.width - 1));
+                float fy = std::clamp((y + 0.5f) * src.height / ph - 0.5f, 0.0f, float(src.height - 1));
+                int x0 = int(fx), y0 = int(fy);
+                int x1 = std::min(x0 + 1, src.width - 1), y1 = std::min(y0 + 1, src.height - 1);
+                float ax = fx - x0, ay = fy - y0;
+                const float *a = src.px(x0, y0), *b = src.px(x1, y0), *c = src.px(x0, y1), *d = src.px(x1, y1);
+                float pq[3], lin[3];
+                for (int k = 0; k < 3; k++)
+                    pq[k] = (a[k] * (1 - ax) + b[k] * ax) * (1 - ay) + (c[k] * (1 - ax) + d[k] * ax) * ay;
+                const float mpq = std::max({pq[0], pq[1], pq[2]});
+                const float mn = lerp(xs, mpq);
+                const float scale = mn > 1e-6f ? lerp(ys, mpq) / (mn * peak) : 0.0f;
+                for (int k = 0; k < 3; k++)
+                    lin[k] = lerp(xs, pq[k]) * scale;
+                // BT.2020 -> BT.709 primaries.
+                float r = 1.6605f * lin[0] - 0.5876f * lin[1] - 0.0728f * lin[2];
+                float g = -0.1246f * lin[0] + 1.1329f * lin[1] - 0.0083f * lin[2];
+                float bl = -0.0182f * lin[0] - 0.1006f * lin[1] + 1.1187f * lin[2];
+                float v[3] = {r, g, bl};
+                for (int k = 0; k < 3; k++)
+                    rgb[(size_t(y) * pw + x) * 3 + k] = enc[std::clamp(int(v[k] * 4095.0f + 0.5f), 0, 4095)];
+            }
+    }
+    out["preview"] = {{"width", pw}, {"height", ph}, {"rgb_b64", base64(rgb)}, {"source_width", src.width}};
     // Optionally the measured source picture itself (PQ, BT.2020, 8 bits per
     // channel), for tools that draw their own scopes (and the web demo).
     if (analysis_w > 0) {
@@ -1521,8 +1581,9 @@ json Engine::handle(const json &req)
         wp.colour = req.value("colour", false);
         wp.columns = std::clamp(req.value("columns", 192), 32, 384);
         wp.levels = std::clamp(req.value("levels", 128), 32, 256);
-        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 384), wp,
-                           std::clamp(req.value("analysis_width", 0), 0, 384));
+        return scopes_json(std::clamp(req.value("preview_width", 320), 64, 1280), wp,
+                           std::clamp(req.value("analysis_width", 0), 0, 384),
+                           std::clamp(req.value("preview_every_ms", 200), 0, 2000));
     }
     if (cmd == "schema")
         return {{"ok", true}, {"schema", settings_schema()}};

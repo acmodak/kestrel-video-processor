@@ -119,9 +119,11 @@ it can be bookmarked.
 
 ![Monitor: picture and waveform (Parade)](img/ui/waveform-rgb.png)
 
-- **Picture**: a live preview of the processed frame, tone mapped for an
-  ordinary screen so you can judge it on a phone. It shows the picture *before*
-  geometry correction; check geometry on the real screen.
+- **Picture**: a live preview of the processed frame, through your current
+  tone curve and shown as on an ordinary screen, so you can judge it on a
+  phone. It is drawn at the size the page shows it (sharp on high-resolution
+  screens, up to 1280 pixels wide) about twice a second. It shows the picture
+  *before* geometry correction; check geometry on the real screen.
 - **Waveform**: brightness of every column of the picture, bottom to top on a
   PQ-spaced scale (equal steps look equally different), labelled in nits on
   the left. Choices above it, remembered by the browser:
@@ -880,7 +882,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | Method and path | Does |
 |---|---|
 | `GET /api/status` | Live state: source, output, counters, tone, aspect, clock, timings, bypasses, histogram |
-| `GET /api/scopes` | Tone curve, waveform and the preview image (PNG data URL). Query: `waveform=max\|luma\|rgb\|parade`, `scale=source\|display`, `colour=1`. The waveform comes as base64 bytes: one trace (max, luma) or three (R, G, B) of `columns × levels` densities, bottom level first, plus per-column `clipped` and `black` counts and `top_nits` |
+| `GET /api/scopes` | Tone curve, waveform and the preview image (a JPEG data URL, or PNG when Pillow isn't installed). Query: `preview=<width>` (64–1280, default 320), `waveform=max\|luma\|rgb\|parade`, `scale=source\|display`, `colour=1`. The waveform comes as base64 bytes: one trace (max, luma) or three (R, G, B) of `columns × levels` densities, bottom level first, plus per-column `clipped` and `black` counts and `top_nits` |
 | `GET /api/settings` | All current settings |
 | `POST /api/settings` | Change settings: body is a partial settings object, merged in. Returns the full settings as applied |
 | `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |

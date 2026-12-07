@@ -39,7 +39,7 @@ def preview_url(w, h, data):
     except ImportError:
         return png_rgb(w, h, data)
     buf = io.BytesIO()
-    Image.frombytes("RGB", (w, h), bytes(data)).save(buf, "JPEG", quality=82)
+    Image.frombytes("RGB", (w, h), bytes(data)).save(buf, "JPEG", quality=85, optimize=True, progressive=True)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
@@ -49,7 +49,8 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--frames", type=int, default=48)
     p.add_argument("--every", type=float, default=0.12, help="seconds between frames")
-    p.add_argument("--analysis-width", type=int, default=160)
+    p.add_argument("--analysis-width", type=int, default=192)  # one pixel per waveform column
+    p.add_argument("--preview-width", type=int, default=960)
     p.add_argument("--title", default="")
     a = p.parse_args()
 
@@ -57,8 +58,9 @@ def main():
     frames, last = [], None
     while len(frames) < a.frames:
         st = eng.call("status")["status"]
-        sc = eng.call("scopes", preview_width=320, analysis_width=a.analysis_width)
-        if not sc.get("ok") or "analysis" not in sc or "preview" not in sc:
+        sc = eng.call("scopes", preview_width=a.preview_width, preview_every_ms=0, analysis_width=a.analysis_width)
+        if (not sc.get("ok") or "analysis" not in sc or "preview" not in sc
+                or sc["preview"].get("source_width", 0) < a.preview_width):
             time.sleep(a.every)
             continue
         if st["counters"]["presented"] == last:  # no new frame yet
@@ -69,7 +71,7 @@ def main():
         frames.append({
             "status": {k: st[k] for k in KEEP_STATUS if k in st},
             "curve": sc["curve"],
-            "preview": preview_url(pv["width"], pv["height"], pv["rgb"]),
+            "preview": preview_url(pv["width"], pv["height"], base64.b64decode(pv["rgb_b64"])),
             # PQ code values as an 8-bit PNG (lossless, smaller than base64 bytes).
             "analysis": {"width": an["width"], "height": an["height"],
                          "png": png_rgb(an["width"], an["height"], base64.b64decode(an["pq_rgb"]))},

@@ -9,7 +9,7 @@
     HTTP Basic authentication (curl -u :PASSWORD ...); see auth.py.
 
     GET  /api/status            live state (signal, counters, tone, aspect, timings)
-    GET  /api/scopes            tone curve, waveform, preview (PNG data URL)
+    GET  /api/scopes            tone curve, waveform, preview (JPEG or PNG data URL; ?preview=width)
                                 ?waveform=max|luma|rgb|parade &scale=source|display &colour=1
                                 &analysis=N: also the measured source picture, N pixels wide
                                 (PQ, BT.2020, 8-bit RGB, base64), for tools with their own scopes
@@ -67,6 +67,19 @@ WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (Rea
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("text/javascript", ".js")
 WAVEFORMS = {"max", "luma", "rgb", "parade"}
+
+
+def preview_src(w, h, rgb):
+    """The preview as a data URL: JPEG when Pillow is installed (a fraction
+    of the size), else PNG."""
+    try:
+        import io
+        from PIL import Image
+    except ImportError:
+        return "data:image/png;base64," + base64.b64encode(encode_rgb(w, h, rgb)).decode()
+    buf = io.BytesIO()
+    Image.frombytes("RGB", (w, h), bytes(rgb)).save(buf, "JPEG", quality=88)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 SCALES = {"source", "display"}
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
@@ -114,15 +127,17 @@ class Api:
             wf = query.get("waveform", ["max"])[0]
             sc = query.get("scale", ["source"])[0]
             aw = query.get("analysis", ["0"])[0]
-            r = self._engine("scopes", preview_width=320, waveform=wf if wf in WAVEFORMS else "max",
+            pw = query.get("preview", ["320"])[0]
+            pw = min(max(int(pw), 64), 1280) if pw.isdigit() else 320
+            r = self._engine("scopes", preview_width=pw, waveform=wf if wf in WAVEFORMS else "max",
                              scale=sc if sc in SCALES else "source", colour=query.get("colour", ["0"])[0] == "1",
                              analysis_width=int(aw) if aw.isdigit() else 0)
             p = r.pop("preview", None)
             r.pop("ok", None)
             if p:
-                png = encode_rgb(p["width"], p["height"], p["rgb"])
+                rgb = base64.b64decode(p["rgb_b64"]) if "rgb_b64" in p else bytes(p["rgb"])
                 r["preview"] = {"width": p["width"], "height": p["height"],
-                                "src": "data:image/png;base64," + base64.b64encode(png).decode()}
+                                "src": preview_src(p["width"], p["height"], rgb)}
             return 200, r
         if head == "settings":
             if method == "GET":

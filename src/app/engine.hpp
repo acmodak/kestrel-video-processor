@@ -101,7 +101,7 @@ private:
     WorkingFrame take_working();
     bool open_source();
     nlohmann::json status_json();
-    nlohmann::json scopes_json(int preview_w, const WaveformParams &wf, int analysis_w = 0);
+    nlohmann::json scopes_json(int preview_w, const WaveformParams &wf, int analysis_w = 0, int preview_every_ms = 200);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                      const char *fallback);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
@@ -166,6 +166,13 @@ private:
     ActiveArea last_area_;
     FrameStats last_stats_;
     AnalysisImage last_img_;
+    // The web UI's picture: rendered by the ingest lane only while someone
+    // asks for it (scopes), at most 5 times a second.
+    AnalysisImage last_preview_;            // under status_m_
+    std::atomic<int> preview_w_{0};
+    std::atomic<int64_t> preview_asked_ms_{0};
+    std::atomic<int> preview_every_ms_{200};  // 0: every frame (recording the demo)
+    int64_t preview_done_ms_ = 0;           // ingest lane only
     CadenceStep last_step_;
     FILE *trace_ = nullptr;
     std::string tap_stage_, tap_path_;
