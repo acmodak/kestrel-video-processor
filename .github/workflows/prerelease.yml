@@ -41,8 +41,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
+          scripts/ci-apt.sh \
             build-essential cmake ninja-build pkg-config dpkg-dev file \
             libplacebo-dev libvulkan-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswresample-dev \
