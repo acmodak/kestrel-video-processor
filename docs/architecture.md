@@ -2,11 +2,7 @@
 
 ## Processes
 
-```
-browser / phone ──HTTP──► kestrel-ui (Python) ──Unix socket, JSON lines──► kestreld (C++)
-                                                                            │
-                         capture card / file ──► GPU pipeline ──► display ◄─┘
-```
+Two programs, joined by a Unix socket (diagrams below).
 
 - **kestreld** does everything that touches frames, in real time. C++20,
   libplacebo on Vulkan, FFmpeg, ALSA, DeckLink SDK. Optional hardware
@@ -15,6 +11,97 @@ browser / phone ──HTTP──► kestrel-ui (Python) ──Unix socket, JSON 
   (`libkestrel-rife-trt.so`, loaded with `dlopen` only when selected).
 - **kestrel-ui** serves the web page and REST API and keeps profiles. If it
   restarts, the picture keeps going.
+
+## Processes and threads
+
+**Programs.** kestrel-ui and kestrel-play only send commands and read status;
+frames never leave kestreld.
+
+```mermaid
+flowchart LR
+    browser["Browser / phone"] -- HTTP --> http
+    control["Control system"] -- "TCP 44077" --> auto
+    kodi["Kodi"] -- starts --> play["kestrel-play"]
+
+    subgraph ui["kestrel-ui (Python; moving to Node in server/)"]
+        http["HTTP server<br/>web page + REST API"]
+        auto["Automation server"]
+        room["Room watcher<br/>status → events → triggers"]
+        daily["Daily log files, backups"]
+        room -- "EVENT lines" --> auto
+    end
+
+    http -- "JSON lines" --> sock
+    auto -- "commands" --> sock
+    room -- "status 4×/s" --> sock
+    play -- "JSON lines" --> sock
+    room -- "TCP / UDP / HTTP" --> targets["Room devices<br/>(masking, AVR, lights)"]
+
+    sock[["/run/kestrel/kestreld.sock"]] --> engine["kestreld"]
+    calsw["Calibration software"] -- "patches, TCP 20002" --> engine
+    engine -- "lens memory, picture mode" --> pj["Projector (JVC / Sony)"]
+    engine -- picture --> out["Display / projector"]
+    engine -- "bitstream / PCM" --> avr["AVR"]
+```
+
+**Threads inside kestreld.** Solid arrows carry pictures and sound, dashed
+arrows carry settings, commands and status. Priorities are the ones used on a
+display output (`src/core/realtime.hpp`); with file outputs or `--no-realtime`
+every thread runs at normal priority.
+
+```mermaid
+flowchart LR
+    subgraph file["File input (FFmpeg)"]
+        demux["Demux<br/>normal"]
+        vdec["Video decode<br/>normal"]
+        adec["Audio decode + ALSA writer<br/>FIFO 30"]
+        demux -- "video packets" --> vdec
+        demux -- "audio packets" --> adec
+    end
+    dl["DeckLink callback<br/>FIFO 35"]
+    v4l2["V4L2 capture thread<br/>FIFO 35"]
+
+    main["Main thread<br/>ingest + present<br/>FIFO 40"]
+    flow["Motion worker<br/>normal"]
+    gpu[("GPU")]
+
+    vdec -- "frames (bounded queue)" --> main
+    dl -- "frames (queue)" --> main
+    v4l2 -- "frames (queue)" --> main
+    demux -. "subtitle events (renderer, locked)" .-> main
+    adec -. "audio clock" .-> main
+    adec -- "sound" --> avr["AVR"]
+
+    main -- "frame pairs (flow_jobs_)" --> flow
+    flow -- "motion (flow_done_)" --> main
+    main <--> gpu
+    main -- "vblank flip" --> out["Display"]
+
+    sock["Control socket<br/>accept + one thread per client"]
+    sock -. "settings → pending_, keys" .-> main
+    main -. "status, scopes, preview, log ring" .-> sock
+    gen["Pattern generator client"] -. "latest patch" .-> main
+    main -. "lens memory, picture mode" .-> proj["Projector worker"]
+```
+
+
+Rules that keep this safe:
+
+- **One thread owns the picture.** Only the main thread touches the GPU, the
+  frame records, the tone and bar state and the applied settings. Other threads
+  hand it data through a queue or a mutex-guarded slot and never wait on it.
+- **Settings arrive between frames.** Control clients write `pending_` under
+  `settings_m_`; the main thread applies it at the top of its loop
+  (`apply_settings_if_changed`), so a frame is never half old, half new.
+- **The motion worker owns its estimator.** It creates, uses and destroys it;
+  a backend or model change only sets `flow_rebuild_` (`src/interp/flow.hpp`).
+- **Only deadlines get real-time priority:** present (40), capture (35) and the
+  audio writer (30), all below the kernel's IRQ threads (50). Threads they start
+  are normal (`SCHED_RESET_ON_FORK`). See `docs/realtime.md`.
+- **The motion worker is never waited for in real time.** Motion that is not
+  ready by its refresh is replaced by the nearest real frame (`flow_late`).
+- **The picture survives the UI.** If kestrel-ui restarts, kestreld keeps
+  playing; the UI reconnects to the socket.
 
 ## Work split by rate
 
@@ -32,17 +119,42 @@ Heavy models (RIFE, future ML grading) belong in the left column.
 
 ## Lanes
 
-```
-INGEST  (per source frame)       ANALYSIS (worker thread)
-source.read → make_working ─────► motion estimation per frame pair
- → small copies → measure          (CPU LK | RIFE/TensorRT | Nvidia OF)
- → bar detector, peak tracker        results attach to the frame record
-        ▼                                   │
-FRAME RECORDS (look-ahead queue) ◄──────────┘
-        ▼  frames with their tone decision are "ready"
-PRESENT (per display refresh)
-clock → cadence (A, B, t) → synthesis → render (tone map, scale, LUT)
-      → warp (NLS / keystone, masks) → present
+The main thread runs two lanes in one loop; motion estimation runs beside them
+on the motion worker. One pass of the loop:
+
+```mermaid
+flowchart TB
+    start(["Loop: apply settings, handle keys,<br/>open / reopen the input"])
+    start --> clock["Clock: refresh time → source time<br/>(audio, live capture, wall or virtual)"]
+
+    subgraph ingest["INGEST — per source frame, until frames are decided ahead of the clock"]
+        direction TB
+        read["source.read"] --> working["make_working<br/>→ RGBA16F, BT.2020, PQ"]
+        working --> small["small copies:<br/>384 px for measurement,<br/>flow_width for motion"]
+        small --> bars["measure_frame → BarDetector<br/>(picture shape)"]
+        bars --> pic["measure_picture<br/>(bars and subtitles left out)"]
+        pic --> peak["PeakTracker<br/>(look-ahead, cuts, shot memory)"]
+        peak --> rec[("Frame records<br/>look-ahead queue")]
+    end
+
+    small -- "pair (A, B)" --> fw["Motion worker:<br/>CPU LK / RIFE on TensorRT / RIFE on ncnn"]
+    fw -- "forward + backward flow,<br/>consistency, speed" --> rec
+
+    clock --> read
+    rec --> cad
+
+    subgraph present["PRESENT — per display refresh"]
+        direction TB
+        cad["Cadence: frames A, B and phase t"] --> decide{"Interpolate?"}
+        decide -- "cut, flow failed,<br/>motion late, still area" --> real["nearest real frame"]
+        decide -- yes --> synth["synthesis on the GPU<br/>(full resolution)"]
+        real --> render
+        synth --> render["render: tone map (this frame's curve),<br/>gamut map, scale, deband, 3D LUT"]
+        render --> warp["warp pass: NLS / keystone / grid / lens,<br/>convergence, masks, subtitles, menu"]
+        warp --> flip["present (vblank flip on a display;<br/>y4m / null for offline runs)"]
+    end
+
+    flip --> start
 ```
 
 Algorithms only exchange data through `FrameRecord` (`src/app/engine.hpp`). The
