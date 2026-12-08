@@ -192,6 +192,10 @@ struct OutputSettings {
     std::string path;                    // y4m output path
     int display_index = 0;
     int max_frames = 0;                  // stop after this many output frames (0: never)
+    // Finished frames the display queue holds: each frame is rendered this many
+    // refreshes ahead, so a slow frame is absorbed instead of shown late. Each
+    // one adds a refresh of delay (3 at 120 Hz: 25 ms). Game mode uses 2.
+    int queue_frames = 3;
 };
 
 struct ServerSettings {

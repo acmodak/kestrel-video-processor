@@ -82,4 +82,29 @@ double ClockSync::source_time(double now, double audio_clock)
     return first_pts_;
 }
 
+double RefreshClock::next(double reference, double period)
+{
+    if (!init_ || period <= 0) {
+        init_ = true;
+        behind_ = false;
+        t_ = reference;
+        return t_;
+    }
+    t_ += period;
+    const double err = reference - t_; // > 0: the frames are behind the clock
+    if (std::fabs(err) > kResyncAt * period) {
+        t_ = reference;
+        behind_ = false;
+        return t_;
+    }
+    // Count each time the frames fall a refresh behind (edge, not level, so a
+    // slow catch-up is one event).
+    const bool behind = err > kLateAt * period;
+    if (behind && !behind_)
+        late_++;
+    behind_ = behind;
+    t_ += kGain * err;
+    return t_;
+}
+
 } // namespace kestrel

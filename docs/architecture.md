@@ -169,6 +169,14 @@ present lane never waits in real-time mode: late motion falls back to the
 nearest real frame and is counted (`flow_late`); with file outputs it waits, so
 offline runs are deterministic.
 
+**Rendering ahead.** The display queue (swapchain, `output.queue_frames`,
+default 3) holds finished frames, so each frame is rendered a few refreshes
+before it is shown and a slow frame is absorbed. Each frame gets the source time
+of its own refresh (`RefreshClock`, `src/interp/clock_sync.hpp`): one refresh
+after the previous frame, steered gently toward the wall, audio or capture
+clock, so the loop's wake-up jitter never reaches the interpolation phase. With
+the sound as master, frames are timed for the moment they will be on screen.
+
 On a display, only the threads with a deadline get real-time priority
 (`src/core/realtime.hpp`): the present loop, the capture thread (DeckLink
 callback or V4L2) and the audio writer. Decoding, motion estimation and everything else stay at normal

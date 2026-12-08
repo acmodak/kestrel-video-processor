@@ -56,6 +56,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "display.primaries": ["Display gamut", "What the display really covers"],
   "display.width": ["Width"], "display.height": ["Height"],
   "display.refresh_hz": ["Refresh", "0 picks it from the source"],
+  "output.queue_frames": ["Frames rendered ahead", "More absorbs slow frames; each adds one refresh of delay"],
   "scaling.upscaler": ["Upscaler"], "scaling.downscaler": ["Downscaler"],
   "scaling.antiringing": ["Anti-ringing"], "scaling.deband": ["Deband"],
   "calibration.enabled": ["Use 3D LUT", "Correct the output with the calibration LUT below"],

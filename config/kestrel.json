@@ -97,7 +97,8 @@
     "display_index": 0,
     "max_frames": 0,
     "path": "",
-    "sink": "display"
+    "sink": "display",
+    "queue_frames": 3
   },
   "scaling": {
     "antiringing": 0.6,

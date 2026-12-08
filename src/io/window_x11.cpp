@@ -95,20 +95,39 @@ public:
 
     VkSurfaceKHR surface() const { return surface_; }
 
+    void set_queue_depth(int frames) override
+    {
+        if (frames == depth_)
+            return;
+        depth_ = frames;
+        if (!sw_)
+            return; // used when the swapchain is created
+        KLOGI("window", "display queue: %d frames", depth_);
+        pl_swapchain_destroy(&sw_);
+        create_swapchain();
+    }
+
     // Step 2: swapchain (after the device exists).
     bool finish()
+    {
+        if (!create_swapchain())
+            return false;
+        set_active(true);
+        return true;
+    }
+
+    bool create_swapchain()
     {
         pl_vulkan_swapchain_params p{};
         p.surface = surface_;
         p.present_mode = VK_PRESENT_MODE_FIFO_KHR;
-        p.swapchain_depth = 3;
+        p.swapchain_depth = depth_;
         sw_ = pl_vulkan_create_swapchain(ctx_.vk(), &p);
         if (!sw_) {
             KLOGE("window", "cannot create the swapchain");
             return false;
         }
         pl_swapchain_colorspace_hint(sw_, &color_);
-        set_active(true);
         return true;
     }
 
@@ -307,6 +326,7 @@ private:
     Atom wm_delete_ = 0;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     pl_swapchain sw_ = nullptr;
+    int depth_ = 3;                     // display queue (swapchain depth)
     pl_swapchain_frame frame_{};
     pl_color_space color_{};
     DisplayMode cur_;

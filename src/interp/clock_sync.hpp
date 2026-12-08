@@ -58,4 +58,36 @@ private:
     double first_arrival_ = 0, first_arrival_pts_ = 0;
 };
 
+// Source time for each display refresh, locked to the refresh instead of to
+// the moment the render loop happens to run.
+//
+// The display queue (swapchain) holds a few finished frames, so each frame is
+// rendered ahead of the refresh it is shown on. Reading the clock when its
+// rendering starts gives that frame a time that jitters with the loop's
+// wake-up (up to a millisecond), which interpolation turns into visible
+// judder. Instead every frame is one refresh period after the previous one,
+// steered gently toward the reference clock (wall, audio or the capture's
+// clock) so the two never drift apart. A large difference (seek, pause, a
+// stalled source) jumps straight to the reference.
+class RefreshClock {
+public:
+    void reset() { init_ = false; }
+    // Time for the next refresh. `reference`: the source time the clock says
+    // is due now; `period`: one refresh (s).
+    double next(double reference, double period);
+    // Refreshes the display probably showed twice: the reference got a whole
+    // refresh ahead of the frames, i.e. the display queue had run dry.
+    int64_t late() const { return late_; }
+
+    static constexpr double kGain = 0.05;       // share of the difference corrected per refresh
+    static constexpr double kLateAt = 0.75;     // refreshes behind that count as one late refresh
+    static constexpr double kResyncAt = 4.0;    // refreshes of difference that jump to the reference
+
+private:
+    bool init_ = false;
+    bool behind_ = false;
+    double t_ = 0;
+    int64_t late_ = 0;
+};
+
 } // namespace kestrel

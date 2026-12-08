@@ -83,6 +83,18 @@ public:
     // Step 2 (after the device exists).
     bool finish() { return create_swapchain(); }
 
+    void set_queue_depth(int frames) override
+    {
+        if (frames == depth_)
+            return;
+        depth_ = frames;
+        if (!sw_)
+            return; // used when the swapchain is created
+        KLOGI("display", "display queue: %d frames", depth_);
+        pl_swapchain_destroy(&sw_);
+        create_swapchain();
+    }
+
     bool set_mode(const DisplayMode &m) override
     {
         const VkDisplayModePropertiesKHR *best = pick(m);
@@ -197,7 +209,7 @@ private:
         pl_vulkan_swapchain_params p{};
         p.surface = surface_;
         p.present_mode = VK_PRESENT_MODE_FIFO_KHR;
-        p.swapchain_depth = 3;
+        p.swapchain_depth = depth_;
         sw_ = pl_vulkan_create_swapchain(ctx_.vk(), &p);
         if (!sw_) {
             KLOGE("display", "cannot create the swapchain");
@@ -223,6 +235,7 @@ private:
     std::vector<VkDisplayModePropertiesKHR> vk_modes_;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     pl_swapchain sw_ = nullptr;
+    int depth_ = 3;                     // display queue (swapchain depth)
     pl_swapchain_frame frame_{};
     pl_color_space color_{};
     DisplayMode cur_;

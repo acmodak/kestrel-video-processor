@@ -53,3 +53,63 @@ TEST(clock_pause_freezes_and_resume_continues)
     c.resume(9.0);
     CHECK_NEAR(c.source_time(10.0), 103.0, 1e-9); // continues, no jump
 }
+
+// ---- refresh clock ------------------------------------------------------------
+
+TEST(refresh_clock_removes_loop_jitter)
+{
+    // The loop wakes up to ±1 ms off the refresh; frame times must not follow.
+    const double P = 1.0 / 120;
+    RefreshClock rc;
+    uint32_t seed = 1;
+    double worst_step = 0, prev = 0;
+    for (int k = 0; k < 2000; k++) {
+        seed = seed * 1664525u + 1013904223u;
+        const double jitter = ((seed >> 8) / double(1 << 24) - 0.5) * 0.002;
+        const double t = rc.next(10.0 + k * P + jitter, P);
+        if (k > 200)
+            worst_step = std::max(worst_step, std::fabs((t - prev) - P));
+        prev = t;
+    }
+    CHECK(worst_step < 0.0001); // < 0.1 ms, against 1 ms of loop jitter
+    CHECK(rc.late() == 0);
+}
+
+TEST(refresh_clock_follows_a_drifting_reference)
+{
+    // An audio clock 0.1 % fast: the frames keep up, within a fraction of a refresh.
+    const double P = 1.0 / 120;
+    RefreshClock rc;
+    double t = 0, ref = 0;
+    for (int k = 0; k < 12000; k++) {
+        ref = 5.0 + k * P * 1.001;
+        t = rc.next(ref, P);
+    }
+    CHECK(std::fabs(ref - t) < 0.1 * P);
+    CHECK(rc.late() == 0);
+}
+
+TEST(refresh_clock_counts_a_missed_refresh_and_catches_up)
+{
+    const double P = 1.0 / 120;
+    RefreshClock rc;
+    double lag = 0;
+    for (int k = 0; k < 400; k++) {
+        const double ref = k * P + (k >= 100 ? P : 0.0); // from frame 100 the display is one refresh later
+        const double t = rc.next(ref, P);
+        lag = ref - t;
+    }
+    CHECK(rc.late() == 1);
+    CHECK(std::fabs(lag) < 0.01 * P); // caught up smoothly, no skip
+}
+
+TEST(refresh_clock_jumps_on_a_seek)
+{
+    const double P = 1.0 / 60;
+    RefreshClock rc;
+    for (int k = 0; k < 50; k++)
+        rc.next(k * P, P);
+    const double t = rc.next(100.0, P); // seek
+    CHECK_NEAR(t, 100.0, 1e-9);
+    CHECK(rc.late() == 0);
+}

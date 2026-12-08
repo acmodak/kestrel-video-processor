@@ -197,6 +197,7 @@ private:
     struct Counters {
         int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0,
                 dropped = 0, scene_cuts = 0, render_errors = 0;
+        int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
     ToneDecision last_tone_;
     ActiveArea last_area_;
@@ -245,6 +246,8 @@ private:
     LensFollower lens_;
     std::string mode_sent_key_;    // projector and picture mode last sent
     bool game_active_ = false;     // low-latency mode in effect
+    RefreshClock refresh_;         // display outputs: one source time per refresh
+    int queue_depth_ = 0;          // display queue in effect (0: not set yet)
     SubtitleSettings applied_subs_;
     AudioSettings applied_audio_;
     nlohmann::json tracks_json_ = nlohmann::json::object(); // for status, under status_m_
