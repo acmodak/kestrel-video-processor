@@ -556,6 +556,7 @@ gamut and timing all depend on them.
 | Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
 | Width / Height | 640–7680 / 360–4320 | 3840 × 2160 | Output resolution. |
 | Refresh | 0 to 240 Hz | 0 | 0: chosen from the source (and from Motion → Output rate). Otherwise a fixed rate. |
+| Frames rendered ahead | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode always uses 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
 | Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
 | Downscaler | mitchell, hermite, lanczos, ewa_lanczos, bicubic, bilinear | mitchell | Filter for shrinking. |
 | Anti-ringing | 0 to 1 | 0.6 | Suppresses halos next to sharp edges caused by the sharper filters. |

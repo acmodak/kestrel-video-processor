@@ -133,11 +133,15 @@ first.
 Judge changes by Kestrel's own counters, during a film, before and after:
 
 ```sh
-curl -s http://box:8080/api/status | jq .counters   # dropped, flow_late, presented
+curl -s http://box:8080/api/status | jq .counters   # dropped, late_refreshes, flow_late, presented
 ```
 
 `dropped` frames and the frame-time graph in the web UI are what you see on the
-screen.
+screen. `late_refreshes` counts the times the display queue ran dry, so the
+display showed a frame twice (estimated from the clock: Kestrel falls a whole
+refresh behind). If it climbs during films, raise **Frames rendered ahead**
+(`output.queue_frames`, Display page) one step at a time, or find the slow stage
+with the GPU times below.
 
 Where the time goes on the GPU:
 

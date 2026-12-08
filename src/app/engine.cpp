@@ -361,6 +361,13 @@ void Engine::apply_settings_if_changed()
             settings_.tonemap.lookahead_frames = 0;
             settings_.interp.enabled = false;
         }
+        // Display queue: frames rendered ahead of their refresh. Game mode keeps
+        // the shortest that still double-buffers.
+        const int depth = game ? 2 : settings_.output.queue_frames;
+        if (sink_ && depth != queue_depth_) {
+            sink_->set_queue_depth(depth);
+            queue_depth_ = depth;
+        }
     }
     // Track changes on the open film.
     if (source_ && open_input_.source == "file" && !reopen_) {
@@ -769,10 +776,22 @@ bool Engine::present_one()
                                                                     : ClockMode::Wall;
         double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
         clock_.reset(mode, f->pts, now(), out_hz_, latency);
+        refresh_.reset();
         KLOGI("engine", "clock: %s", clock_name(mode));
     }
 
     double t = clock_.source_time(now(), source_->clock());
+    // On a display, each frame is shown `queue_depth_ - 1` refreshes after it is
+    // rendered (the queue is full in steady state). With the sound as master,
+    // aim at the sound that will be heard then; and time every frame for its
+    // own refresh rather than for the loop's wake-up (RefreshClock).
+    if (realtime && clock_.mode() != ClockMode::Virtual && !clock_.paused() && !frozen_ && out_hz_ > 0) {
+        if (clock_.mode() == ClockMode::Audio && queue_depth_ > 1)
+            t += (queue_depth_ - 1) / out_hz_;
+        t = refresh_.next(t, 1.0 / out_hz_);
+    } else {
+        refresh_.reset();
+    }
     static double frozen_t = 0;
     if (frozen_) {
         if (step_requests_ > 0) {
@@ -1031,6 +1050,7 @@ bool Engine::present_one()
     {
         std::lock_guard<std::mutex> lk(status_m_);
         counters_.presented++;
+        counters_.late_refreshes = refresh_.late();
         if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_step_.a)
             counters_.scene_cuts++;
         avg(times_.synth, t_synth);
@@ -1597,7 +1617,7 @@ json Engine::status_json()
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
-                      {"flow_failed", counters_.flow_failed}, {"dropped", counters_.dropped}, {"scene_cuts", counters_.scene_cuts},
+                      {"flow_failed", counters_.flow_failed}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
                       {"render_errors", counters_.render_errors}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},

@@ -31,6 +31,9 @@ public:
     virtual bool begin(pl_frame *target) = 0;
     // Submit; for displays this returns after the frame was queued for scan-out.
     virtual bool present() = 0;
+    // Frames the display queue may hold (rendered ahead of their refresh).
+    // Displays rebuild their swapchain when it changes; files ignore it.
+    virtual void set_queue_depth(int frames) { (void)frames; }
     // Show / hide (windowed output: hide when idle so Kodi's screen returns).
     virtual void set_active(bool) {}
     // User actions from the output (keys / remote): "pause", "stop", "seek:+10" ...

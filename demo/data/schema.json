@@ -444,6 +444,11 @@
  "output.path": {
   "type": "string"
  },
+ "output.queue_frames": {
+  "max": 8,
+  "min": 2,
+  "type": "int"
+ },
  "output.sink": {
   "options": [
    "display",

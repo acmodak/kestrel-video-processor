@@ -41,7 +41,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, p
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, languages, track, scale, nits,
                                                 placement, margin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
-                                                max_frames)
+                                                max_frames, queue_frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
 
 bool GeometrySettings::any_correction() const
@@ -307,6 +307,7 @@ const std::vector<Range<int>> &int_ranges()
         {"interp.flow_width", 128, 3840, [](Settings &s) { return &s.interp.flow_width; }},
         {"server.port", 1, 65535, [](Settings &s) { return &s.server.port; }},
         {"output.max_frames", 0, 1 << 30, [](Settings &s) { return &s.output.max_frames; }},
+        {"output.queue_frames", 2, 8, [](Settings &s) { return &s.output.queue_frames; }},
         {"input.decklink_device", 0, 15, [](Settings &s) { return &s.input.decklink_device; }},
         {"subtitles.track", -2, 1 << 20, [](Settings &s) { return &s.subtitles.track; }},
         {"audio.track", -1, 1 << 20, [](Settings &s) { return &s.audio.track; }},
