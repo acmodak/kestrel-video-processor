@@ -41,7 +41,7 @@ std::optional<ToneDecision> PeakTracker::push(const FrameStats &st)
     f.fp.lit = st.lit_fraction;
 
     // Scene change detection against a fast follower of the average.
-    const float a = 1.0f - std::exp(-1.0f / std::max(p_.smoothing_frames, 1.0f));
+    const float a = 1.0f - std::exp(-1.0f / std::max(p_.scene_window_frames, 1.0f));
     if (!det_init_) {
         det_avg_ = f.avg_pq;
         det_init_ = true;

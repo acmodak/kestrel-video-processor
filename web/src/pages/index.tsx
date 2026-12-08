@@ -25,12 +25,12 @@ export const PAGES: Page[] = [
     <GroupsPage groups={[
       ["Curve", ["tonemap.enabled", "tonemap.curve", "tonemap.brightness", "tonemap.contrast_recovery", "tonemap.knee_offset"]],
       ["Measuring", ["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits"]],
-      ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_memory_s"]],
+      ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]],
     ]} />) },
   { id: "shape", title: "Picture shape", section: "Picture", render: () => (
     <GroupsPage groups={[
       ["Screen", ["aspect.screen_aspect", "aspect.anamorphic_factor", "aspect.mode", "aspect.vertical_anchor"]],
-      ["Detection", ["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.keep_subtitles"]],
+      ["Detection", ["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits", "aspect.keep_subtitles"]],
       ["Non-linear stretch", ["aspect.nls_strength", "aspect.nls_center"]],
       ["Masks", ["aspect.mask_top", "aspect.mask_bottom", "aspect.mask_left", "aspect.mask_right"]],
     ]} />) },

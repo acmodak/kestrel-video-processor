@@ -181,16 +181,17 @@ can really show. SDR sources are not tone mapped.
 |---|---|---|---|
 | Peak percentile | 90 to 100 | 99.99 | The brightest share of pixels ignored when measuring a frame, so a few specular glints don't dim the whole picture. 99.9 ignores more. Only the picture is measured: black bars, and subtitles in them, are left out while bar detection is on. |
 | Lowest peak | 50 to 1000 nits | 100 | Never fit a frame as if it were dimmer than this. Stops dark scenes being blown up. |
-| Highest peak | 400 to 10000 nits | 10000 | Treat anything brighter as this. 4000 keeps extreme highlights from pulling the whole curve down. |
+| Highest peak | 400 to 10000 nits | 4000 | Treat anything brighter as this, so rare extreme highlights (a few masters reach 10,000 nits) don't pull the whole curve down. 10000 follows every highlight. |
 
 ### Timing
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Look-ahead | 0 to 16 frames | 4 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it. Each frame adds one frame of delay. |
-| Smoothing | 1 to 500 frames | 20 | How slowly the curve relaxes after a bright moment. Higher is calmer but slower to recover in dark scenes. |
+| Look-ahead | 0 to 16 frames | 8 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it: it makes room over these frames (8 ≈ a third of a second at 24 fps). Each frame adds one frame of delay; game mode uses none. |
+| Smoothing | 1 to 500 frames | 60 | How slowly the curve relaxes after a bright moment within a scene (60 ≈ 2.5 s at 24 fps). Higher is calmer but slower to recover in dark scenes. A cut resets it at once. |
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
+| Cut compared with | 1 to 240 frames | 12 | The jump is measured against the average light of about this many recent frames (12 ≈ half a second at 24 fps), so slow changes of light are not taken for cuts. |
 | Scene memory | 0 to 120 s | 20 | Brightness belongs to a scene, not to a shot. When a cut returns to a shot seen within this time (the other side of a conversation, say), the shots since then are fitted to the brightest of them, so the same face keeps the same brightness as the camera cuts back and forth. 0 fits every shot on its own. |
 
 **Tips.** Set Display → Display peak to your display's *measured* white first;
@@ -219,7 +220,8 @@ non-linear stretch and masks.
 |---|---|---|---|
 | Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). |
 | Bar threshold | 0.005 to 0.2 (PQ) | 0.04 | Rows darker than this count as bar. Raise it if dark film grain at the edges is mistaken for picture. |
-| Hold before shrinking | 1 to 240 frames | 12 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
+| Hold before shrinking | 1 to 240 frames | 6 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
+| Ignore dark frames | 0 to 50 nits | 8 | Frames with nothing brighter than this keep the current shape: in a night scene the picture's edges can't be told from the bars. 0 judges every frame. |
 | Keep subtitles in view | on / off | on | When subtitles sit in the lower bar of a scope film, shrink the picture just enough to keep them on the screen. |
 
 ### Non-linear stretch

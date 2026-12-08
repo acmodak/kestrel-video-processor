@@ -95,8 +95,8 @@ static bool same_shape(const ActiveArea &n, const ActiveArea &c, float tol)
 
 const ActiveArea &BarDetector::update(const FrameStats &st)
 {
-    if (st.lit_fraction < p_.min_lit && init_)
-        return cur_; // fade or black frame: keep the shape
+    if ((st.lit_fraction < p_.min_lit || st.max_pq < p_.min_peak_pq) && init_)
+        return cur_; // fade, black or very dark frame: keep the shape
 
     ActiveArea n = detect(st);
     if (!init_) {
