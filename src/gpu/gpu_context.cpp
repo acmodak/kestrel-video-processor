@@ -18,6 +18,10 @@ static void pl_log_cb(void *, enum pl_log_level lvl, const char *msg)
 
 GpuContext::~GpuContext()
 {
+    if (gpu())
+        for (auto &stage : timers_)
+            for (pl_timer &t : stage)
+                pl_timer_destroy(gpu(), &t);
     pl_renderer_destroy(&rr_);
     pl_dispatch_destroy(&dp_);
     pl_vulkan_destroy(&vk_);
@@ -107,6 +111,58 @@ pl_frame working_pl_frame(const WorkingFrame &w)
     f.color.transfer = PL_COLOR_TRC_PQ;
     f.crop = {0, 0, float(w.width), float(w.height)};
     return f;
+}
+
+} // namespace kestrel
+
+namespace kestrel {
+
+const char *gpu_stage_name(GpuStage s)
+{
+    switch (s) {
+    case GpuStage::Upload: return "upload";
+    case GpuStage::Measure: return "measure";
+    case GpuStage::Synth: return "synth";
+    case GpuStage::Render: return "render";
+    case GpuStage::Warp: return "warp";
+    default: return "?";
+    }
+}
+
+static void count_pass(void *priv, const pl_render_info *info)
+{
+    // `last` is the pass's most recent measured run (usually an earlier frame's):
+    // fine for averages.
+    if (info && info->pass)
+        *static_cast<uint64_t *>(priv) += info->pass->last;
+}
+
+void GpuContext::time_render(pl_render_params &params, GpuStage s)
+{
+    params.info_callback = count_pass;
+    params.info_priv = &stage_ns_[int(s)];
+}
+
+pl_timer GpuContext::timer(GpuStage s, int slot)
+{
+    if (!gpu() || slot < 0 || slot >= kTimerSlots)
+        return nullptr;
+    pl_timer &t = timers_[int(s)][slot];
+    if (!t)
+        t = pl_timer_create(gpu()); // NULL without timer support: then nothing is timed
+    return t;
+}
+
+uint64_t GpuContext::take_gpu_ns(GpuStage s)
+{
+    if (gpu())
+        for (pl_timer t : timers_[int(s)])
+            if (t)
+                for (uint64_t ns; (ns = pl_timer_query(gpu(), t)) != 0;)
+                    stage_ns_[int(s)] += ns;
+    uint64_t v = stage_ns_[int(s)];
+    stage_ns_[int(s)] = 0;
+    return v;
 }
 
 } // namespace kestrel

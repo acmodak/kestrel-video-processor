@@ -137,7 +137,21 @@ curl -s http://box:8080/api/status | jq .counters   # dropped, flow_late, presen
 ```
 
 `dropped` frames and the frame-time graph in the web UI are what you see on the
-screen. For a full record, a frame trace (`docs/debugging.md`) logs every
+screen.
+
+Where the time goes on the GPU:
+
+```sh
+curl -s http://box:8080/api/status | jq .timings_ms.gpu
+```
+
+`per_refresh` is the GPU time one display refresh costs (interpolation,
+tone mapping and scaling, warp, plus each source frame's upload and
+measurement spread over the refreshes it covers); `budget` is the refresh
+itself (8.3 ms at 120 Hz). Above about 80 % of the budget, frames start to be
+dropped whenever anything else needs the GPU (motion estimation, the desktop).
+The CPU times next to it (`render`, `present`…) only measure handing the work
+to the GPU. GPU times arrive a frame or two late and are averages. For a full record, a frame trace (`docs/debugging.md`) logs every
 frame's timings.
 
 To measure the box's scheduling delay on its own (no Kestrel needed):

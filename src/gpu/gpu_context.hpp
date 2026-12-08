@@ -12,6 +12,12 @@
 
 namespace kestrel {
 
+// What the GPU spends its time on, per stage. Results arrive a frame or two
+// after the work (GPU timers are read back later), so the numbers are only
+// meaningful as averages over many frames.
+enum class GpuStage { Upload, Measure, Synth, Render, Warp, Count };
+const char *gpu_stage_name(GpuStage s);
+
 class GpuContext {
 public:
     GpuContext() = default;
@@ -44,6 +50,15 @@ public:
     pl_tex create_tex(int w, int h, pl_fmt fmt, bool storable, bool host_readable = false,
                       bool host_writable = false) const;
 
+    // GPU timing. Renderer passes are counted through `params` (sets its info
+    // callback); Kestrel's own compute passes take a timer from `timer()`.
+    // Main thread only.
+    void time_render(pl_render_params &params, GpuStage s);
+    pl_timer timer(GpuStage s, int slot = 0);
+    // GPU nanoseconds recorded for the stage since the last call (0 when the
+    // GPU has no timers).
+    uint64_t take_gpu_ns(GpuStage s);
+
 private:
     pl_log log_ = nullptr;
     pl_vk_inst inst_ = nullptr;
@@ -53,6 +68,9 @@ private:
     pl_fmt fmt_working_ = nullptr, fmt_readback_ = nullptr, fmt_flow_ = nullptr;
     bool flow_linear_ = false;
     std::string device_name_;
+    static constexpr int kTimerSlots = 4;
+    pl_timer timers_[int(GpuStage::Count)][kTimerSlots] = {};
+    uint64_t stage_ns_[int(GpuStage::Count)] = {};
 };
 
 // C++-friendly helpers (libplacebo's convenience macros are C99 compound literals).
@@ -88,11 +106,12 @@ inline bool tex_download(pl_gpu gpu, pl_tex t, void *data)
     p.ptr = data;
     return pl_tex_download(gpu, &p);
 }
-inline bool dispatch_run(pl_dispatch dp, pl_shader *sh, pl_tex target)
+inline bool dispatch_run(pl_dispatch dp, pl_shader *sh, pl_tex target, pl_timer timer = nullptr)
 {
     pl_dispatch_params p{};
     p.shader = sh;
     p.target = target;
+    p.timer = timer;
     return pl_dispatch_finish(dp, &p);
 }
 

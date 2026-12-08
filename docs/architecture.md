@@ -157,6 +157,13 @@ flowchart TB
     flip --> start
 ```
 
+The small copies come back from the GPU without blocking (`src/gpu/analyzer.hpp`):
+ingest queues the downscale and a download into a buffer and moves on; the
+measurements run once the copy has arrived, oldest frame first. A blocking
+download would make the present lane wait for everything already queued on the
+GPU, including the frames rendered for the display. Offline runs collect every
+copy straight away, so their output does not depend on timing.
+
 Algorithms only exchange data through `FrameRecord` (`src/app/engine.hpp`). The
 present lane never waits in real-time mode: late motion falls back to the
 nearest real frame and is counted (`flow_late`); with file outputs it waits, so

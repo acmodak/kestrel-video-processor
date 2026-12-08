@@ -60,8 +60,13 @@ struct FrameRecord {
     double pts = 0;
     bool hdr = false;
     WorkingFrame working;                 // ingest
-    FrameStats stats;                     // ingest
-    ActiveArea area;                      // ingest (bar detector, with hysteresis)
+    // Small copies on their way back from the GPU (ingest starts them,
+    // analyse_pending() collects them in order).
+    Readback rb_measure, rb_flow, rb_preview;
+    bool analysed = false;                // stats, area and flow job done
+    double ingest_ms = 0;                 // CPU time of the ingest step
+    FrameStats stats;                     // analysis
+    ActiveArea area;                      // analysis (bar detector, with hysteresis)
     std::optional<ToneDecision> tone;     // look-ahead tracker (arrives later)
     std::shared_ptr<FlowImage> flow_img;  // ingest, for the pair with the next frame
     bool flow_requested = false;          // pair (this, next) sent to the worker
@@ -75,7 +80,11 @@ struct Bypass {
 };
 
 struct StageTimes {
+    // CPU wall time of each step on its thread (the GPU work it queues is not in it).
     double ingest = 0, analysis = 0, flow = 0, synth = 0, render = 0, present = 0, frame = 0;
+    // GPU time per stage: upload and measure per source frame, the rest per
+    // output frame.
+    double gpu[int(GpuStage::Count)] = {};
 };
 
 class Engine {
@@ -93,6 +102,11 @@ public:
 private:
     // lanes
     bool ingest_one(bool block);
+    // Finish the measurements of ingested frames, oldest first: stop at the
+    // first whose GPU copies have not arrived, unless `wait`. true: any done.
+    nlohmann::json gpu_timings() const;
+    bool analyse_pending(bool wait);
+    void analyse(FrameRecord &rec);
     void flow_worker();
     bool present_one();
 
