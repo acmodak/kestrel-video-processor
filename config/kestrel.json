@@ -2,7 +2,8 @@
   "aspect": {
     "anamorphic_factor": 1.0,
     "auto_detect": true,
-    "detect_hold_frames": 12,
+    "dark_frame_nits": 8.0,
+    "detect_hold_frames": 6,
     "detect_threshold": 0.04,
     "keep_subtitles": true,
     "mask_bottom": 0.0,
@@ -115,14 +116,15 @@
     "curve": "spline",
     "enabled": true,
     "knee_offset": 1.0,
-    "lookahead_frames": 4,
-    "max_peak_nits": 10000.0,
+    "lookahead_frames": 8,
+    "max_peak_nits": 4000.0,
     "min_peak_nits": 100.0,
     "percentile": 99.99,
     "scene_high": 3.0,
     "scene_low": 1.0,
     "scene_memory_s": 20.0,
-    "smoothing_frames": 20.0
+    "scene_window_frames": 12.0,
+    "smoothing_frames": 60.0
   },
   "audio": {
     "device": "default",

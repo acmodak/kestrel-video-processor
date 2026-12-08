@@ -24,11 +24,12 @@ struct ToneMapSettings {
     std::string curve = "spline";      // spline | bt2390 | bt2446a | st2094_40 | reinhard | mobius | hable | clip
     float percentile = 99.99f;         // histogram percentile used as the frame peak
     float min_peak_nits = 100.0f;      // never treat a frame as dimmer than this
-    float max_peak_nits = 10000.0f;    // cap (e.g. 4000 to ignore specular extremes)
-    float smoothing_frames = 20.0f;    // IIR time constant of the peak follower
+    float max_peak_nits = 4000.0f;     // cap: brighter specular extremes are clipped (10000: none)
+    float smoothing_frames = 60.0f;    // release time constant of the peak follower (~2.5 s at 24p)
     float scene_low = 1.0f;            // scene change: blend toward the frame from here (% PQ)...
     float scene_high = 3.0f;           // ...fully at this difference
-    int lookahead_frames = 4;          // frames held back so the curve knows what comes next
+    float scene_window_frames = 12.0f; // ...from the average of about this many recent frames (~0.5 s at 24p)
+    int lookahead_frames = 8;          // frames held back so the curve knows what comes next (~0.33 s rise at 24p)
     float scene_memory_s = 20.0f;      // a cut back to a shot seen this recently keeps the scene's peak (0 off)
     float contrast_recovery = 0.30f;   // libplacebo contrast recovery (0 off)
     float knee_offset = 1.0f;          // spline knee (libplacebo tone constant)
@@ -45,7 +46,8 @@ struct AspectSettings {
     std::string vertical_anchor = "center"; // center | top | bottom (CIW shift)
     float mask_top = 0, mask_bottom = 0, mask_left = 0, mask_right = 0; // fractions of output
     float detect_threshold = 0.04f;      // bar luma threshold (PQ)
-    int detect_hold_frames = 12;         // a new shape must persist this long
+    int detect_hold_frames = 6;          // a narrower shape must persist this long (wider: at once)
+    float dark_frame_nits = 8.0f;        // frames with nothing brighter than this keep the shape (0 off)
     bool keep_subtitles = true;          // move subtitles in the bars into the visible picture
 };
 

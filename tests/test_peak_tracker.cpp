@@ -3,6 +3,7 @@
 #include "core/color.hpp"
 #include "test.hpp"
 
+#include <cmath>
 #include <vector>
 
 using namespace kestrel;
@@ -104,6 +105,45 @@ TEST(peak_tracker_slow_release)
     // After the highlight goes away the target decays gradually, not at once.
     CHECK(out[11].target_peak_nits > 500.0f);
     CHECK(out[39].target_peak_nits < out[11].target_peak_nits);
+}
+
+// Cuts are judged against the last half second, not the (slow) release time:
+// light drifting over seconds must not be taken for partial scene changes,
+// each of which pulls the curve toward the frame.
+static float change_in_drift(float scene_window)
+{
+    PeakTrackerParams p;
+    p.lookahead = 0;
+    p.smoothing_frames = 60;
+    p.scene_window_frames = scene_window;
+    PeakTracker t(p);
+    float sum = 0;
+    for (int i = 0; i < 120; i++) {
+        float nits = 10.0f * std::pow(10.0f, i / 119.0f); // 10 -> 100 nits over 5 s at 24p
+        if (auto d = t.push(synth(i, nits)); d && i > 0) {
+            CHECK(!d->scene_cut);
+            sum += d->scene_change;
+        }
+    }
+    return sum;
+}
+
+TEST(peak_tracker_scene_window_separate_from_release)
+{
+    // Measured: 12 frames ~6.6, 60 frames (the release time) ~12.
+    CHECK(change_in_drift(12) < 0.6f * change_in_drift(60));
+
+    // A real cut is still found at once.
+    PeakTrackerParams p;
+    p.lookahead = 0;
+    p.smoothing_frames = 60;
+    p.scene_window_frames = 12;
+    PeakTracker t(p);
+    bool cut = false;
+    for (int i = 0; i < 30; i++)
+        if (auto d = t.push(synth(i, i < 20 ? 10.0f : 200.0f)); d && i == 20)
+            cut = d->scene_cut;
+    CHECK(cut);
 }
 
 TEST(peak_tracker_brightness_and_limits)

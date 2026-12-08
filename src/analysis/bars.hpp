@@ -20,9 +20,13 @@ struct BarDetectorParams {
     float threshold_pq = 0.04f;   // a bar row's max must stay below this...
     float sparse_bright = 0.12f;  // ...unless it is sparse text (subtitle) on black
     float mean_threshold = 0.03f; // picture rows have a higher mean than subtitle rows
-    int hold_frames = 12;         // a smaller picture must persist this long
+    int hold_frames = 6;          // a smaller picture must persist this long
     float tolerance = 0.01f;      // changes smaller than this are ignored
     float min_lit = 0.02f;        // ignore near-black frames (fades)
+    // Ignore dark frames too: when nothing in the frame reaches this level (PQ;
+    // ~8 nits) the picture's edges cannot be told from the bars, so a night
+    // scene would otherwise read as a narrower picture. 0: off.
+    float min_peak_pq = 0.2824f;
 };
 
 class BarDetector {

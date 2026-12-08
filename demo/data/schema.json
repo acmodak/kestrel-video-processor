@@ -7,6 +7,11 @@
  "aspect.auto_detect": {
   "type": "bool"
  },
+ "aspect.dark_frame_nits": {
+  "max": 50.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "aspect.detect_hold_frames": {
   "max": 240,
   "min": 1,
@@ -644,6 +649,11 @@
  "tonemap.scene_memory_s": {
   "max": 120.0,
   "min": 0.0,
+  "type": "float"
+ },
+ "tonemap.scene_window_frames": {
+  "max": 240.0,
+  "min": 1.0,
   "type": "float"
  },
  "tonemap.smoothing_frames": {

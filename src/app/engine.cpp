@@ -400,6 +400,7 @@ void Engine::apply_settings_if_changed()
     pp.smoothing_frames = t.smoothing_frames;
     pp.scene_low = t.scene_low;
     pp.scene_high = t.scene_high;
+    pp.scene_window_frames = t.scene_window_frames;
     pp.lookahead = t.lookahead_frames;
     pp.brightness_stops = t.brightness;
     pp.memory_frames = tracker_memory_frames();
@@ -408,6 +409,7 @@ void Engine::apply_settings_if_changed()
     BarDetectorParams bp;
     bp.threshold_pq = settings_.aspect.detect_threshold;
     bp.hold_frames = settings_.aspect.detect_hold_frames;
+    bp.min_peak_pq = settings_.aspect.dark_frame_nits > 0 ? pq_from_nits(settings_.aspect.dark_frame_nits) : 0.0f;
     bars_.set_params(bp);
 
     {

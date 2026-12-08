@@ -28,11 +28,15 @@ namespace kestrel {
 struct PeakTrackerParams {
     float percentile = 99.99f;
     float min_peak_nits = 100.0f;
-    float max_peak_nits = 10000.0f;
-    float smoothing_frames = 20.0f;
+    float max_peak_nits = 4000.0f;
+    float smoothing_frames = 60.0f; // release time constant of the peak (frames)
     float scene_low = 1.0f;    // % PQ
     float scene_high = 3.0f;   // % PQ
-    int lookahead = 4;
+    // Scene changes are judged against the average light of about this many
+    // recent frames (its own time constant: a slow release must not make a
+    // slow drift of light look like a cut).
+    float scene_window_frames = 12.0f;
+    int lookahead = 8;
     float brightness_stops = 0.0f;
     // Shot memory: how far back (in frames) a returning shot is recognised; 0 = off.
     int memory_frames = 0;

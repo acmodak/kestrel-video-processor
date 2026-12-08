@@ -18,13 +18,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DisplaySettings, peak_nits, blac
                                                 gamma, primaries, width, height, refresh_hz)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve, percentile,
                                                 min_peak_nits, max_peak_nits, smoothing_frames,
-                                                scene_low, scene_high, lookahead_frames, scene_memory_s,
+                                                scene_low, scene_high, scene_window_frames, lookahead_frames, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
                                                 nls_strength, nls_center, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
                                                 mask_right, detect_threshold, detect_hold_frames,
-                                                keep_subtitles)
+                                                dark_frame_nits, keep_subtitles)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscaler, downscaler, antiringing,
                                                 deband)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
@@ -254,6 +254,7 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.smoothing_frames", 1, 500, [](Settings &s) { return &s.tonemap.smoothing_frames; }},
         {"tonemap.scene_low", 0, 20, [](Settings &s) { return &s.tonemap.scene_low; }},
         {"tonemap.scene_high", 0, 20, [](Settings &s) { return &s.tonemap.scene_high; }},
+        {"tonemap.scene_window_frames", 1, 240, [](Settings &s) { return &s.tonemap.scene_window_frames; }},
         {"tonemap.contrast_recovery", 0, 2, [](Settings &s) { return &s.tonemap.contrast_recovery; }},
         {"tonemap.knee_offset", 0.5f, 2, [](Settings &s) { return &s.tonemap.knee_offset; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
@@ -267,6 +268,7 @@ const std::vector<Range<float>> &float_ranges()
         {"aspect.mask_left", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_left; }},
         {"aspect.mask_right", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_right; }},
         {"aspect.detect_threshold", 0.005f, 0.2f, [](Settings &s) { return &s.aspect.detect_threshold; }},
+        {"aspect.dark_frame_nits", 0, 50, [](Settings &s) { return &s.aspect.dark_frame_nits; }},
         {"geometry.barrel", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel; }},
         {"subtitles.scale", 0.5f, 2.0f, [](Settings &s) { return &s.subtitles.scale; }},
         {"projector.hold_seconds", 0, 120, [](Settings &s) { return &s.projector.hold_seconds; }},
