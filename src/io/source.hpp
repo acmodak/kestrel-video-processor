@@ -41,6 +41,9 @@ public:
     virtual void unmap(pl_gpu gpu, pl_frame *f) {}
 };
 
+// Threading: the engine calls every method from its main (present) thread,
+// except where noted. Sources run their own threads (decoders, the capture
+// card's callback) and hand frames over through read().
 class VideoSource {
 public:
     virtual ~VideoSource() = default;

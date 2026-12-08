@@ -162,7 +162,11 @@ private:
     int flow_pending_ = 0; // jobs queued or running (under flow_m_)
     std::map<int64_t, std::shared_ptr<FlowField>> flow_done_;
     std::map<int64_t, PairMotion> flow_stats_;
+    // Owned by the flow worker alone: created, used and destroyed on its thread,
+    // so a backend change can never free it in the middle of estimate().
     std::unique_ptr<FlowEstimator> flow_est_;
+    int flow_est_w_ = 0, flow_est_h_ = 0; // pair size it was built for
+    bool flow_rebuild_ = false;           // backend or model changed (under flow_m_)
     std::string flow_backend_;
     std::atomic<double> flow_ms_{0};
 
