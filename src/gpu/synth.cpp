@@ -140,7 +140,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
         KLOGE("synth", "failed to build the synthesis shader");
         return false;
     }
-    return dispatch_run(ctx_.dispatch(), &sh, out.tex);
+    return dispatch_run(ctx_.dispatch(), &sh, out.tex, ctx_.timer(GpuStage::Synth));
 }
 
 } // namespace kestrel

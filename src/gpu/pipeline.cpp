@@ -111,6 +111,7 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     rp.plane_upscaler = &pl_filter_ewa_lanczos;
     rp.dither_params = nullptr;
     rp.deband_params = nullptr;
+    ctx_.time_render(rp, GpuStage::Upload);
     return pl_render_image(ctx_.renderer(), &src, &dst, &rp);
 }
 
@@ -172,6 +173,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.color_map_params = &cmap;
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
     params.dither_params = &pl_dither_default_params;
+    ctx_.time_render(params, GpuStage::Render);
 
     const bool post = needs_post(p);
     pl_frame target = target_in;
@@ -332,6 +334,7 @@ bool Pipeline::warp_to_target(const pl_frame &target_in, const Placement &p)
     tgt.crop = {0, 0, float(ow), float(oh)};
     pl_render_params copy = pl_render_default_params;
     copy.color_map_params = &pl_color_map_default_params;
+    ctx_.time_render(copy, GpuStage::Warp);
     return pl_render_image(ctx_.renderer(), &fin, &tgt, &copy);
 }
 

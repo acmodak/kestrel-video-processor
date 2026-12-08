@@ -462,6 +462,7 @@ bool Engine::ingest_one(bool block)
     if (!frame) {
         if (eof) {
             eof_ = true;
+            analyse_pending(true); // every frame measured before the look-ahead empties
             while (auto d = tracker_.flush())
                 if (FrameRecord *r = find(int64_t(d->index)))
                     r->tone = *d;
@@ -490,20 +491,69 @@ bool Engine::ingest_one(bool block)
     }
     if (is_capture_source(settings_.input.source))
         clock_.observe_arrival(rec->pts, now());
-    double t_ingest = ms_since(t0);
+
+    // Small copies for measurement, motion and the web UI's picture. They come
+    // back from the GPU while the loop goes on; analyse_pending() uses them.
+    const int aw = 384, ah = std::max(2, int(std::lround(384.0 * rec->working.height / rec->working.width)));
+    analyzer_->start(Analyzer::Kind::Measure, rec->working, aw, ah, rec->rb_measure);
+    if (settings_.interp.enabled && settings_.interp.mode == "flow") {
+        const int fw = settings_.interp.flow_width & ~1;
+        const int fh = std::max(16, int(std::lround(double(fw) * rec->working.height / rec->working.width)) & ~1);
+        analyzer_->start(Analyzer::Kind::Flow, rec->working, fw, fh, rec->rb_flow);
+    }
+    {
+        const int64_t now = steady_ms();
+        const int pw = preview_w_.load();
+        if (pw > 0 && now - preview_asked_ms_.load() < 3000 && now - preview_done_ms_ >= preview_every_ms_.load()) {
+            const int ph = std::max(2, int(std::lround(double(pw) * rec->working.height / rec->working.width)));
+            if (analyzer_->start(Analyzer::Kind::Preview, rec->working, pw, ph, rec->rb_preview))
+                preview_done_ms_ = now;
+        }
+    }
+    rec->ingest_ms = ms_since(t0);
+    recs_.push_back(std::move(rec));
+    analyse_pending(false);
+    return true;
+}
+
+bool Engine::analyse_pending(bool wait)
+{
+    bool any = false;
+    for (auto &rp : recs_) {
+        FrameRecord *rec = rp.get();
+        if (rec->analysed)
+            continue;
+        // In order: the bar detector and the peak tracker see frames one by one.
+        if (!wait && !(analyzer_->ready(rec->rb_measure) && analyzer_->ready(rec->rb_flow) &&
+                       analyzer_->ready(rec->rb_preview)))
+            break;
+        analyse(*rec);
+        any = true;
+    }
+    return any;
+}
+
+void Engine::analyse(FrameRecord &r)
+{
+    FrameRecord *rec = &r;
+    rec->analysed = true;
+    auto t1 = clk::now();
 
     // Measurements.
-    auto t1 = clk::now();
-    const int aw = 384, ah = std::max(2, int(std::lround(384.0 * rec->working.height / rec->working.width)));
     AnalysisImage img;
-    if (analyzer_->measure_image(rec->working, aw, ah, img)) {
+    std::vector<float> px;
+    const int mw = rec->rb_measure.width(), mh = rec->rb_measure.height(); // take() clears them
+    if (analyzer_->take(rec->rb_measure, px)) {
+        img.width = mw;
+        img.height = mh;
+        img.rgba = std::move(px);
         rec->stats = measure_frame(img);
         rec->stats.index = uint64_t(rec->index);
     }
     rec->area = settings_.aspect.auto_detect ? bars_.update(rec->stats) : ActiveArea{};
     // Measure the picture only: black bars (and subtitles in them) would dilute
     // the average and let fewer bright pixels set the peak.
-    if (rec->area.top > 0 || rec->area.bottom > 0 || rec->area.left > 0 || rec->area.right > 0) {
+    if (img.width > 0 && (rec->area.top > 0 || rec->area.bottom > 0 || rec->area.left > 0 || rec->area.right > 0)) {
         MeasureOptions mo;
         mo.bar_top = rec->area.top;
         mo.bar_bottom = rec->area.bottom;
@@ -519,58 +569,55 @@ bool Engine::ingest_one(bool block)
     if (auto d = tracker_.push(rec->stats)) {
         if (d->index == uint64_t(rec->index))
             rec->tone = *d;
-        else if (FrameRecord *r = find(int64_t(d->index)))
-            r->tone = *d;
+        else if (FrameRecord *r2 = find(int64_t(d->index)))
+            r2->tone = *d;
     }
 
-    // Small copy for motion estimation; pair it with the previous frame.
-    if (settings_.interp.enabled && settings_.interp.mode == "flow") {
-        const int fw = settings_.interp.flow_width & ~1;
-        const int fh = std::max(16, int(std::lround(double(fw) * rec->working.height / rec->working.width)) & ~1);
+    // Motion copy: pair it with the previous frame.
+    if (rec->rb_flow.pending()) {
+        const int fw = rec->rb_flow.width(), fh = rec->rb_flow.height();
+        std::vector<float> fpx;
         auto fi = std::make_shared<FlowImage>();
-        if (analyzer_->flow_image(rec->working, fw, fh, *fi)) {
+        if (analyzer_->take(rec->rb_flow, fpx)) {
+            Analyzer::flow_from_rgba(fpx, fw, fh, *fi);
             rec->flow_img = fi;
-            if (!recs_.empty()) {
-                FrameRecord *prev = recs_.back().get();
-                if (prev->flow_img && !prev->flow_requested && prev->index + 1 == rec->index) {
-                    std::lock_guard<std::mutex> lk(flow_m_);
-                    flow_jobs_.push_back({prev->index, prev->flow_img, fi});
-                    flow_pending_++;
-                    prev->flow_requested = true;
-                    prev->flow_img.reset();
-                    flow_cv_.notify_one();
-                }
+            FrameRecord *prev = nullptr;
+            for (auto &q : recs_)
+                if (q->index + 1 == rec->index)
+                    prev = q.get();
+            if (prev && prev->flow_img && !prev->flow_requested) {
+                std::lock_guard<std::mutex> lk(flow_m_);
+                flow_jobs_.push_back({prev->index, prev->flow_img, fi});
+                flow_pending_++;
+                prev->flow_requested = true;
+                prev->flow_img.reset();
+                flow_cv_.notify_one();
             }
         }
     }
-    double t_analysis = ms_since(t1);
 
-    // The web UI's picture, only while it is being looked at.
+    // The web UI's picture.
     AnalysisImage preview;
-    {
-        const int64_t now = steady_ms();
-        const int pw = preview_w_.load();
-        if (pw > 0 && now - preview_asked_ms_.load() < 3000 && now - preview_done_ms_ >= preview_every_ms_.load()) {
-            const int ph = std::max(2, int(std::lround(double(pw) * rec->working.height / rec->working.width)));
-            if (analyzer_->preview_image(rec->working, pw, ph, preview))
-                preview_done_ms_ = now;
-            else
-                preview = {};
-        }
+    if (rec->rb_preview.pending()) {
+        preview.width = rec->rb_preview.width();
+        preview.height = rec->rb_preview.height();
+        if (!analyzer_->take(rec->rb_preview, preview.rgba)) // after reading the size: take() clears it
+            preview = {};
     }
+    double t_analysis = ms_since(t1);
 
     {
         std::lock_guard<std::mutex> lk(status_m_);
         counters_.ingested++;
-        avg(times_.ingest, t_ingest);
+        avg(times_.ingest, rec->ingest_ms);
         avg(times_.analysis, t_analysis);
+        for (GpuStage g : {GpuStage::Upload, GpuStage::Measure})
+            avg(times_.gpu[int(g)], ctx_->take_gpu_ns(g) / 1e6);
         last_stats_ = rec->stats;
         last_img_ = img;
         if (preview.width > 0)
             last_preview_ = std::move(preview);
     }
-    recs_.push_back(std::move(rec));
-    return true;
 }
 
 // ---- analysis lane ---------------------------------------------------------------
@@ -705,8 +752,10 @@ bool Engine::present_one()
 
     // Start: fill the look-ahead before the first picture.
     if (first_present_) {
-        while (!newest_decided() && !eof_ && !stop_)
+        while (!newest_decided() && !eof_ && !stop_) {
             ingest_one(true);
+            analyse_pending(true); // starting: waiting for the GPU is fine
+        }
         const FrameRecord *f = nullptr;
         for (auto &r : recs_)
             if (r->tone) { f = r.get(); break; }
@@ -737,9 +786,17 @@ bool Engine::present_one()
 
     // Keep decided frames ahead of the clock.
     const double need = t + 1.5 / fps;
-    for (int i = 0; !eof_ && !stop_; i++) {
+    for (int i = 0; !stop_; i++) {
+        // Measurements whose GPU copies have arrived. Offline runs take every
+        // copy at once (same frames, same order: deterministic); in real time
+        // the loop waits for the GPU only when the frame due now has no tone
+        // decision yet.
         const FrameRecord *nd = newest_decided();
+        analyse_pending(!realtime || !nd || nd->pts < t);
+        nd = newest_decided();
         if (nd && nd->pts >= need)
+            break;
+        if (eof_)
             break;
         if (realtime && i >= 4)
             break; // don't stall the refresh; count it below if we fell behind
@@ -980,6 +1037,8 @@ bool Engine::present_one()
         avg(times_.render, t_render);
         avg(times_.present, t_present);
         avg(times_.frame, ms_since(t_frame));
+        for (GpuStage g : {GpuStage::Synth, GpuStage::Render, GpuStage::Warp})
+            avg(times_.gpu[int(g)], ctx_->take_gpu_ns(g) / 1e6);
         times_.flow = flow_ms_;
         last_tone_ = tone;
         position_ = nearest->pts;
@@ -1503,6 +1562,24 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
     }
 }
 
+// GPU milliseconds per stage, and what they add up to per display refresh
+// (source-frame stages spread over the refreshes each source frame covers),
+// against the refresh's budget. Caller holds status_m_.
+json Engine::gpu_timings() const
+{
+    json j;
+    for (int i = 0; i < int(GpuStage::Count); i++)
+        j[gpu_stage_name(GpuStage(i))] = times_.gpu[i];
+    const double src_fps = src_info_.fps > 0 ? src_info_.fps : 24.0;
+    const double share = out_hz_ > 0 ? std::min(1.0, src_fps / out_hz_) : 1.0;
+    const double per_refresh = times_.gpu[int(GpuStage::Synth)] + times_.gpu[int(GpuStage::Render)] +
+                               times_.gpu[int(GpuStage::Warp)] +
+                               share * (times_.gpu[int(GpuStage::Upload)] + times_.gpu[int(GpuStage::Measure)]);
+    j["per_refresh"] = per_refresh;
+    j["budget"] = out_hz_ > 0 ? 1000.0 / out_hz_ : 0.0;
+    return j;
+}
+
 json Engine::status_json()
 {
     std::lock_guard<std::mutex> lk(status_m_);
@@ -1533,7 +1610,7 @@ json Engine::status_json()
         {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
         {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
                         {"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
-                        {"frame", times_.frame}}},
+                        {"frame", times_.frame}, {"gpu", gpu_timings()}}},
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},

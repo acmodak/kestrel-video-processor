@@ -397,7 +397,7 @@ bool WarpPass::run(pl_tex src, pl_tex dst, const Placement &p)
         pl_dispatch_abort(ctx_.dispatch(), &sh);
         return false;
     }
-    return dispatch_run(ctx_.dispatch(), &sh, dst);
+    return dispatch_run(ctx_.dispatch(), &sh, dst, ctx_.timer(GpuStage::Warp));
 }
 
 } // namespace kestrel
