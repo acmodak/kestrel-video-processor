@@ -39,8 +39,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+          scripts/ci-apt.sh $APT_PACKAGES
 
       # ncnn (BSD 3-Clause) for the RIFE/ncnn Vulkan plugin, built from source
       # (Ubuntu has no package) and cached by version.
@@ -109,8 +108,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+          scripts/ci-apt.sh $APT_PACKAGES
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
@@ -177,8 +175,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES python3-pip unzip
+          scripts/ci-apt.sh $APT_PACKAGES python3-pip unzip
 
       - name: Fetch DeckLink SDK headers
         run: |
