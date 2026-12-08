@@ -1,0 +1,15 @@
+{
+  "interp": {
+    "enabled": false,
+    "mode": "repeat",
+    "flow_backend": "cpu"
+  },
+  "scaling": {
+    "upscaler": "spline36",
+    "downscaler": "mitchell",
+    "deband": false
+  },
+  "tonemap": {
+    "contrast_recovery": 0.0
+  }
+}

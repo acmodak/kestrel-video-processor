@@ -9,6 +9,7 @@
 #   sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include
 #   sudo scripts/install.sh --tensorrt /opt/TensorRT-10.x
 #   scripts/install.sh --build-only              # just build and test, no root needed
+#   sudo scripts/install.sh --light              # small GPU: no motion estimation (default on ARM)
 #
 # Options:
 #   --decklink DIR   enable capture (DIR = the DeckLink SDK's Linux/include)
@@ -17,6 +18,11 @@
 #   --no-service     install files but do not create the user or start services
 #   --keep-desktop   do not stop the display manager (direct output needs it stopped)
 #   --build-only     build and test only
+#   --light          small GPU (ARM boards): merge share/kestrel/light.json into the
+#                    settings: no motion estimation, lighter scaling. Default on
+#                    64-bit ARM for a new settings file; given explicitly, also
+#                    applied to an existing one (backed up first)
+#   --full           do not apply --light on ARM
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +32,7 @@ TENSORRT=""
 SERVICE=1
 KEEP_DESKTOP=0
 BUILD_ONLY=0
+LIGHT=auto
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -35,7 +42,9 @@ while [[ $# -gt 0 ]]; do
         --no-service) SERVICE=0; shift ;;
         --keep-desktop) KEEP_DESKTOP=1; shift ;;
         --build-only) BUILD_ONLY=1; shift ;;
-        -h|--help) sed -n '3,20p' "$0"; exit 0 ;;
+        --light) LIGHT=yes; shift ;;
+        --full) LIGHT=no; shift ;;
+        -h|--help) sed -n '3,27p' "$0"; exit 0 ;;
         *) echo "unknown option $1" >&2; exit 1 ;;
     esac
 done
@@ -65,8 +74,14 @@ if [[ "$(printf '%s\n6.338\n' "$PLV" | sort -V | head -1)" != "6.338" ]]; then
 fi
 
 say "Checking the GPU"
-if [[ "$(uname -m)" == aarch64 ]]; then
-    echo "64-bit ARM: using the board's own Vulkan driver (docs/build.md, ARM boards)"
+ARM=0
+[[ "$(uname -m)" == aarch64 ]] && ARM=1
+if [[ $ARM -eq 1 ]]; then
+    echo "64-bit ARM: using the board's own Vulkan driver (docs/install.md, ARM boards)"
+    if command -v vulkaninfo >/dev/null && ! vulkaninfo --summary 2>/dev/null | grep -E "deviceName" | grep -qvi llvmpipe; then
+        warn "Vulkan only offers llvmpipe (the software driver, far too slow): the board's GPU driver"
+        warn "is missing. Needs Linux 6.10+ (panthor) and Mesa 25.1+ (PanVK); see docs/install.md, ARM boards."
+    fi
 elif command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
     nvidia-smi -L
 else
@@ -107,10 +122,38 @@ cmake --install "$ROOT/build"
 rm -rf /opt/kestrel
 rm -f /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
 install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts /var/lib/kestrel/backups
+# merge_light FILE: merge share/kestrel/light.json into a settings file.
+merge_light() {
+    python3 - "$PREFIX/share/kestrel/light.json" "$1" <<'PY'
+import json, sys
+light, path = (json.load(open(sys.argv[1])), sys.argv[2])
+s = json.load(open(path))
+def merge(a, b):
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            merge(a[k], v)
+        else:
+            a[k] = v
+merge(s, light)
+with open(path, "w") as f:
+    json.dump(s, f, indent=2)
+    f.write("\n")
+PY
+}
 if [[ -f /etc/kestrel/kestrel.json ]]; then
-    echo "keeping existing /etc/kestrel/kestrel.json"
+    if [[ $LIGHT == yes ]]; then
+        cp -p /etc/kestrel/kestrel.json /etc/kestrel/kestrel.json.before-light
+        merge_light /etc/kestrel/kestrel.json
+        echo "light settings merged into /etc/kestrel/kestrel.json (was saved as kestrel.json.before-light)"
+    else
+        echo "keeping existing /etc/kestrel/kestrel.json"
+    fi
 else
     install -m644 "$PREFIX/share/kestrel/kestrel.json" /etc/kestrel/kestrel.json
+    if [[ $LIGHT == yes || ( $LIGHT == auto && $ARM -eq 1 ) ]]; then
+        merge_light /etc/kestrel/kestrel.json
+        echo "light settings (no motion estimation, lighter scaling): /etc/kestrel/kestrel.json"
+    fi
 fi
 
 if [[ $SERVICE -eq 1 ]]; then

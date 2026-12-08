@@ -224,6 +224,9 @@ install(FILES packaging/udev/60-kestrel.rules DESTINATION lib/udev/rules.d)
 # The default settings; the first install copies them to /etc/kestrel/kestrel.json,
 # which the engine then owns (it saves changes there), so it is not a conffile.
 install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
+# Settings for small GPUs (ARM boards): no motion estimation, lighter scaling.
+# scripts/install.sh merges them in on 64-bit ARM; docs/install.md, ARM boards.
+install(FILES config/light.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kodi/playercorefactory.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi)
 install(DIRECTORY ui/kestrel_ui DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/ui
         PATTERN __pycache__ EXCLUDE)

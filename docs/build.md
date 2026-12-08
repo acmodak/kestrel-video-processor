@@ -118,7 +118,9 @@ sudo scripts/test-package-install.sh build-pkg/packages   # install, check, purg
 Kestrel builds and passes its tests on 64-bit ARM (CI job `arm64`, on
 Ubuntu 24.04), but there are no ARM packages yet: build from source with the
 steps above, or `sudo scripts/install.sh`. It was written for the Radxa
-ROCK 5 ITX (RK3588) and should suit other RK3588 boards.
+ROCK 5 ITX (RK3588) and should suit other RK3588 boards. The step-by-step
+install, the system it needs (kernel 6.10+, Mesa 25.1+) and the light
+settings that switch motion off: `docs/install.md`, ARM boards.
 
 What to expect:
 
@@ -127,7 +129,9 @@ What to expect:
   `vulkaninfo --summary` lists the Mali GPU (not only `llvmpipe`, the
   software driver, which is far too slow). The Mali is much slower than the
   Nvidia cards Kestrel is built around: tone mapping and geometry yes, motion
-  interpolation no (leave it off).
+  interpolation no. `scripts/install.sh` applies `config/light.json` on ARM
+  (motion off and in `repeat` mode, lighter scaling); for a manual build,
+  merge it into your settings yourself.
 - **Films (source `file`):** decoded on the CPU by default. The RK3588's
   hardware decoders (H.264, HEVC including 10-bit) work through the kernel's
   V4L2 request API, which needs a recent mainline kernel and an FFmpeg built
