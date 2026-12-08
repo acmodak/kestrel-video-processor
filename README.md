@@ -97,6 +97,10 @@ sudo apt install ./kestrel_*_amd64.deb
 Then follow [docs/install.md](docs/install.md) (NVIDIA driver, how the picture
 reaches the screen, capture, RIFE).
 
+On an RK3588 board (no packages yet): `sudo scripts/install.sh` from a checkout,
+with motion switched off for the board's GPU; see
+[docs/install.md, ARM boards](docs/install.md#arm-boards-rk3588).
+
 ## Build from source
 
 ```sh

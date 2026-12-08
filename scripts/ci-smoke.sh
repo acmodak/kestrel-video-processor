@@ -91,6 +91,18 @@ if run flowfail -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,
 fi
 
 # ---------------------------------------------------------------------------
+say "Light settings (ARM boards): no motion estimation even with interpolation switched on"
+LIGHT=$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); l["interp"]["enabled"]=True; print(json.dumps(l)[1:-1])' "$ROOT/config/light.json")
+if run light -i "file:$CLIP" -o null -n 120 -s "{$BASE,$LIGHT}"; then
+    syn=$(counter light synthesised)
+    if [[ "$syn" == 0 ]] && ! grep -q "estimator" "$WORK/light.log"; then
+        pass "120 frames, none synthesised, no motion estimator started"
+    else
+        fail "light settings: $syn synthesised"; grep -i "estimator" "$WORK/light.log" | head -3
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 say "Picture matches the reference frames"
 # Output frames: two real, two made by interpolation, two either side of the scene cut.
 REF_FRAMES=(0 2 101 179 181 280)

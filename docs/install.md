@@ -14,8 +14,9 @@ on `main` is published as a GitHub *pre-release* named like
 software GPU but have not been run on real hardware yet. The first stable
 release (`0.1.0`) comes after that, and upgrades cleanly over any test build.
 
-To build from source instead (development, other distributions), see
-`docs/build.md`.
+**64-bit ARM boards** (RK3588, such as the Radxa ROCK 5 ITX) have no packages
+yet: see [ARM boards](#arm-boards-rk3588) below. To build from source on a PC
+(development, other distributions), see `docs/build.md`.
 
 ## Before you start: a minimal box
 
@@ -188,6 +189,105 @@ If a plugin cannot load, the engine log says why (for example
 `libnvinfer.so.10: cannot open shared object file`, or a model made for
 another size) and Kestrel moves on to the next choice:
 `journalctl -u kestreld | grep -E 'flow|ncnn|tensorrt'`.
+
+## ARM boards (RK3588)
+
+On an RK3588 board Kestrel runs on the board's own Mali GPU. That GPU is far
+slower than the Nvidia cards Kestrel is built around, so the ARM install
+switches **motion estimation and interpolation off** and uses lighter scaling.
+What works: tone mapping, picture shape, geometry, subtitles, calibration,
+playing films and HDMI input (`docs/capture.md`). There are no ARM packages
+yet; the install script builds from source on the board (about 15 minutes).
+Not yet run on a real board: please report what you find.
+
+### 1. Check the board's system
+
+Kestrel needs the board's GPU through Vulkan, which needs a mainline kernel
+with the **panthor** GPU driver (Linux 6.10 or newer) and **Mesa 25.1 or newer**
+(its PanVK driver). Older vendor kernels (Rockchip's 5.10 / 6.1 BSP) and older
+Mesa only offer `llvmpipe`, the software driver, which is far too slow.
+Start from a 64-bit Debian- or Ubuntu-based image with a mainline kernel
+(for example Armbian's "current" or "edge" builds), then:
+
+```sh
+uname -r                                   # 6.10 or newer
+sudo apt install vulkan-tools
+vulkaninfo --summary | grep -E 'deviceName|driverName'
+#   deviceName = Mali-G610 ...   driverName = panvk     <- good
+#   deviceName = llvmpipe ...                           <- GPU driver missing
+pkg-config --modversion libplacebo         # 6.338 or newer (after step 2 installs it)
+```
+
+For direct output the board needs no desktop, as on a PC
+(`docs/realtime.md`): a server or minimal image is fine.
+
+### 2. Build and install
+
+```sh
+sudo apt install git
+git clone https://github.com/acmodak/kestrel-video-processor.git
+cd kestrel-video-processor
+sudo scripts/install.sh
+```
+
+The script installs the build dependencies, builds, runs the tests, installs to
+`/usr/local`, creates the `kestrel` service user and starts `kestreld` and
+`kestrel-ui` (it stops the desktop for direct output; `--keep-desktop` to keep
+it). On ARM it also merges the **light settings** into the new
+`/etc/kestrel/kestrel.json`. Open `http://<board>:8080/`.
+
+Options: `--no-service` (install only), `--full` (don't apply the light
+settings), `--build-only`. To update later: `git pull`, then run the script
+again (your settings are kept).
+
+### 3. The light settings: motion off
+
+`/usr/local/share/kestrel/light.json`:
+
+| Setting | Light | Default | Why |
+|---|---|---|---|
+| Motion → Interpolation (`interp.enabled`) | off | off | interpolation needs a fast GPU |
+| Motion → Method (`interp.mode`) | `repeat` | `flow` | even if Interpolation is switched on, frames are only repeated: no motion estimation, no made frames |
+| Motion → Motion estimator (`interp.flow_backend`) | `cpu` | `auto` | no RIFE plugin is ever looked for |
+| Display → Upscaler (`scaling.upscaler`) | `spline36` | `ewa_lanczossharp` | EWA scaling is several times the work |
+| Display → Deband (`scaling.deband`) | off | on | one less pass per frame |
+| Tone mapping → Contrast recovery | 0 | 0.3 | an extra full-frame pass |
+
+To apply them to settings that already exist (a backup is kept as
+`/etc/kestrel/kestrel.json.before-light`):
+
+```sh
+sudo scripts/install.sh --light
+```
+
+or, without reinstalling, through the web API (add `-u :PASSWORD` if a password is set):
+
+```sh
+curl -X POST http://<board>:8080/api/settings -H 'Content-Type: application/json' \
+     --data @/usr/local/share/kestrel/light.json
+curl -X POST http://<board>:8080/api/save
+```
+
+To check that nothing runs motion estimation: `journalctl -u kestreld | grep
+"motion estimator"` prints nothing, and the web UI's Status shows 0
+synthesised frames. To see whether the GPU keeps up, compare the GPU time per
+refresh with the budget:
+
+```sh
+curl -s http://<board>:8080/api/status | jq .timings_ms.gpu   # per_refresh vs budget
+```
+
+If `per_refresh` is close to `budget`, lower the work: output at 1080p
+(Display → Mode) or Upscaler `bilinear` (Display → Scaling).
+
+### 4. Optional: hardware decoding and HDMI input
+
+- Films are decoded on the CPU unless FFmpeg has the V4L2 request patches;
+  how to build against such an FFmpeg: `docs/build.md`, ARM boards.
+- HDMI input (`v4l2` source), EDID and HDR signalling: `docs/capture.md`.
+- Direct output uses the board's HDMI output through Vulkan's display
+  extension. If `kestreld` logs that it finds no display, use the window
+  output with a desktop instead (step 3 above, "With Kodi").
 
 ## Update
 
