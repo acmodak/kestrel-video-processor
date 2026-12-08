@@ -335,7 +335,7 @@ const std::vector<Choice> &choices()
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"auto", "cpu", "tensorrt", "ncnn", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
         {"input.source", {"testpattern", "file", "decklink", "v4l2", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
-        {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "no"}, [](Settings &s) { return &s.input.hwdec; }},
+        {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "v4l2request", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
         {"geometry.pattern", {"off", "grid", "points", "convergence"}, [](Settings &s) { return &s.geometry.pattern; }},

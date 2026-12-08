@@ -67,7 +67,7 @@ public:
     float max_luma = 1000, min_luma = 0.005f;
     std::vector<uint8_t> bytes;        // Direct formats: the planes, one after another
     size_t offset[3] = {}, stride[3] = {};
-    std::vector<uint16_t> unpacked[3]; // Packed422 formats
+    std::vector<uint16_t> unpacked[3]; // Packed422 / Packed10 formats
     bool widened = false;              // 3-byte RGB copied as 4-byte pixels (GPUs sample no 24-bit formats)
 
     bool map(pl_gpu gpu, pl_frame *out) override
@@ -86,9 +86,9 @@ public:
                 pd.component_pad[c] = p.pad[c];
                 pd.component_map[c] = p.map[c];
             }
-            if (fmt->layout == CaptureLayout::Packed422) {
+            if (fmt->layout != CaptureLayout::Direct) {
                 pd.pixels = unpacked[i].data();
-                pd.row_stride = size_t(pd.width) * 2;
+                pd.row_stride = size_t(pd.width) * size_t(p.pixel_bytes);
             } else {
                 pd.pixels = bytes.data() + offset[i];
                 pd.row_stride = stride[i];
@@ -358,9 +358,9 @@ private:
             return false;
         }
         // Some drivers leave the row length to us.
-        const uint32_t min_stride = fmt_->layout == CaptureLayout::Packed422
-                                        ? uint32_t(w_ * 2 * fmt_->packed_bytes)
-                                        : uint32_t(w_ * fmt_->planes[0].pixel_bytes);
+        const uint32_t min_stride = fmt_->layout == CaptureLayout::Packed422 ? uint32_t(w_ * 2 * fmt_->packed_bytes)
+                                    : fmt_->layout == CaptureLayout::Packed10 ? uint32_t((w_ * 10 + 7) / 8)
+                                                                              : uint32_t(w_ * fmt_->planes[0].pixel_bytes);
         if (mem_stride_[0] < min_stride)
             mem_stride_[0] = min_stride;
         color_ = capture_color(cs, xfer, enc, quant, fmt_->rgb, h_, signal_);
@@ -549,6 +549,15 @@ private:
             if (!fits(0, size_t(mem_stride_[0]) * size_t(h_ - 1) + size_t(w_) * 2 * fmt_->packed_bytes))
                 return nullptr;
             repack_packed422(*fmt_, data(0), w_, h_, mem_stride_[0], f->unpacked);
+            return f;
+        }
+        if (fmt_->layout == CaptureLayout::Packed10) {
+            size_t need = 0;
+            for (int i = 0; i < fmt_->num_planes; i++)
+                need += packed10_source_stride(*fmt_, i, mem_stride_[0]) * size_t(capture_plane_rows(*fmt_, i, h_));
+            if (!fits(0, need))
+                return nullptr;
+            repack_packed10(*fmt_, data(0), w_, h_, mem_stride_[0], f->unpacked);
             return f;
         }
         if (fmt_->num_planes == 1 && fmt_->planes[0].pixel_bytes == 3) {

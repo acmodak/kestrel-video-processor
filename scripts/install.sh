@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Kestrel installer for Debian / Ubuntu (x86-64, Nvidia GPU): builds from source.
+# Kestrel installer for Debian / Ubuntu (x86-64 with an Nvidia GPU, or 64-bit
+# ARM boards such as RK3588, see docs/build.md): builds from source.
 # Most people should install the prebuilt packages instead (docs/install.md);
 # this script is for development and for systems the packages don't cover.
 #
@@ -64,7 +65,9 @@ if [[ "$(printf '%s\n6.338\n' "$PLV" | sort -V | head -1)" != "6.338" ]]; then
 fi
 
 say "Checking the GPU"
-if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+if [[ "$(uname -m)" == aarch64 ]]; then
+    echo "64-bit ARM: using the board's own Vulkan driver (docs/build.md, ARM boards)"
+elif command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
     nvidia-smi -L
 else
     warn "no Nvidia driver found. Install it (e.g. 'sudo ubuntu-drivers install') and reboot."

@@ -297,6 +297,7 @@
    "cuda",
    "vaapi",
    "vulkan",
+   "v4l2request",
    "no"
   ],
   "type": "choice"
