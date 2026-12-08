@@ -31,11 +31,25 @@ struct FlowField {
     bool valid() const { return width > 0 && fwd.size() == size_t(width) * height * 2; }
 };
 
+// The interface every motion backend implements (built in or plugin).
+//
+// Threading: one instance belongs to the engine's flow worker thread. It is
+// created, used and destroyed there, one pair at a time; it never needs locks.
+// It is built for one pair size (the `width`, `height` given to the factory)
+// and replaced when the size or the backend changes.
 class FlowEstimator {
 public:
     virtual ~FlowEstimator() = default;
+    // Short name for logs and status ("cpu-lk", "rife-trt" ...).
     virtual const char *name() const = 0;
+    // Informational only: the engine always passes 3-channel (RGB) images.
+    // An estimator that works on luma converts with to_luma() itself.
     virtual int wanted_channels() const { return 1; }
+    // Motion between `a` (earlier) and `b` (later): same size, the size the
+    // estimator was built for, PQ-encoded RGB. Fills `out` at that size, motion
+    // in pixels of that size. Returning false is not an error for the engine:
+    // the pair shows real frames instead (counted with flow_late: no motion
+    // arrived for it). Must not throw.
     virtual bool estimate(const FlowImage &a, const FlowImage &b, FlowField &out) = 0;
 };
 

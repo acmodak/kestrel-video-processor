@@ -5,7 +5,9 @@
 //           {"cmd": "set_settings", "patch": {...}} | {"cmd": "save"}
 // Response: {"ok": true, ...} or {"ok": false, "error": "..."}
 //
-// The Python service (kestrel-ui) talks to this socket and serves the web UI.
+// The web service (kestrel-ui) talks to this socket and serves the web UI.
+// Each client has its own thread, so the handler must be thread-safe
+// (Engine::handle is).
 #pragma once
 
 #include <nlohmann/json.hpp>

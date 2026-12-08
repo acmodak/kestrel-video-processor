@@ -83,11 +83,12 @@ struct GeometrySettings {
     bool any_correction() const;         // something besides the pattern changes the picture
 };
 
+// Resizing to the output (libplacebo's scalers). Allowed names: settings.cpp.
 struct ScalingSettings {
-    std::string upscaler = "ewa_lanczossharp";
-    std::string downscaler = "mitchell";
-    float antiringing = 0.6f;
-    bool deband = true;
+    std::string upscaler = "ewa_lanczossharp"; // enlarging (e.g. 1080p film on a 4K output)
+    std::string downscaler = "mitchell";       // shrinking (e.g. 4K film on a 1080p output)
+    float antiringing = 0.6f;                  // 0..1: suppresses halos next to sharp edges
+    bool deband = true;                        // smooths banding in gradients
 };
 
 struct InterpSettings {

@@ -416,7 +416,7 @@ void Engine::apply_settings_if_changed()
                                     settings_.interp.ncnn_model_path;
         if (flow_backend_ != backend) {
             flow_backend_ = backend;
-            flow_est_.reset(); // the worker recreates it
+            flow_rebuild_ = true; // the worker rebuilds it before the next pair
         }
     }
     placed_ = false; // recompute placement
@@ -577,22 +577,32 @@ void Engine::flow_worker()
 {
     for (;;) {
         FlowJob job;
+        bool rebuild = false;
         {
             std::unique_lock<std::mutex> lk(flow_m_);
             flow_cv_.wait(lk, [&] { return stop_ || !flow_jobs_.empty(); });
             if (stop_)
-                return;
+                break;
             job = flow_jobs_.front();
             flow_jobs_.pop_front();
-            if (!flow_est_) {
-                InterpSettings is;
-                {
-                    std::lock_guard<std::mutex> sl(settings_m_);
-                    is = pending_.interp;
-                }
-                flow_est_ = make_flow_estimator(is, job.a->width, job.a->height);
-                KLOGI("flow", "motion estimator: %s", flow_est_->name());
+            rebuild = flow_rebuild_;
+            flow_rebuild_ = false;
+        }
+        // Fixed-size estimators (RIFE on TensorRT / ncnn) reject other sizes, so a
+        // new film with another shape, or a new flow_width, needs a new one too.
+        if (!flow_est_ || rebuild || job.a->width != flow_est_w_ || job.a->height != flow_est_h_) {
+            InterpSettings is;
+            {
+                std::lock_guard<std::mutex> sl(settings_m_);
+                is = pending_.interp;
             }
+            // Built without holding flow_m_: loading a model can take seconds and
+            // the ingest lane must keep queueing pairs meanwhile.
+            flow_est_.reset();
+            flow_est_ = make_flow_estimator(is, job.a->width, job.a->height);
+            flow_est_w_ = job.a->width;
+            flow_est_h_ = job.a->height;
+            KLOGI("flow", "motion estimator: %s at %dx%d", flow_est_->name(), flow_est_w_, flow_est_h_);
         }
         auto t0 = clk::now();
         auto field = std::make_shared<FlowField>();
@@ -614,6 +624,8 @@ void Engine::flow_worker()
         flow_ms_ = flow_ms_ == 0 ? ms : flow_ms_ * 0.9 + ms * 0.1;
         flow_cv_.notify_all();
     }
+    // Destroyed on the thread that made it (GPU runtimes such as CUDA prefer it).
+    flow_est_.reset();
 }
 
 // ---- present lane ----------------------------------------------------------------
