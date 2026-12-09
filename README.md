@@ -49,9 +49,11 @@ processed on the GPU and sent straight to the projector or TV.
   per-frame trace, bypass switches, freeze/step, timings). An optional
   password covers the web UI, the REST API and the automation server.
 
-Free software, non-commercial: **GNU GPL v3 or later** (`LICENSE`), with an
-additional permission to link with the DeckLink SDK, CUDA, TensorRT and the
-NVIDIA driver (`LICENSE-EXCEPTION.md`). Contributions: see `CONTRIBUTING.md`.
+Free software: **GNU GPL v3 or later** (`LICENSE`), with an additional
+permission to link with the DeckLink SDK, CUDA, TensorRT and the NVIDIA driver
+(`LICENSE-EXCEPTION.md`). Anyone may use, change and share Kestrel; whoever
+passes it on, changed or not, must pass on its full source under the same
+licence. Contributions: see `CONTRIBUTING.md`.
 
 ![Kestrel web UI](docs/img/ui.png)
 
