@@ -590,6 +590,11 @@
   "min": -2,
   "type": "int"
  },
+ "tonemap.bright_area_limit": {
+  "max": 5.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "tonemap.brightness": {
   "max": 2.0,
   "min": -2.0,
@@ -602,6 +607,7 @@
  },
  "tonemap.curve": {
   "options": [
+   "kestrel",
    "spline",
    "bt2390",
    "bt2446a",
@@ -615,6 +621,11 @@
  },
  "tonemap.enabled": {
   "type": "bool"
+ },
+ "tonemap.knee": {
+  "max": 0.8999999761581421,
+  "min": 0.20000000298023224,
+  "type": "float"
  },
  "tonemap.knee_offset": {
   "max": 2.0,
@@ -656,6 +667,11 @@
   "min": 0.0,
   "type": "float"
  },
+ "tonemap.scene_target": {
+  "max": 100.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "tonemap.scene_window_frames": {
   "max": 240.0,
   "min": 1.0,
@@ -664,6 +680,16 @@
  "tonemap.smoothing_frames": {
   "max": 500.0,
   "min": 1.0,
+  "type": "float"
+ },
+ "tonemap.steepness": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "tonemap.target_speed": {
+  "max": 4.0,
+  "min": 0.05000000074505806,
   "type": "float"
  }
 }

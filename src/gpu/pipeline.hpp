@@ -39,7 +39,8 @@ public:
     pl_color_space output_color() const { return out_color_; }
 
     // The luminance curve in use, sampled at `in_nits` (for the UI). Thread-safe.
-    static std::vector<float> sample_curve(const Settings &s, float target_peak_nits,
+    // scene_target_nits: the tracker's scene target (0 = none).
+    static std::vector<float> sample_curve(const Settings &s, float target_peak_nits, float scene_target_nits,
                                            const std::vector<float> &in_nits);
 
     // Calibration patch: fg inside rect (x, y, w, h fractions), bg elsewhere,

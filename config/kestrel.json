@@ -113,9 +113,11 @@
   },
   "tonemap": {
     "brightness": 0.0,
-    "contrast_recovery": 0.3,
-    "curve": "spline",
+    "bright_area_limit": 1.5,
+    "contrast_recovery": 0.0,
+    "curve": "kestrel",
     "enabled": true,
+    "knee": 0.5,
     "knee_offset": 1.0,
     "lookahead_frames": 8,
     "max_peak_nits": 4000.0,
@@ -124,8 +126,11 @@
     "scene_high": 3.0,
     "scene_low": 1.0,
     "scene_memory_s": 20.0,
+    "scene_target": 50.0,
     "scene_window_frames": 12.0,
-    "smoothing_frames": 60.0
+    "smoothing_frames": 60.0,
+    "steepness": 0.25,
+    "target_speed": 0.5
   },
   "audio": {
     "device": "default",
