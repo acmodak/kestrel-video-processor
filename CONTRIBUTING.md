@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. Kestrel is a non-commercial, community project.
+Thank you for helping. Kestrel is a free, community project.
 
 ## Licence of contributions
 
