@@ -314,6 +314,12 @@ int Engine::tracker_memory_frames() const
     return int(std::lround(std::max(settings_.tonemap.scene_memory_s, 0.0f) * fps));
 }
 
+float Engine::tracker_target_speed() const
+{
+    const double fps = src_info_.fps > 0 ? src_info_.fps : 24.0;
+    return float(std::max(settings_.tonemap.target_speed, 0.0f) / fps);
+}
+
 void Engine::apply_settings_if_changed()
 {
     uint64_t v = settings_version_.load();
@@ -411,6 +417,11 @@ void Engine::apply_settings_if_changed()
     pp.lookahead = t.lookahead_frames;
     pp.brightness_stops = t.brightness;
     pp.memory_frames = tracker_memory_frames();
+    // The scene target only means something to the Kestrel curve.
+    pp.display_peak_nits = settings_.display.peak_nits;
+    pp.target_strength = t.enabled && t.curve == "kestrel" ? t.scene_target : 0.0f;
+    pp.bright_area_limit = t.bright_area_limit;
+    pp.target_speed_stops = tracker_target_speed();
     tracker_.set_params(pp);
 
     BarDetectorParams bp;
@@ -568,9 +579,11 @@ void Engine::analyse(FrameRecord &r)
         mo.bar_right = rec->area.right;
         measure_picture(img, mo, rec->stats);
     }
-    if (tracker_.params().memory_frames != tracker_memory_frames()) { // the source's rate changed
+    if (tracker_.params().memory_frames != tracker_memory_frames() ||
+        tracker_.params().target_speed_stops != tracker_target_speed()) { // the source's rate changed
         PeakTrackerParams tp = tracker_.params();
         tp.memory_frames = tracker_memory_frames();
+        tp.target_speed_stops = tracker_target_speed();
         tracker_.set_params(tp);
     }
     if (auto d = tracker_.push(rec->stats)) {
@@ -927,6 +940,10 @@ bool Engine::present_one()
             if (A->tone && B->tone) {
                 tone.target_peak_nits = A->tone->target_peak_nits +
                                         (B->tone->target_peak_nits - A->tone->target_peak_nits) * step.t;
+                if (A->tone->scene_target_nits > 0 && B->tone->scene_target_nits > 0) // in stops
+                    tone.scene_target_nits =
+                        std::exp2(std::log2(A->tone->scene_target_nits) +
+                                  (std::log2(B->tone->scene_target_nits) - std::log2(A->tone->scene_target_nits)) * step.t);
                 tone.frame_peak_nits = A->tone->frame_peak_nits;
             }
             counters_.synthesized++;
@@ -1558,6 +1575,8 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
               {"cut", d.scene_cut},
               {"shot_return", d.shot_return},
               {"scene_floor", d.scene_floor_nits},
+              {"scene_target", d.scene_target_nits},
+              {"average", d.frame_average_nits},
               {"strength", strength},
               {"ms", {{"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
                       {"frame", times_.frame}, {"flow", times_.flow}}}};
@@ -1622,7 +1641,9 @@ json Engine::status_json()
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},
                   {"avg_pq", last_tone_.avg_pq}, {"scene_cut", last_tone_.scene_cut},
-                  {"shot_return", last_tone_.shot_return}, {"scene_floor_nits", last_tone_.scene_floor_nits}}},
+                  {"shot_return", last_tone_.shot_return}, {"scene_floor_nits", last_tone_.scene_floor_nits},
+                  {"scene_target_nits", last_tone_.scene_target_nits},
+                  {"frame_average_nits", last_tone_.frame_average_nits}}},
         {"aspect", {{"top", last_area_.top}, {"bottom", last_area_.bottom}, {"left", last_area_.left},
                     {"right", last_area_.right},
                     {"ratio", last_area_.aspect(src_info_.height ? float(src_info_.width) / src_info_.height : 1.78f)},
@@ -1701,8 +1722,9 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
     for (int i = 0; i < 64; i++)
         xs.push_back(0.01f * std::pow(1e6f, i / 63.0f));
     float target = tone.target_peak_nits > 0 ? tone.target_peak_nits : 1000.0f;
-    auto ys = Pipeline::sample_curve(s, target, xs);
+    auto ys = Pipeline::sample_curve(s, target, tone.scene_target_nits, xs);
     out["curve"] = {{"in_nits", xs}, {"out_nits", ys}, {"target_peak_nits", target},
+                    {"scene_target_nits", tone.scene_target_nits},
                     {"display_peak_nits", s.display.peak_nits}};
 
     if (img.width <= 0)
@@ -1717,7 +1739,7 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
             std::vector<float> xs(256);
             for (int i = 0; i < 256; i++)
                 xs[i] = nits_from_pq(i / 255.0f);
-            auto ys = Pipeline::sample_curve(s, target, xs);
+            auto ys = Pipeline::sample_curve(s, target, tone.scene_target_nits, xs);
             wp.tone = [ys](float n) {
                 float f = pq_from_nits(n) * 255.0f;
                 int i = std::clamp(int(f), 0, 254);
@@ -1749,7 +1771,7 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
         std::vector<float> xs(N);
         for (int i = 0; i < N; i++)
             xs[i] = nits_from_pq(i / float(N - 1));
-        auto ys = Pipeline::sample_curve(s, target, xs);
+        auto ys = Pipeline::sample_curve(s, target, tone.scene_target_nits, xs);
         const float peak = std::max(s.display.peak_nits, 1.0f);
         auto lerp = [&](const std::vector<float> &t, float pq) {
             float f = std::clamp(pq, 0.0f, 1.0f) * (N - 1);

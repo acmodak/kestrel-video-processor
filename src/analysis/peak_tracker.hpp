@@ -42,6 +42,13 @@ struct PeakTrackerParams {
     int memory_frames = 0;
     float match_distance = 0.04f; // fingerprint distance (PQ) still counted as the same shot
     int fingerprint_frames = 12;  // a shot's fingerprint: mean over its first frames
+    // Scene brightness target (analysis/tone_curve.hpp). strength 0 = off.
+    float display_peak_nits = 100.0f;
+    float target_strength = 0.0f;
+    float bright_area_limit = 1.5f;
+    // Within a scene the target moves at most this many stops per frame (0 = no
+    // limit); at a cut it jumps. Slow, so brightness never visibly pumps.
+    float target_speed_stops = 0.02f;
 };
 
 struct ToneDecision {
@@ -53,6 +60,10 @@ struct ToneDecision {
     float scene_change = 0;      // 0..1 strength of the change detected at this frame
     bool shot_return = false;    // this cut returns to a shot seen shortly before
     float scene_floor_nits = 0;  // peak held for the scene the shot belongs to (0 = none)
+    // Scene brightness target: the curve scales the picture by display / this.
+    // 0 = off; otherwise display peak .. max(display peak, target_peak_nits).
+    float scene_target_nits = 0;
+    float frame_average_nits = 0; // this frame's average as the target measured it
 };
 
 class PeakTracker {
@@ -80,6 +91,8 @@ private:
         float change;   // 0..1 scene-change strength vs. the previous frame
         bool cut;
         Fingerprint fp;
+        float target_log2;  // the scene target this frame asks for (log2 nits)
+        float average_nits;
     };
     static constexpr int kLevelBins = 256;
     struct Shot {
@@ -89,6 +102,8 @@ private:
         std::array<uint16_t, kLevelBins> peaks{}; // frame peaks, PQ histogram
         int frames = 0;
         float level = 0; // the shot's peak (PQ): 90th percentile of its frame peaks
+        double target_sum = 0; // sum of the frames' target (log2 nits)
+        float target_level = 0; // mean target of the shot (log2 nits)
     };
     ToneDecision emit();
     void shot_frame(const Pending &f);
@@ -101,13 +116,15 @@ private:
     bool det_init_ = false;
     float det_avg_ = 0;
     // Emit-side state (what was actually shown).
-    bool init_ = false;
+    bool init_ = false, t_init_ = false;
     float s_peak_ = 0, s_avg_ = 0;
     // Shot memory (emit side).
     std::deque<Shot> shots_; // finished shots, oldest first
     Shot shot_;
     bool in_shot_ = false;
     float floor_pq_ = 0;     // the scene's peak while in a recognised scene
+    float floor_t_ = 0;      // the scene's target (log2 nits) while in a recognised scene; 0 = none
+    float s_target_ = 0;     // smoothed target (log2 nits)
     bool returned_ = false;  // set on the cut frame that returned to a known shot
 };
 

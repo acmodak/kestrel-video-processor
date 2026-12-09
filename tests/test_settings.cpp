@@ -25,7 +25,7 @@ TEST(settings_merge_and_sanitize)
                             {"interp", {{"enabled", true}}}};
     Settings m = merge_settings(s, patch);
     CHECK_NEAR(m.display.peak_nits, 10000, 1e-3); // clamped
-    CHECK(m.tonemap.curve == "spline");           // unknown choice -> default
+    CHECK(m.tonemap.curve == "kestrel");          // unknown choice -> default
     CHECK(m.interp.enabled);
     CHECK(m.aspect.mode == s.aspect.mode);        // untouched fields kept
 }

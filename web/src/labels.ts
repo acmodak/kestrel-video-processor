@@ -2,10 +2,15 @@
 // Names and one-line help for every setting the pages show.
 export const LABELS: Record<string, [string, string?]> = {
   "tonemap.enabled": ["Tone mapping", "Fit HDR to the display's real brightness"],
-  "tonemap.curve": ["Curve shape", "Spline is the general-purpose default"],
+  "tonemap.curve": ["Curve shape", "Kestrel is the default: picture untouched below the knee, highlights rolled off evenly"],
   "tonemap.brightness": ["Brightness", "Stops; positive treats content as dimmer, so the picture gets brighter"],
-  "tonemap.contrast_recovery": ["Contrast recovery", "Restores fine detail lost in compressed highlights"],
-  "tonemap.knee_offset": ["Knee", "Where compression starts (BT.2390 / spline)"],
+  "tonemap.contrast_recovery": ["Contrast recovery", "Sharpens detail in compressed highlights; changes the graded contrast (0 off)"],
+  "tonemap.knee_offset": ["BT.2390 knee", "Where compression starts (BT.2390 / spline curves)"],
+  "tonemap.scene_target": ["Scene brightness", "Bright scenes are shown darker to leave room for their highlights (0 off; Kestrel curve)"],
+  "tonemap.knee": ["Knee", "Share of the display peak below which the picture is untouched (Kestrel curve)"],
+  "tonemap.steepness": ["Steepness", "0 keeps detail up to the brightest highlights; 1 brighter mid-highlights, top pressed (Kestrel curve)"],
+  "tonemap.bright_area_limit": ["Bright area limit", "A large flat bright area, like a sky, counts at most this many times the average (0 off)"],
+  "tonemap.target_speed": ["Brightness speed", "Stops per second scene brightness may change within a scene; cuts change at once"],
   "tonemap.percentile": ["Peak percentile", "Brightest share of pixels ignored when measuring"],
   "tonemap.min_peak_nits": ["Lowest peak", "Never fit a frame as if it were dimmer than this"],
   "tonemap.max_peak_nits": ["Highest peak", "Treat anything brighter as this"],

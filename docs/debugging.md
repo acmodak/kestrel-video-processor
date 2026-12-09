@@ -119,7 +119,7 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | Per-stage time (ms/frame) | `{"cmd":"timings"}` |
 | GPU time per stage (ms): `upload`, `measure` per source frame; `synth`, `render`, `warp` per refresh; `per_refresh` (all of it, spread over the refreshes) against `budget` (one refresh) | `status` → `timings_ms.gpu` |
 | Recent log lines (`seq`, `time`, `level`, `module`, `message`) | `{"cmd":"log","after":0}` |
-| Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
+| Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, scene target (`scene_target`, nits; 0 = off), frame average (`average`), timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
 | Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
 | Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |
 | Switch a stage off | `{"cmd":"bypass","interp":true}` (also `tonemap`, `warp`, `lut`) |

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gpu/pipeline.hpp"
 
+#include "analysis/tone_curve.hpp"
 #include "core/log.hpp"
 #include "io/cube_lut.hpp"
 
@@ -24,8 +25,41 @@ Pipeline::~Pipeline()
     pl_tex_destroy(ctx_.gpu(), &patch_tex_);
 }
 
+// Kestrel's own curve (analysis/tone_curve.hpp) as a libplacebo tone-map
+// function. Its parameters travel in tone constants it does not otherwise
+// use, because libplacebo keys its cached LUT on the constants (a `priv`
+// pointer would not invalidate the cache): exposure = scene gain,
+// linear_knee = knee, spline_contrast = steepness.
+static void kestrel_map(float *lut, const pl_tone_map_params *p)
+{
+    CurveParams cp;
+    cp.display_peak_nits = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, p->output_max);
+    cp.gain = p->constants.exposure;
+    cp.knee = p->constants.linear_knee;
+    cp.steepness = p->constants.spline_contrast;
+    const float peak = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, p->input_max);
+    for (size_t i = 0; i < p->lut_size; i++)
+        lut[i] = tone_curve_pq(lut[i], peak, cp);
+}
+
+static const pl_tone_map_function kestrel_curve = {
+    .name = "kestrel",
+    .description = "Kestrel",
+    .scaling = PL_HDR_PQ,
+    .map = kestrel_map,
+};
+
+static void set_kestrel_constants(pl_tone_map_constants &c, const ToneMapSettings &t, float display_nits,
+                                  float scene_target_nits)
+{
+    c.exposure = scene_target_nits > display_nits ? display_nits / scene_target_nits : 1.0f;
+    c.linear_knee = t.knee;
+    c.spline_contrast = t.steepness;
+}
+
 static const pl_tone_map_function *curve_by_name(const std::string &n)
 {
+    if (n == "kestrel") return &kestrel_curve;
     if (n == "bt2390") return &pl_tone_map_bt2390;
     if (n == "bt2446a") return &pl_tone_map_bt2446a;
     if (n == "st2094_40") return &pl_tone_map_st2094_40;
@@ -115,12 +149,15 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     return pl_render_image(ctx_.renderer(), &src, &dst, &rp);
 }
 
-std::vector<float> Pipeline::sample_curve(const Settings &s, float target, const std::vector<float> &x)
+std::vector<float> Pipeline::sample_curve(const Settings &s, float target, float scene_target,
+                                         const std::vector<float> &x)
 {
     pl_tone_map_params p{};
     p.function = s.tonemap.enabled ? curve_by_name(s.tonemap.curve) : &pl_tone_map_clip;
     p.constants = {PL_TONE_MAP_CONSTANTS};
     p.constants.knee_offset = s.tonemap.knee_offset;
+    if (p.function == &kestrel_curve)
+        set_kestrel_constants(p.constants, s.tonemap, s.display.peak_nits, scene_target);
     p.input_scaling = PL_HDR_NITS;
     p.output_scaling = PL_HDR_NITS;
     p.input_min = 0.0f;
@@ -159,6 +196,8 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
         image.color.hdr.max_luma = d.target_peak_nits;
         image.color.hdr.min_luma = 0.0f;
         cmap.tone_mapping_function = curve_;
+        if (curve_ == &kestrel_curve)
+            set_kestrel_constants(cmap.tone_constants, s_.tonemap, s_.display.peak_nits, d.scene_target_nits);
     } else {
         // SDR (or tone mapping off): scale linearly, white to the display's white.
         image.color.hdr.max_luma = source_is_hdr ? 10000.0f : PL_COLOR_SDR_WHITE;

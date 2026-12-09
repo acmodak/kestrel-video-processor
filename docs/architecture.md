@@ -215,6 +215,40 @@ bar never move the curve. The per-frame trace (the `trace` command) records
 The chosen peak is handed to libplacebo as the frame's HDR metadata; libplacebo
 applies the selected curve, contrast recovery and gamut mapping.
 
+### Kestrel curve and scene brightness
+
+The default curve (`tonemap.curve = "kestrel"`, `src/analysis/tone_curve.cpp`)
+makes two separate decisions:
+
+1. **Scene brightness** (`tonemap.scene_target`, 0 = off). Each frame asks for
+   a target: `display peak + 2 × (strength / 50) × √(display / 100) × average`
+   (nits), where the average is the frame's mean light over the picture. A
+   large flat bright area (a sky) is limited first: histogram bins above
+   100 nits count at most `tonemap.bright_area_limit` × the average height of
+   the lit bins. The target never goes above twice the mean of the pixels above
+   100 nits, so a dark scene with one lamp is not darkened, and never above the
+   content peak (no point making room that is not needed). The curve then
+   scales the picture by display / target: bright scenes are shown darker, with
+   room for their highlights; dark scenes are left at full brightness.
+   In the tracker the target uses the same look-ahead and shot memory as the
+   peak, jumps at cuts and otherwise moves at most `tonemap.target_speed` stops
+   per second.
+2. **Highlight roll-off.** Below the knee (`tonemap.knee` × display peak, after
+   the scaling) the picture is untouched. Above it, the rest of the content
+   range is compressed into the rest of the display range in PQ, starting with
+   slope 1 (no visible corner) and reaching the display peak exactly at the
+   content peak. `tonemap.steepness` blends a log-shaped shoulder (0: keeps a
+   slope up to the peak, so detail inside fire or lightning keeps its
+   gradation) with a power-shaped one (1: brighter just above the knee, the top
+   pressed flat).
+
+libplacebo still does the gamut mapping and the rest of the colour pipeline;
+the curve reaches it as a custom tone-map function whose parameters travel in
+tone constants it does not otherwise use (libplacebo keys its cached curve on
+the constants). The other curves ignore `scene_target`, `knee` and
+`steepness`. Contrast recovery is off by default: it changes the graded
+contrast and is not repeatable on lavapipe (see `docs/debugging.md`).
+
 ## Picture shape
 
 `compute_placement` (`src/geometry/placement.cpp`) splits the job in two: a linear

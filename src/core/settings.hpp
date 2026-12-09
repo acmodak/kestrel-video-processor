@@ -21,7 +21,7 @@ struct DisplaySettings {
 
 struct ToneMapSettings {
     bool enabled = true;
-    std::string curve = "spline";      // spline | bt2390 | bt2446a | st2094_40 | reinhard | mobius | hable | clip
+    std::string curve = "kestrel";     // kestrel (own) | spline | bt2390 | bt2446a | st2094_40 | reinhard | mobius | hable | clip
     float percentile = 99.99f;         // histogram percentile used as the frame peak
     float min_peak_nits = 100.0f;      // never treat a frame as dimmer than this
     float max_peak_nits = 4000.0f;     // cap: brighter specular extremes are clipped (10000: none)
@@ -31,8 +31,14 @@ struct ToneMapSettings {
     float scene_window_frames = 12.0f; // ...from the average of about this many recent frames (~0.5 s at 24p)
     int lookahead_frames = 8;          // frames held back so the curve knows what comes next (~0.33 s rise at 24p)
     float scene_memory_s = 20.0f;      // a cut back to a shot seen this recently keeps the scene's peak (0 off)
-    float contrast_recovery = 0.30f;   // libplacebo contrast recovery (0 off)
-    float knee_offset = 1.0f;          // spline knee (libplacebo tone constant)
+    float contrast_recovery = 0.0f;    // libplacebo contrast recovery (0 off; changes the graded contrast)
+    float knee_offset = 1.0f;          // bt2390 knee (libplacebo tone constant)
+    // Kestrel curve (analysis/tone_curve.hpp); the other curves ignore these.
+    float knee = 0.5f;                 // highlight compression starts at this share of the display peak
+    float steepness = 0.25f;           // 0 shallow (detail kept up to the peak) .. 1 steep
+    float scene_target = 50.0f;        // scene brightness target strength: bright scenes rendered darker (0 off)
+    float bright_area_limit = 1.5f;    // a flat bright area (sky) counts at most this x the average (0 off)
+    float target_speed = 0.5f;         // stops per second the target may move within a scene
     float brightness = 0.0f;           // exposure offset in stops applied to the target peak
 };
 

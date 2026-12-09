@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "analysis/peak_tracker.hpp"
 
+#include "analysis/tone_curve.hpp"
 #include "core/color.hpp"
 
 #include <algorithm>
@@ -19,12 +20,12 @@ static float smoothstep(float e0, float e1, float x)
 void PeakTracker::reset()
 {
     q_.clear();
-    det_init_ = init_ = false;
+    det_init_ = init_ = t_init_ = false;
     det_avg_ = s_peak_ = s_avg_ = 0;
     shots_.clear();
     shot_ = Shot{};
     in_shot_ = returned_ = false;
-    floor_pq_ = 0;
+    floor_pq_ = floor_t_ = s_target_ = 0;
 }
 
 std::optional<ToneDecision> PeakTracker::push(const FrameStats &st)
@@ -39,6 +40,17 @@ std::optional<ToneDecision> PeakTracker::push(const FrameStats &st)
     f.fp.tint_rb = st.tint_rb;
     f.fp.tint_g = st.tint_g;
     f.fp.lit = st.lit_fraction;
+    f.target_log2 = 0;
+    f.average_nits = 0;
+    if (p_.target_strength > 0) {
+        SceneTargetParams tp;
+        tp.display_peak_nits = p_.display_peak_nits;
+        tp.strength = p_.target_strength;
+        tp.bright_area_limit = p_.bright_area_limit;
+        SceneTargetMeasure m = measure_scene_target(st, tp);
+        f.target_log2 = std::log2(std::max(m.target_nits, 1.0f));
+        f.average_nits = m.average_nits;
+    }
 
     // Scene change detection against a fast follower of the average.
     const float a = 1.0f - std::exp(-1.0f / std::max(p_.scene_window_frames, 1.0f));
@@ -90,6 +102,7 @@ void PeakTracker::shot_frame(const Pending &f)
     uint16_t &bin = s.peaks[size_t(std::clamp(int(f.peak_pq * kLevelBins), 0, kLevelBins - 1))];
     if (bin < 65535)
         bin++;
+    s.target_sum += f.target_log2;
     if (s.fp_frames < std::max(p_.fingerprint_frames, 1)) {
         const float w = 1.0f / float(++s.fp_frames);
         for (int i = 0; i < kZones; i++)
@@ -118,6 +131,7 @@ void PeakTracker::shot_cut(const Pending &f)
                 break;
             }
         }
+        shot_.target_level = float(shot_.target_sum / shot_.frames);
         shots_.push_back(shot_);
     }
     while (!shots_.empty() && f.index > shots_.front().last + uint64_t(p_.memory_frames))
@@ -141,7 +155,7 @@ void PeakTracker::shot_cut(const Pending &f)
         fp.lit += w * (q.fp.lit - fp.lit);
     }
 
-    floor_pq_ = 0;
+    floor_pq_ = floor_t_ = 0;
     returned_ = false;
     constexpr float kMinLit = 0.05f; // a near-black picture has no usable fingerprint
     if (fp.lit >= kMinLit) {
@@ -150,10 +164,13 @@ void PeakTracker::shot_cut(const Pending &f)
             const Shot &s = shots_[size_t(i)];
             if (s.fp.lit < kMinLit || distance(fp, s.fp) > p_.match_distance)
                 continue;
-            float lvl = 0;
-            for (size_t j = size_t(i); j < shots_.size(); j++)
+            float lvl = 0, tl = 0;
+            for (size_t j = size_t(i); j < shots_.size(); j++) {
                 lvl = std::max(lvl, shots_[j].level);
+                tl = std::max(tl, shots_[j].target_level);
+            }
             floor_pq_ = lvl;
+            floor_t_ = tl;
             returned_ = true;
             break;
         }
@@ -175,7 +192,7 @@ ToneDecision PeakTracker::emit()
             shot_cut(cur);
         shot_frame(cur);
     } else {
-        floor_pq_ = 0;
+        floor_pq_ = floor_t_ = 0;
         returned_ = false;
     }
     const bool returned = cur.cut && returned_;
@@ -224,6 +241,42 @@ ToneDecision PeakTracker::emit()
     d.scene_change = cur.change;
     d.shot_return = returned;
     d.scene_floor_nits = floor_pq_ > 0 ? nits_from_pq(floor_pq_) : 0.0f;
+
+    // Scene brightness target: same look-ahead idea, but within a scene it
+    // moves at a capped speed in both directions (a brightness change is far
+    // more visible than a highlight change), and jumps only at cuts.
+    if (p_.target_strength > 0) {
+        const float want_t = std::max(cur.target_log2, floor_t_);
+        float ahead = want_t;
+        for (int j = 0; j < L; j++) {
+            const Pending &f = q_[j];
+            if (f.cut)
+                break;
+            if (f.target_log2 > ahead) {
+                float w = 1.0f - float(j + 1) / float(L + 1);
+                ahead = std::max(ahead, want_t + (f.target_log2 - want_t) * w);
+            }
+        }
+        if (!t_init_) {
+            s_target_ = ahead;
+            t_init_ = true;
+        } else {
+            s_target_ += cur.change * (ahead - s_target_);
+            float step = ahead - s_target_;
+            if (p_.target_speed_stops > 0)
+                step = std::clamp(step, -p_.target_speed_stops, p_.target_speed_stops);
+            s_target_ += step;
+        }
+        // Never darker than the content needs: once the scaled peak fits the
+        // display there is nothing left to make room for. Clamped in the state,
+        // so a moving bound is followed at the same capped speed.
+        const float lo = std::log2(std::max(p_.display_peak_nits, 1.0f));
+        const float hi = std::max(lo, std::log2(std::max(d.target_peak_nits, 1.0f)));
+        s_target_ = std::clamp(s_target_, lo, hi);
+        d.scene_target_nits = std::exp2(s_target_);
+        d.frame_average_nits = cur.average_nits;
+    }
+
     return d;
 }
 
