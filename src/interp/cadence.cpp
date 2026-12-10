@@ -121,8 +121,12 @@ bool rate_slips(double src, double out)
     if (kr < 1)
         return false;
     const double off = std::fabs(k - kr) / kr;
-    // Exact multiples (within timestamp rounding) are normal cadence; anything up
-    // to half a percent away is a clock mismatch, not motion worth synthesising.
+    // At 1:1 there is never a frame to make: any drift (rates a hair apart, or
+    // playback following the audio clock) is absorbed by an occasional repeat
+    // or skip. At higher exact multiples (24 -> 120) the in-between frames are
+    // the point; only a near miss is a clock mismatch.
+    if (kr == 1)
+        return off < 0.005;
     return off > 0.0002 && off < 0.005;
 }
 

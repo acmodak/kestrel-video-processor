@@ -171,7 +171,8 @@ TEST(rate_slips_only_for_near_misses)
     CHECK(rate_slips(24.0, 24000.0 / 1001));          // 24.000 film on a 23.976 Hz screen
     CHECK(rate_slips(24000.0 / 1001, 24.0));
     CHECK(rate_slips(24.0, 2 * 24000.0 / 1001));      // near 2:1
-    CHECK(!rate_slips(24000.0 / 1001, 24000.0 / 1001)); // exact
+    CHECK(rate_slips(24000.0 / 1001, 24000.0 / 1001));  // 1:1: nothing to make, even exact
+    CHECK(rate_slips(25.0, 25.0));
     CHECK(!rate_slips(24000.0 / 1001, 120000.0 / 1001)); // exact 5:1
     CHECK(!rate_slips(24000.0 / 1001, 60000.0 / 1001));  // 2.5:1 is real cadence work
     CHECK(!rate_slips(25.0, 24.0));                   // 4 %: interpolation's job

@@ -45,10 +45,11 @@ float ramp_factor(const std::vector<float> &f, int radius);
 // Common frame rates, recognised from an approximate value (23.976 etc.).
 double snap_frame_rate(double fps);
 
-// True when the output rate is a hair off an exact multiple of the source rate
-// (24.000 fps on a 23.976 Hz screen, 0.1 % apart). Bridging that with
-// interpolation would synthesise nearly every frame for no visible gain, so
-// the engine shows real frames instead and lets one repeat or skip now and then.
+// True when interpolation has nothing worth making: the output runs at the
+// source rate (1:1, exact or within half a percent), or a hair off a higher
+// multiple (24.000 fps at 2 x 23.976 Hz). Bridging such drift would synthesise
+// frame after frame for no visible gain, so the engine shows real frames and
+// lets one repeat or skip now and then.
 bool rate_slips(double source_fps, double output_hz);
 
 // Choose the display refresh: an integer multiple of the source rate, as close
