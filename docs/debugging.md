@@ -198,9 +198,21 @@ claude plugin install kestrel-debug@kestrel
 Then start `claude` on the box while a film plays and describe what you see;
 it starts with `kestrel_overview`.
 
-- **Read-only by default.** Commands that change the picture or playback
-  (bypass, freeze, step, pause, seek, unsaved settings, revert, key) work only
-  with `{"allow_control": true}` in `/etc/kestrel/remote-debug.json`.
+- **Read-only by default.** Web UI → Security → **Remote debugging** sets
+  what the tools may do:
+  - **Off**: every tool refuses.
+  - **Read** (default): look only.
+  - **Control**: also the commands that change the picture or playback
+    (bypass, freeze, step, pause, seek, unsaved settings, revert, key). It
+    needs a web UI password, and always ends: after 1 or 4 hours, or when the
+    box restarts; then it's back to Read. Each control command is written to
+    the engine's log (module `remote`, with the box user who ran Claude) and
+    listed on that page.
+
+  An admin can fix the level instead with `/etc/kestrel/remote-debug.json`:
+  `{"access": "off"}`, `"read"` or `"control"` (the older
+  `{"allow_control": true}` still means control). While that file exists the
+  web UI shows the level but can't change it.
 - **Never offered:** saving settings, stopping the engine, projector
   commands, reading `auth.json`, a free shell. Passwords, secrets and tokens
   are blanked in every answer.

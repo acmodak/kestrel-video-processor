@@ -1845,6 +1845,15 @@ json Engine::scopes_json(int pw, const WaveformParams &wfp, int analysis_w, int 
 json Engine::handle(const json &req)
 {
     const std::string cmd = req.value("cmd", "");
+    // A tool acting for someone else (kestrel-debug) says so in "via"; it goes
+    // to the log under "remote", which the web UI lists on its Security page.
+    if (req.contains("via") && req["via"].is_string()) {
+        std::string via = req["via"].get<std::string>().substr(0, 300);
+        for (char &c : via)
+            if (static_cast<unsigned char>(c) < 0x20)
+                c = ' ';
+        KLOGI("remote", "%s", via.c_str());
+    }
     if (cmd == "log") {
         // Recent log lines for the web UI: those after `after` (a seq), newest last.
         const uint64_t after = req.value("after", uint64_t(0));

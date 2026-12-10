@@ -41,6 +41,10 @@
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
     POST /api/seek              {"to": seconds} or {"by": seconds}: jump in the film playing
     POST /api/pause             {"on": true | false}, or {} to toggle
+    GET  /api/remote-debug      what Claude's kestrel-debug tools may do on the box, and
+                                their recent control commands
+    POST /api/remote-debug      {"access": "off"|"read"|"control", "for": "1h"|"4h"|"restart"}
+                                (control needs a password set and an end)
     GET  /api/logs              recent log lines of the engine and of kestrel-ui:
                                 ?engine_after=SEQ&ui_after=SEQ (only newer ones)
                                 -> {"engine": [...], "ui": [...], "engine_last", "ui_last", "level"};
@@ -76,6 +80,7 @@ from .engine_client import EngineClient, EngineError
 from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
 from .profiles import Profiles
+from .remote_debug import RemoteDebug
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (React); see docs/build.md
 mimetypes.add_type("font/woff2", ".woff2")
@@ -133,8 +138,9 @@ def _paths(patch, prefix=""):
 
 class Api:
     def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
-                 daily=None):
+                 daily=None, remote_debug=None):
         self.engine = engine
+        self.remote_debug = remote_debug  # remote_debug.RemoteDebug (or None)
         self.daily = daily  # archive.DailyLogs (or None)
         self.profiles = profiles
         self.luts = luts
@@ -187,6 +193,16 @@ class Api:
         if r.get("engine_error"):
             out.append(f"(engine log not available: {r['engine_error']})")
         return "\n".join(out) + "\n"
+
+    def remote_debug_info(self):
+        out = dict(self.remote_debug.state(), password_set=self.auth.required, commands=[])
+        try:
+            lines = self._engine("log", after=0, max=2000).get("lines", [])
+            out["commands"] = [{"time": e["time"], "message": e["message"]}
+                               for e in lines if e.get("module") == "remote"][-30:][::-1]
+        except (EngineError, ValueError, OSError):
+            pass
+        return out
 
     def _engine(self, cmd, **args):
         r = self.engine.call(cmd, **args)
@@ -321,6 +337,24 @@ class Api:
                 self.luts.delete(parts[1])
                 slog.info("LUT %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "remote-debug" and len(parts) == 1 and self.remote_debug:
+            if method == "GET":
+                return 200, self.remote_debug_info()
+            if method == "POST":
+                b = body if isinstance(body, dict) else {}
+                access, dur = b.get("access"), b.get("for", "")
+                if access == "control" and not self.auth.required:
+                    return 400, {"error": "set a web UI password first: anyone on the network could turn this on"}
+                try:
+                    self.remote_debug.set(access, dur if isinstance(dur, str) else "")
+                except PermissionError as e:
+                    return 409, {"error": str(e)}
+                except ValueError as e:
+                    return 400, {"error": str(e)}
+                ends = {"1h": " for 1 hour", "4h": " for 4 hours", "restart": " until the box restarts"}
+                logs.get("security").info("remote debugging: %s%s", access,
+                                          ends.get(dur, "") if access == "control" else "")
+                return 200, self.remote_debug_info()
         if head == "key" and len(parts) == 2 and method == "POST":
             if parts[1] not in KEYS:
                 return 400, {"error": "unknown key"}
@@ -548,7 +582,7 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
     daily = archive.DailyLogs(state_dir, EngineClient(socket_path))
     threading.Thread(target=daily.run, daemon=True).start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation, auth, daily)
+              room, automation, auth, daily, RemoteDebug(state_dir))
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)
