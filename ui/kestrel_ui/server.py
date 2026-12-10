@@ -39,6 +39,8 @@
     POST /api/room              replace the room configuration (validated)
     POST /api/room/test/<n>     run trigger n now
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
+    POST /api/seek              {"to": seconds} or {"by": seconds}: jump in the film playing
+    POST /api/pause             {"on": true | false}, or {} to toggle
     GET  /api/logs              recent log lines of the engine and of kestrel-ui:
                                 ?engine_after=SEQ&ui_after=SEQ (only newer ones)
                                 -> {"engine": [...], "ui": [...], "engine_last", "ui_last", "level"};
@@ -97,6 +99,22 @@ DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
 log = logs.get("server")
 slog = logs.get("settings")
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
+
+
+SEEK_LIMIT = 7 * 24 * 3600  # seconds; anything longer is a mistake
+
+
+def _seek_args(body):
+    """{"to": s} (from the start) or {"by": s} (from here) -> engine args, or None."""
+    if not isinstance(body, dict) or ("to" in body) == ("by" in body):
+        return None
+    k = "to" if "to" in body else "by"
+    v = body[k]
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) > SEEK_LIMIT:
+        return None
+    if k == "to" and v < 0:
+        return None
+    return {k: float(v)}
 
 
 def _int(query, key):
@@ -308,6 +326,18 @@ class Api:
                 return 400, {"error": "unknown key"}
             self._engine("key", name=parts[1])
             return 200, {"sent": parts[1]}
+        if head == "seek" and len(parts) == 1 and method == "POST":
+            args = _seek_args(body)
+            if args is None:
+                return 400, {"error": "send {\"to\": seconds} or {\"by\": seconds}"}
+            r = self._engine("seek", **args)
+            return 200, {"to": r.get("to")}
+        if head == "pause" and len(parts) == 1 and method == "POST":
+            on = body.get("on") if isinstance(body, dict) else None
+            if on is not None and not isinstance(on, bool):
+                return 400, {"error": "on must be true or false"}
+            r = self._engine("pause", **({} if on is None else {"on": on}))
+            return 200, {"paused": r.get("paused")}
         if head == "room" and self.room:
             if len(parts) == 1 and method == "GET":
                 out = dict(self.room.snapshot(), config=self.room.config(), events=rm.EVENTS)

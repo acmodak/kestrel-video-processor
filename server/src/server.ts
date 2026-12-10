@@ -5,8 +5,8 @@
 // test suite against both servers.
 //
 // Ported so far: sign-in and password, status, scopes, settings, schema, save,
-// revert, layers (without the base), remote keys, projector, debug commands,
-// logs and the log download, and the web UI's files. Still only in the Python
+// revert, layers (without the base), remote keys, seek and pause, projector,
+// debug commands, logs and the log download, and the web UI's files. Still only in the Python
 // server (answered here with 501): base settings, backups, profiles, LUTs, room
 // control and the automation server, daily log files.
 
@@ -28,6 +28,7 @@ const WAVEFORMS = new Set(["max", "luma", "rgb", "parade"]);
 const SCALES = new Set(["source", "display"]);
 const DEBUG_CMDS = new Set(["bypass", "trace", "tap", "freeze", "step"]);
 const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back"]);
+const SEEK_LIMIT = 7 * 24 * 3600; // seconds; anything longer is a mistake
 const NOT_YET = new Set(["base", "backups", "profiles", "luts", "room"]);
 const JSON_LIMIT = 1 << 20;
 const LUT_LIMIT = 64 << 20; // same as luts.py MAX_BYTES
@@ -47,6 +48,16 @@ type Query = URLSearchParams;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** {"to": s} (from the start) or {"by": s} (from here) -> engine args, or null. */
+export function seekArgs(body: unknown): { to: number } | { by: number } | null {
+  if (!isObject(body) || ("to" in body) === ("by" in body)) return null;
+  const k = "to" in body ? "to" : "by";
+  const v = body[k];
+  if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > SEEK_LIMIT) return null;
+  if (k === "to" && v < 0) return null;
+  return k === "to" ? { to: v } : { by: v };
+}
 
 /** A query value as Python's parse_qs gives it: empty values count as missing. */
 function q(query: Query, key: string, dflt: string): string {
@@ -202,6 +213,16 @@ export class Api {
       if (!KEYS.has(parts[1])) return [400, { error: "unknown key" }];
       await this.call("key", { name: parts[1] });
       return [200, { sent: parts[1] }];
+    }
+    if (head === "seek" && n === 1 && method === "POST") {
+      const args = seekArgs(body);
+      if (!args) return [400, { error: 'send {"to": seconds} or {"by": seconds}' }];
+      return [200, { to: (await this.call("seek", args)).to }];
+    }
+    if (head === "pause" && n === 1 && method === "POST") {
+      const on = isObject(body) ? body.on : undefined;
+      if (on !== undefined && on !== null && typeof on !== "boolean") return [400, { error: "on must be true or false" }];
+      return [200, { paused: (await this.call("pause", typeof on === "boolean" ? { on } : {})).paused }];
     }
     if (head === "projector" && method === "POST") {
       const b = isObject(body) ? body : {};
