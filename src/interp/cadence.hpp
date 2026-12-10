@@ -27,6 +27,18 @@ struct CadenceParams {
 CadenceStep plan_step(double time, const std::vector<double> &frame_times,
                       const std::vector<int64_t> &frame_indices, const CadenceParams &p);
 
+// Phase lock. On a display, each refresh's time comes from the playback clock,
+// which has an arbitrary phase against the film's frames: at 23.976 -> 59.94
+// the positions can come out as 0.15, 0.35, ... so no refresh ever shows a real
+// frame. cadence_points(src, out) is how many evenly spaced positions a clean
+// ratio uses per source frame (2x: 2; 2.5x: 5, i.e. 0, 0.2 ... 0.8), 0 when the
+// ratio isn't clean (23.976 -> 60.000: the phase drifts through anyway).
+int cadence_points(double src_fps, double out_hz);
+// Seconds to add to `time` to land on the nearest of those positions, between
+// the frames around it (ft: frame times, sorted). 0 when outside ft.
+double phase_residual(double time, const std::vector<double> &ft, int points);
+
+
 // The same step with another strength: `s` must have been planned at strength 1.
 // Used when the strength depends on the frame pair (motion-adaptive smoothness).
 CadenceStep with_strength(const CadenceStep &s, float strength);

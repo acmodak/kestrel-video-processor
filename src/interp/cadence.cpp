@@ -57,6 +57,32 @@ CadenceStep plan_step(double time, const std::vector<double> &ft,
     return s;
 }
 
+int cadence_points(double src_fps, double out_hz)
+{
+    if (src_fps <= 0 || out_hz <= 0)
+        return 0;
+    const double k = out_hz / src_fps;
+    const double kr = std::round(k), k2 = std::round(2 * k);
+    if (kr >= 1 && std::fabs(k - kr) <= 0.0002 * kr)
+        return int(kr);
+    if (k2 >= 3 && std::fabs(2 * k - k2) <= 0.0002 * k2)
+        return int(k2);
+    return 0;
+}
+
+double phase_residual(double time, const std::vector<double> &ft, int points)
+{
+    if (points <= 0 || ft.size() < 2 || time < ft.front() || time >= ft.back())
+        return 0;
+    auto it = std::upper_bound(ft.begin(), ft.end(), time);
+    const size_t j = size_t(it - ft.begin());
+    const double t0 = ft[j - 1], t1 = ft[j];
+    if (t1 <= t0)
+        return 0;
+    const double u = (time - t0) / (t1 - t0) * points; // in grid steps
+    return (std::round(u) - u) / points * (t1 - t0);
+}
+
 CadenceStep with_strength(const CadenceStep &s, float strength)
 {
     if (!s.synthesize())

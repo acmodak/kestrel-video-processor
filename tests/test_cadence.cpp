@@ -91,6 +91,44 @@ TEST(choose_refresh_any_standard_rate_when_interpolating)
     CHECK(!standard_rate(56) && !standard_rate(64) && !standard_rate(75.5));
 }
 
+TEST(phase_lock_puts_real_frames_on_refreshes)
+{
+    CHECK(cadence_points(24000.0 / 1001, 60000.0 / 1001) == 5);
+    CHECK(cadence_points(24, 120) == 5 && cadence_points(30000.0 / 1001, 60000.0 / 1001) == 2);
+    CHECK(cadence_points(24000.0 / 1001, 60) == 0); // drifts; nothing to lock
+    // 23.976 fps, MKV millisecond timestamps; refreshes at 59.94 Hz starting
+    // 0.15 of a frame late (what kestrel2 showed).
+    const double fps = 24000.0 / 1001, hz = 60000.0 / 1001;
+    std::vector<double> ft;
+    std::vector<int64_t> idx;
+    for (int i = 0; i < 200; i++) {
+        ft.push_back(std::round(i / fps * 1000.0) / 1000.0);
+        idx.push_back(i);
+    }
+    CadenceParams cp;
+    cp.mode = InterpMode::Flow;
+    double off = 0;
+    int real = 0, n = 0;
+    float worst = 0;
+    for (int k = 0; k < 400; k++) {
+        const double t = 1.0 + (0.15 + k * fps / hz) / fps;
+        const double grid = 1.0 / (fps * 5);
+        const double r = phase_residual(t, ft, 5);
+        if (std::fabs(r - off) > 0.25 * grid)
+            off = r;
+        CHECK(std::fabs(off) <= 0.5 * grid + 1e-9);
+        CadenceStep s = plan_step(t + off, ft, idx, cp);
+        n++;
+        if (!s.synthesize())
+            real++;
+        else
+            worst = std::max(worst, std::fabs(s.t * 5 - std::round(s.t * 5)));
+    }
+    CHECK(real == n / 5);  // one refresh in five is a real frame
+    CHECK(worst < 0.1f);   // the others sit on 0.2, 0.4, 0.6, 0.8
+    CHECK(phase_residual(0.5, {}, 5) == 0 && phase_residual(5.0, ft, 0) == 0);
+}
+
 TEST(choose_refresh_without_mode_list)
 {
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, {}), 24000.0 / 1001, 1e-9);

@@ -5,6 +5,14 @@
 For film at 24 → 120 Hz each pair of source frames needs four in-between
 frames (t = 0.2, 0.4, 0.6, 0.8).
 
+On a display, each refresh's time comes from the playback clock (the sound,
+when there is any), whose phase against the film's frames is arbitrary. The
+engine locks it: for a clean ratio (2x, 2.5x, 5x...) it shifts the cadence by a
+constant of at most half a step (at 2.5x a tenth of a frame, ~4 ms, far below
+lip-sync limits) so one refresh in five lands on a real frame, and re-centres
+only if the clocks drift apart. Without it the positions could sit at 0.15,
+0.35 ... 0.95 and no real frame would ever be shown.
+
 1. **Motion estimation, once per pair, at reduced resolution**
    (`interp.flow_width`): forward motion A → B and backward motion B → A.
    Back ends: `cpu` (coarse-to-fine Lucas-Kanade, runs anywhere, the quality
