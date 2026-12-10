@@ -138,7 +138,7 @@ struct CalibrationSettings {
 };
 
 struct InputSettings {
-    std::string source = "testpattern";  // testpattern | file | decklink | v4l2 | idle | patterns
+    std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | patterns
     std::string path;                    // file to play
     int decklink_device = 0;
     std::string v4l2_device = "/dev/video0"; // V4L2 capture device (e.g. the RK3588 HDMI input)

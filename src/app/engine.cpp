@@ -208,8 +208,11 @@ bool Engine::init()
     if (!open_source()) {
         if (out.sink != "display" && out.sink != "window" && out.sink != "null-paced")
             return false;
-        KLOGW("engine", "input not available; starting with the test pattern");
-        settings_.input.source = pending_.input.source = "testpattern";
+        // On a screen, a black idle picture until another input is chosen; the
+        // headless sinks (tests, benchmarks) keep the moving test pattern.
+        const char *fallback = out.sink == "null-paced" ? "testpattern" : "idle";
+        KLOGW("engine", "input not available; starting with %s", fallback);
+        settings_.input.source = pending_.input.source = fallback;
         if (!open_source())
             return false;
     }
@@ -851,6 +854,8 @@ bool Engine::present_one()
     CadenceParams cp;
     cp.mode = interp_mode(settings_.interp);
     cp.strength = settings_.interp.strength;
+    if (rate_slips(fps, out_hz_))
+        cp.mode = InterpMode::Repeat; // a clock mismatch: real frames, an occasional repeat or skip
     CadenceStep step;
     float strength = cp.strength;
     if (cp.mode != InterpMode::Repeat && settings_.interp.adapt_seconds > 0) {
@@ -1035,9 +1040,13 @@ bool Engine::present_one()
     }
 
     // Render and present.
-    auto t_r = clk::now();
+    // `wait` is the time the screen took to hand over a buffer (on a display,
+    // up to a refresh: that is pacing, not work); `render` is the work after it.
+    auto t_w = clk::now();
     pl_frame target{};
     bool ok = sink_->begin(&target);
+    double t_wait = ms_since(t_w);
+    auto t_r = clk::now();
     if (ok && sink_->realtime())
         fit_target_color(target);
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
@@ -1071,6 +1080,7 @@ bool Engine::present_one()
         if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_step_.a)
             counters_.scene_cuts++;
         avg(times_.synth, t_synth);
+        avg(times_.wait, t_wait);
         avg(times_.render, t_render);
         avg(times_.present, t_present);
         avg(times_.frame, ms_since(t_frame));
@@ -1119,6 +1129,9 @@ void Engine::restart_source()
     last_shown_ = -1;
     reopen_ = false;
     if (!open_source()) {
+        // A file that will not open is not tried again until the input changes
+        // (a capture card that is not there yet is retried every 2 s).
+        failed_file_ = settings_.input.source == "file" ? settings_.input.path : std::string();
         KLOGE("engine", "cannot open the new input; waiting for another");
         source_.reset();
         return;
@@ -1463,7 +1476,8 @@ int Engine::run()
         cpu_latency_.hold(source_ && sink_->realtime() ? opt_.cpu_latency_us : -1);
         // A failed input (capture card absent, driver missing) is retried every 2 s.
         const auto now = std::chrono::steady_clock::now();
-        if (reopen_ || (!source_ && settings_.input.source != "idle" && now >= next_open_try_)) {
+        const bool given_up = settings_.input.source == "file" && settings_.input.path == failed_file_;
+        if (reopen_ || (!source_ && settings_.input.source != "idle" && !given_up && now >= next_open_try_)) {
             next_open_try_ = now + std::chrono::seconds(2);
             restart_source();
             ended_ = false;
@@ -1578,7 +1592,7 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
               {"scene_target", d.scene_target_nits},
               {"average", d.frame_average_nits},
               {"strength", strength},
-              {"ms", {{"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
+              {"ms", {{"synth", times_.synth}, {"wait", times_.wait}, {"render", times_.render}, {"present", times_.present},
                       {"frame", times_.frame}, {"flow", times_.flow}}}};
     if (motion) {
         // Share of the motion estimate that failed its check; motion speed in
@@ -1650,7 +1664,7 @@ json Engine::status_json()
                     {"subtitles", last_area_.has_subtitles}}},
         {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
         {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
-                        {"synth", times_.synth}, {"render", times_.render}, {"present", times_.present},
+                        {"synth", times_.synth}, {"wait", times_.wait}, {"render", times_.render}, {"present", times_.present},
                         {"frame", times_.frame}, {"gpu", gpu_timings()}}},
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
                     {"lut", bypass_.lut}}},

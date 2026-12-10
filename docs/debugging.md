@@ -144,7 +144,10 @@ jq -s 'map(.ms.frame) | max' /tmp/trace.jsonl
 - `fallback: "flow-late"` — motion estimation did not finish in time: lower
   `interp.flow_width` or use the TensorRT back end.
 - `fallback: "scene-cut"` — expected: no blending across cuts.
-- `ms.frame` above the refresh period — the present loop is too slow.
+- `ms.frame` above the refresh period — the present loop is too slow. Look
+  at `ms.render` and `ms.synth` (work), not `ms.wait`: on a display, `wait` is
+  the time until the screen hands over the next buffer, so it grows to fill
+  whatever the work leaves of a refresh. A large `wait` is healthy.
 
 When reporting a problem, attach a trace and a few taps from the moment.
 

@@ -105,10 +105,25 @@ double snap_frame_rate(double fps)
 {
     static const double known[] = {24000.0 / 1001, 24, 25, 30000.0 / 1001, 30, 48, 50,
                                    60000.0 / 1001, 60, 100, 120000.0 / 1001, 120, 144};
+    // Tight enough to keep 24.000 and 23.976 apart (they differ by 0.1 %), loose
+    // enough for rates a container rounded (23.98, 29.97).
     for (double k : known)
-        if (std::fabs(fps - k) < 0.0015 * k)
+        if (std::fabs(fps - k) < 0.0003 * k)
             return k;
     return fps;
+}
+
+bool rate_slips(double src, double out)
+{
+    if (src <= 0 || out <= 0)
+        return false;
+    const double k = out / src, kr = std::round(k);
+    if (kr < 1)
+        return false;
+    const double off = std::fabs(k - kr) / kr;
+    // Exact multiples (within timestamp rounding) are normal cadence; anything up
+    // to half a percent away is a clock mismatch, not motion worth synthesising.
+    return off > 0.0002 && off < 0.005;
 }
 
 double choose_refresh(double src, double target, const std::vector<double> &avail)

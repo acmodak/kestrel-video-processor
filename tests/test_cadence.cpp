@@ -155,3 +155,25 @@ TEST(ramp_factor_starts_before_and_ends_after)
     CHECK_NEAR(ramp_factor({-1, -1, -1, 0.2f, -1, -1, -1}, 3), 0.2, 1e-6);
     CHECK_NEAR(ramp_factor({-1, -1, -1, -1, -1, -1, -1}, 3), 0.0, 1e-6);
 }
+
+TEST(snap_keeps_24_000_and_23_976_apart)
+{
+    // They differ by 0.1 %: a 24.000 fps film must not be treated as 23.976.
+    CHECK_NEAR(snap_frame_rate(24.0), 24.0, 1e-9);
+    CHECK_NEAR(snap_frame_rate(24000.0 / 1001), 24000.0 / 1001, 1e-9);
+    CHECK_NEAR(snap_frame_rate(23.98), 24000.0 / 1001, 1e-9); // a container's rounding
+    CHECK_NEAR(snap_frame_rate(29.97), 30000.0 / 1001, 1e-9);
+    CHECK_NEAR(snap_frame_rate(30.0), 30.0, 1e-9);
+}
+
+TEST(rate_slips_only_for_near_misses)
+{
+    CHECK(rate_slips(24.0, 24000.0 / 1001));          // 24.000 film on a 23.976 Hz screen
+    CHECK(rate_slips(24000.0 / 1001, 24.0));
+    CHECK(rate_slips(24.0, 2 * 24000.0 / 1001));      // near 2:1
+    CHECK(!rate_slips(24000.0 / 1001, 24000.0 / 1001)); // exact
+    CHECK(!rate_slips(24000.0 / 1001, 120000.0 / 1001)); // exact 5:1
+    CHECK(!rate_slips(24000.0 / 1001, 60000.0 / 1001));  // 2.5:1 is real cadence work
+    CHECK(!rate_slips(25.0, 24.0));                   // 4 %: interpolation's job
+    CHECK(!rate_slips(0, 60));
+}

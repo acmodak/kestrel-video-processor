@@ -17,6 +17,7 @@
 #include "io/v4l2_format.hpp"
 
 extern "C" {
+#include <iterator>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
@@ -193,8 +194,10 @@ public:
 
     bool open() override
     {
-        if (avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr) < 0) {
-            KLOGE("ffmpeg", "cannot open %s", path_.c_str());
+        if (int err = avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr); err < 0) {
+            char why[AV_ERROR_MAX_STRING_SIZE] = {};
+            av_strerror(err, why, sizeof why);
+            KLOGE("ffmpeg", "cannot open %s: %s", path_.c_str(), why);
             return false;
         }
         if (avformat_find_stream_info(fmt_, nullptr) < 0)
@@ -238,15 +241,30 @@ public:
             }
             if (aidx_ >= 0 && !bitstream_ && open_codec(aidx_, &actx_)) {
                 sink_ = make_alsa_sink(audio_.device);
-                int ch = std::min(actx_->ch_layout.nb_channels, 8);
-                if (sink_->open(actx_->sample_rate, ch)) {
+                // Not every screen takes surround PCM (a monitor usually takes
+                // stereo only): try the film's layout, then a stereo downmix,
+                // then stereo at 48 kHz. The resampler does the downmix and the
+                // rate change.
+                const int src_ch = std::min(actx_->ch_layout.nb_channels, 8);
+                const int src_rate = actx_->sample_rate;
+                const std::pair<int, int> tries[] = {{src_rate, src_ch}, {src_rate, 2}, {48000, 2}};
+                for (size_t i = 0; i < std::size(tries) && !info_.has_audio; i++) {
+                    const auto [rate, ch] = tries[i];
+                    if (i > 0 && rate == tries[i - 1].first && ch == tries[i - 1].second)
+                        continue;
+                    if (!sink_->open(rate, ch))
+                        continue;
                     AVChannelLayout out_layout;
                     av_channel_layout_default(&out_layout, ch);
-                    if (swr_alloc_set_opts2(&swr_, &out_layout, AV_SAMPLE_FMT_S32, actx_->sample_rate,
-                                            &actx_->ch_layout, actx_->sample_fmt, actx_->sample_rate,
-                                            0, nullptr) >= 0 && swr_init(swr_) >= 0) {
+                    swr_free(&swr_);
+                    if (swr_alloc_set_opts2(&swr_, &out_layout, AV_SAMPLE_FMT_S32, rate, &actx_->ch_layout,
+                                            actx_->sample_fmt, src_rate, 0, nullptr) >= 0 &&
+                        swr_init(swr_) >= 0) {
                         out_channels_ = ch;
                         info_.has_audio = true;
+                        if (ch != src_ch || rate != src_rate)
+                            KLOGI("ffmpeg", "audio: %d ch %d Hz sent as %d ch %d Hz (what the device takes)",
+                                  src_ch, src_rate, ch, rate);
                     }
                 }
                 if (!info_.has_audio)
