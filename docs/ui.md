@@ -821,6 +821,7 @@ For finding out where something goes wrong. More in `docs/debugging.md`.
 
 | Section | What it does |
 |---|---|
+| **Load** | Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. The header shows a short version (CPU, GPU, temperature) on every page, coloured by the worst of these. |
 | **Bypass a stage** | Switch off tone mapping, interpolation, geometry / NLS or the 3D LUT without losing their settings. Turn the switch off to bring the stage back. Bypasses are not saved. |
 | **Freeze & step** | Freeze holds the current frame on the screen; Step advances one frame while frozen. |
 | **Frame trace** | Writes one line of JSON per output frame (which source frames, interpolation position, whether motion was used, peak, fitted peak, stage timings) to the path on the box. Stop ends it. |
@@ -948,6 +949,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/auth/password` | `{"current": "...", "new": "..."}`; an empty `new` removes the password. Signs out everyone else |
 | `POST /api/seek` | `{"to": seconds}` jumps to that point of the film playing; `{"by": seconds}` jumps from where it is (negative goes back). Returns `{"to": seconds}` |
 | `POST /api/pause` | `{"on": true}` pauses, `{"on": false}` plays, `{}` toggles. Returns `{"paused": bool}` |
+| `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, slowed}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |
 | `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |

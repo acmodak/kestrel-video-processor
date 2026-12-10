@@ -428,6 +428,16 @@
       setPaused(body && typeof body.on === "boolean" ? body.on : pausedAt == null);
       return { paused: pausedAt != null };
     }
+    if (head === "load") {
+      // A GTX 1070 box playing 4K with motion, wobbling a little.
+      const w = (a, b) => a + Math.random() * (b - a);
+      return { time: Date.now() / 1000, cpus: 8, cpu: w(28, 36), memory: { used_mb: w(3900, 4000), total_mb: 15900 },
+               engine: { cpu: w(140, 170), rss_mb: w(2100, 2200),
+                         threads: [{ name: "kestrel-present", cpu: w(80, 95) }, { name: "kestrel flow", cpu: w(20, 30) },
+                                   { name: "av:hevc:df1", cpu: w(10, 14) }] },
+               gpu: { name: "NVIDIA GeForce GTX 1070", busy: w(70, 85), decoder: w(30, 40), mem_used_mb: w(5000, 5200),
+                      mem_total_mb: 8192, temp_c: w(63, 66), clock_mhz: w(1580, 1620), clock_max_mhz: 1911, power_w: w(110, 130) } };
+    }
     if (head === "remote-debug") {
       if (method === "POST") {
         if (!body || !["off", "read", "control"].includes(body.access)) throw new Error("access must be off, read or control");
