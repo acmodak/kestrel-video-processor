@@ -811,6 +811,7 @@ bool Engine::present_one()
         double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
         clock_.reset(mode, f->pts, now(), out_hz_, latency);
         refresh_.reset();
+        phase_off_ = 0;
         KLOGI("engine", "clock: %s", clock_name(mode));
     }
 
@@ -874,6 +875,20 @@ bool Engine::present_one()
     cp.strength = settings_.interp.strength;
     if (rate_slips(fps, out_hz_))
         cp.mode = InterpMode::Repeat; // a clock mismatch: real frames, an occasional repeat or skip
+    // Phase lock (real time): shift the cadence by a constant at most half a
+    // grid step (2.5x: a tenth of a frame, ~4 ms) so real frames land on
+    // refreshes. Re-centred only when it wanders off by a quarter step (clock
+    // drift), so the offset stays steady instead of flipping between points.
+    double t_plan = t;
+    if (realtime && !frozen_ && cp.mode != InterpMode::Repeat && clock_.mode() != ClockMode::Virtual) {
+        if (const int pts_per = cadence_points(fps, out_hz_); pts_per > 1) {
+            const double grid = 1.0 / (fps * pts_per);
+            const double r = phase_residual(t, times, pts_per);
+            if (std::fabs(r - phase_off_) > 0.25 * grid)
+                phase_off_ = r;
+            t_plan = t + phase_off_;
+        }
+    }
     CadenceStep step;
     float strength = cp.strength;
     if (cp.mode != InterpMode::Repeat && settings_.interp.adapt_seconds > 0) {
@@ -881,7 +896,7 @@ bool Engine::present_one()
         // the step toward the real frame as much as that pair's motion asks.
         CadenceParams full = cp;
         full.strength = 1.0f;
-        step = plan_step(t, times, idx, full);
+        step = plan_step(t_plan, times, idx, full);
         if (step.synthesize()) {
             if (!realtime) {
                 // Offline runs must not depend on timing: wait for the motion of
@@ -893,7 +908,7 @@ bool Engine::present_one()
             step = with_strength(step, strength);
         }
     } else {
-        step = plan_step(t, times, idx, cp);
+        step = plan_step(t_plan, times, idx, cp);
     }
     FrameRecord *A = find(step.a), *B = find(step.b);
     if (!A)
@@ -1069,11 +1084,8 @@ bool Engine::present_one()
         fit_target_color(target);
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
     double t_render = ms_since(t_r);
-    if (ok && tap_pending_ && tap_stage_ == "final") {
-        if (target.planes[0].texture->params.host_readable || target.planes[0].texture->params.sampleable)
-            do_tap("final", target.planes[0].texture, target.planes[0].texture->params.w,
-                   target.planes[0].texture->params.h);
-    }
+    if (ok && tap_pending_ && tap_stage_ == "final")
+        tap_final(target);
     auto t_p = clk::now();
     ok = ok && sink_->present();
     double t_present = ms_since(t_p);
@@ -1399,11 +1411,8 @@ bool Engine::generator_step()
     if (ok && realtime)
         fit_target_color(target);
     ok = ok && pipeline_->render_patch(target, p.fg, p.bg, p.rect, settings_.calibration.lut_on_patterns);
-    if (ok && tap_pending_ && tap_stage_ == "final") {
-        if (target.planes[0].texture->params.host_readable || target.planes[0].texture->params.sampleable)
-            do_tap("final", target.planes[0].texture, target.planes[0].texture->params.w,
-                   target.planes[0].texture->params.h);
-    }
+    if (ok && tap_pending_ && tap_stage_ == "final")
+        tap_final(target);
     ok = ok && sink_->present();
     if (!ok)
         counters_.render_errors++;
@@ -1594,6 +1603,42 @@ bool Engine::save_tex(const std::string &path, pl_tex tex, int w, int h)
         pl_tex_destroy(ctx_->gpu(), &rb);
     }
     return ok;
+}
+
+// The picture as sent to the output. A display's swapchain images usually
+// can't be sampled: copy (blit) into one that can. If even that isn't
+// possible, say so rather than leave the request hanging.
+void Engine::tap_final(const pl_frame &target)
+{
+    pl_tex tex = target.planes[0].texture;
+    pl_gpu gpu = ctx_->gpu();
+    const int w = tex->params.w, h = tex->params.h;
+    if (tex->params.sampleable) {
+        do_tap("final", tex, w, h);
+        return;
+    }
+    pl_tex copy = nullptr;
+    if (tex->params.blit_src) {
+        pl_tex_params tp{};
+        tp.w = w;
+        tp.h = h;
+        tp.format = tex->params.format;
+        tp.sampleable = true;
+        tp.blit_dst = true;
+        copy = pl_tex_create(gpu, &tp);
+    }
+    if (copy) {
+        pl_tex_blit_params bp{};
+        bp.src = tex;
+        bp.dst = copy;
+        pl_tex_blit(gpu, &bp);
+        do_tap("final", copy, w, h);
+        pl_tex_destroy(gpu, &copy);
+        return;
+    }
+    KLOGW("debug", "tap final: the %s output's picture can't be read back here; tap synth or working instead",
+          sink_->name());
+    tap_pending_ = false;
 }
 
 void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
