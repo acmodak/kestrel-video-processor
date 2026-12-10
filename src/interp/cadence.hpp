@@ -54,6 +54,8 @@ bool rate_slips(double source_fps, double output_hz);
 
 // Choose the display refresh: an integer multiple of the source rate, as close
 // as possible to `target_hz` (or to 60 when 0), from the modes the display offers.
+// With a target (interpolating), half-step multiples from 2.5x count too
+// (23.976 -> 59.94), so a 60 Hz link still gets in-between frames.
 double choose_refresh(double source_fps, double target_hz, const std::vector<double> &available);
 
 // The ideal sequence of steps for a constant source rate and refresh, for tests
