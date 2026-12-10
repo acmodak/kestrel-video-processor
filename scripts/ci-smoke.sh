@@ -331,7 +331,9 @@ if [[ -f "$BUILD/libkestrel-fake-flow.so" ]]; then
     fi
     # With RIFE-style midpoint motion and an occlusion mask (mask.model): the
     # engine's masked synthesis must match a NumPy copy of the same maths.
-    if KESTREL_PLUGIN_DIR="$WORK/plugins" run plugin_mask -i "file:$CLIP" -o null -n 40 \
+    if ! python3 -c "import numpy" 2>/dev/null; then
+        echo "occlusion mask check skipped (no NumPy: apt install python3-numpy)"
+    elif KESTREL_PLUGIN_DIR="$WORK/plugins" run plugin_mask -i "file:$CLIP" -o null -n 40 \
             --tap "synthset:$WORK/mask_ss@21" \
             -s "{$BASE,\"interp\":{\"enabled\":true,\"target_hz\":120,\"flow_backend\":\"tensorrt\",\"model_path\":\"mask.model\"}}" >/dev/null; then
         if python3 "$ROOT/tests/tools/check_mask_synth.py" "$WORK/mask_ss" > "$WORK/mask_ss.txt" 2>&1; then
@@ -367,7 +369,9 @@ PY
     fi
     # RIFE's occlusion mask (out1) comes through: logged, and the engine's
     # masked synthesis matches the NumPy copy. An old export without it is explained.
-    if run ncnn_mask -i "file:$CLIP" -o null -n 40 --tap "synthset:$WORK/ncnn_ss@21" \
+    if ! python3 -c "import numpy" 2>/dev/null; then
+        echo "ncnn occlusion mask check skipped (no NumPy: apt install python3-numpy)"
+    elif run ncnn_mask -i "file:$CLIP" -o null -n 40 --tap "synthset:$WORK/ncnn_ss@21" \
             -s "{$BASE,\"interp\":{\"enabled\":true,\"target_hz\":120,\"flow_backend\":\"ncnn\",\"ncnn_model_path\":\"$WORK/const.ncnn.param\"}}" >/dev/null; then
         if grep -q "with its occlusion mask" "$WORK/ncnn_mask.log" \
                 && python3 "$ROOT/tests/tools/check_mask_synth.py" "$WORK/ncnn_ss" > "$WORK/ncnn_ss.txt" 2>&1; then
