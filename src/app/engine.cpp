@@ -673,6 +673,18 @@ void Engine::flow_worker()
             flow_cv_.wait(lk, [&] { return stop_ || !flow_jobs_.empty(); });
             if (stop_)
                 break;
+            // Behind? Drop pairs the picture has already passed (real time only).
+            const int64_t from = flow_needed_from_.load();
+            int skipped = 0;
+            while (from >= 0 && flow_jobs_.size() > 1 && flow_jobs_.front().index < from) {
+                flow_jobs_.pop_front();
+                flow_pending_--;
+                skipped++;
+            }
+            if (skipped) {
+                flow_skipped_ += skipped;
+                KLOGD("flow", "skipped %d pair(s) already shown", skipped);
+            }
             job = flow_jobs_.front();
             flow_jobs_.pop_front();
             rebuild = flow_rebuild_;
@@ -1112,6 +1124,8 @@ bool Engine::present_one()
         last_shown_ = nearest->index;
     else
         last_shown_ = A->index;
+    if (realtime)
+        flow_needed_from_ = step.a;
 
     {
         std::lock_guard<std::mutex> lk(status_m_);
@@ -1735,7 +1749,7 @@ json Engine::status_json()
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
                       {"flow_failed", counters_.flow_failed}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
-                      {"render_errors", counters_.render_errors}}},
+                      {"render_errors", counters_.render_errors}, {"flow_skipped", flow_skipped_.load()}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},
                   {"avg_pq", last_tone_.avg_pq}, {"scene_cut", last_tone_.scene_cut},
