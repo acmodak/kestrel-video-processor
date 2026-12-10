@@ -143,6 +143,33 @@ export const labelOf = (path: string): [string, string | undefined] => {
   return l ? [l[0], l[1]] : [path.split(".").pop()!.replace(/_/g, " "), undefined];
 };
 
+// Rates offered as a list of standard display rates instead of a slider. The
+// engine picks the best mode the display really has (59.94 for 23.976 films,
+// and so on); 0 means automatic.
+const STANDARD_HZ = [24, 25, 30, 48, 50, 59.94, 60, 72, 90, 100, 119.88, 120, 144, 240];
+const RATE_PATHS: Record<string, string> = {
+  "interp.target_hz": "Whole multiples of the source only",
+  "display.refresh_hz": "From the source",
+};
+
+function RateSelect({ path, name, value }: { path: string; name: string; value: number }) {
+  const { change } = useStore();
+  const raw = +(value ?? 0);
+  // The engine keeps a float: 59.94 comes back as 59.939998...
+  const std = STANDARD_HZ.find((h) => Math.abs(h - raw) < 0.005);
+  const v = raw === 0 ? 0 : std ?? Math.round(raw * 1000) / 1000;
+  const known = v === 0 || std !== undefined;
+  return (
+    <select aria-label={name} value={String(v)} onChange={(e) => change(path, +e.target.value)}>
+      <option value="0">{RATE_PATHS[path]}</option>
+      {STANDARD_HZ.map((h) => (
+        <option key={h} value={String(h)}>{h} Hz</option>
+      ))}
+      {!known && <option value={String(v)}>{v} Hz (not a standard rate)</option>}
+    </select>
+  );
+}
+
 // One setting, drawn from the engine's schema (type, range, choices).
 export function Control({ path }: { path: string }) {
   const { schema, settings, change } = useStore();
@@ -150,7 +177,8 @@ export function Control({ path }: { path: string }) {
   const v = get(settings, path);
   const [name, help] = labelOf(path);
   let ctl: ReactNode = "–";
-  if (sc?.type === "bool") ctl = <Switch checked={!!v} label={name} onChange={(c) => change(path, c)} />;
+  if (path in RATE_PATHS && sc) ctl = <RateSelect path={path} name={name} value={v} />;
+  else if (sc?.type === "bool") ctl = <Switch checked={!!v} label={name} onChange={(c) => change(path, c)} />;
   else if (sc?.type === "choice")
     ctl = (
       <select aria-label={name} value={v} onChange={(e) => change(path, e.target.value)}>
