@@ -37,6 +37,10 @@ int cadence_points(double src_fps, double out_hz);
 // Seconds to add to `time` to land on the nearest of those positions, between
 // the frames around it (ft: frame times, sorted). 0 when outside ft.
 double phase_residual(double time, const std::vector<double> &ft, int points);
+// The phase lock's offset after one more refresh: follows the residual
+// smoothly (a tenth of the way each refresh, ~0.2 s at 60 Hz), across the
+// wrap between two grid points, and stays within half a grid step.
+double track_phase(double offset, double residual, double grid);
 
 
 // The same step with another strength: `s` must have been planned at strength 1.

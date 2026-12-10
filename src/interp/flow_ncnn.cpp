@@ -81,13 +81,14 @@ public:
         }
         // A trial run: the model is exported for one size (its warp grids are
         // fixed), so a model for another size shows up here and not mid-film.
-        ncnn::Mat probe;
-        if (!run_padded(nullptr, nullptr, probe) || probe.w != pw_ || probe.h != ph_ || probe.c != 4) {
+        ncnn::Mat probe, probe_mask;
+        if (!run_padded(nullptr, nullptr, probe, probe_mask) || probe.w != pw_ || probe.h != ph_ || probe.c != 4) {
             KLOGE("ncnn", "%s does not fit motion at %dx%d (export it with --width %d --height %d)",
                   param.c_str(), w, h, w, h);
             return false;
         }
-        KLOGI("ncnn", "RIFE %s ready at %dx%d on %s", param.c_str(), w, h, device_.c_str());
+        KLOGI("ncnn", "RIFE %s ready at %dx%d on %s (%s)", param.c_str(), w, h, device_.c_str(),
+              has_mask_ ? "with its occlusion mask" : "no mask output: occlusions will show double images");
         return true;
     }
 
@@ -99,25 +100,42 @@ public:
         if (a.width != w_ || a.height != h_ || a.channels != 3 || b.width != w_ || b.height != h_ ||
             b.channels != 3)
             return false;
-        ncnn::Mat flow;
-        if (!run_padded(&a, &b, flow) || flow.w != pw_ || flow.h != ph_ || flow.c != 4)
+        ncnn::Mat flow, mask;
+        if (!run_padded(&a, &b, flow, mask) || flow.w != pw_ || flow.h != ph_ || flow.c != 4)
             return false;
+        const bool with_mask = mask.w == pw_ && mask.h == ph_ && mask.c == 1;
         const size_t px = size_t(w_) * h_;
         out.width = w_;
         out.height = h_;
         out.fwd.resize(px * 2);
         out.bwd.resize(px * 2);
+        out.mid0.resize(with_mask ? px * 2 : 0);
+        out.mid1.resize(with_mask ? px * 2 : 0);
+        out.mask.resize(with_mask ? px : 0);
         for (int y = 0; y < h_; y++) {
             const float *f0x = flow.channel(0).row(y), *f0y = flow.channel(1).row(y);
             const float *f1x = flow.channel(2).row(y), *f1y = flow.channel(3).row(y);
+            const float *m = with_mask ? mask.channel(0).row(y) : nullptr;
             for (int x = 0; x < w_; x++) {
-                const size_t i = (size_t(y) * w_ + x) * 2;
+                const size_t p1 = size_t(y) * w_ + x, i = p1 * 2;
                 const float vx = f1x[x] - f0x[x], vy = f1y[x] - f0y[x];
                 out.fwd[i] = vx;
                 out.fwd[i + 1] = vy;
                 out.bwd[i] = -vx;
                 out.bwd[i + 1] = -vy;
+                if (m) {
+                    out.mid0[i] = f0x[x];
+                    out.mid0[i + 1] = f0y[x];
+                    out.mid1[i] = f1x[x];
+                    out.mid1[i + 1] = f1y[x];
+                    out.mask[p1] = std::clamp(m[x], 0.0f, 1.0f);
+                }
             }
+        }
+        if (!with_mask && !warned_mask_) {
+            warned_mask_ = true;
+            KLOGW("ncnn", "this RIFE model has no mask output (out1): occlusions will show double images; "
+                          "export it again with tools/export_rife_ncnn.py");
         }
         return true;
     }
@@ -139,15 +157,22 @@ private:
         }
     }
 
-    bool run_padded(const FlowImage *a, const FlowImage *b, ncnn::Mat &flow)
+    bool run_padded(const FlowImage *a, const FlowImage *b, ncnn::Mat &flow, ncnn::Mat &mask)
     {
         fill(a, in0_);
         fill(b, in1_);
         ncnn::Extractor ex = net_.create_extractor();
         if (ex.input("in0", in0_) != 0 || ex.input("in1", in1_) != 0)
             return false;
-        return ex.extract("out0", flow) == 0;
+        if (ex.extract("out0", flow) != 0)
+            return false;
+        if (has_mask_ && ex.extract("out1", mask) != 0) {
+            has_mask_ = false; // older export: flow only
+            mask.release();
+        }
+        return true;
     }
+    bool has_mask_ = true, warned_mask_ = false;
 
     ncnn::Net net_;
     ncnn::Mat in0_, in1_;

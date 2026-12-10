@@ -539,7 +539,8 @@ Motion interpolation makes in-between frames so 24 fps films move smoothly at
 | Motion estimator | cpu, tensorrt, nvof | cpu | **cpu**: works on any machine, lowest quality. **tensorrt**: RIFE on the GPU, the quality target (needs a model, see `docs/build.md`). **nvof**: not built yet; falls back to cpu. |
 | Model / engine file | path | (empty) | ONNX model or TensorRT engine for the tensorrt estimator. |
 | Estimation width | 128 to 3840 px | 480 | Motion is measured on a copy of the picture this wide. Wider is more accurate and slower. |
-| Confidence | 0 to 1 | 0.5 | Where the forward and backward motion disagree by more than this allows, those pixels fall back to the nearest real frame (fewer artefacts, a little less smoothness). |
+| Occlusion mask | on / off | on | With RIFE (ncnn): each made pixel is taken from the frame where it is visible, using RIFE's own occlusion mask and its motion from the in-between picture, instead of a mix of both frames, which shows as a double image around anything being covered or uncovered (a person walking behind a car). Off: the older blend, for comparison. No effect with the CPU estimator or a model exported without the mask (the log says so). |
+| Confidence | 0 to 1 | 0.5 | Where the forward and backward motion disagree by more than this allows, those pixels fall back to the nearest real frame (fewer artefacts, a little less smoothness). CPU estimator only: RIFE's forward and backward motion are the same field, so the check can't see occlusions there; the occlusion mask does that job. |
 | Scene cut | 0.5 to 50 % PQ | 6 | Never make in-between frames across a jump this large in average light. |
 
 If Late in the live strip climbs, motion estimation is too slow for the frame

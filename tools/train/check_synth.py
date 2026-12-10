@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kestrel_synth import read_pfm, synthesize  # noqa: E402
+from kestrel_synth import read_pfm, synthesize, synthesize_mid  # noqa: E402
 
 
 def main():
@@ -26,7 +26,12 @@ def main():
     A, B, out = (read_pfm(f"{a.base}.{n}.pfm") for n in ("a", "b", "out"))
     fwd, bwd = (read_pfm(f"{a.base}.{n}.pfm")[:, :2] for n in ("fwd", "bwd"))
     mode = "bilinear" if meta.get("flow_linear", True) else "nearest"
-    ours = synthesize(A, B, fwd, bwd, meta["t"], meta["confidence"], flow_mode=mode, still=meta.get("still", 0.0))
+    if meta.get("mid"):  # RIFE's midpoint motion and occlusion mask
+        mid0, mid1 = (read_pfm(f"{a.base}.{n}.pfm")[:, :2] for n in ("mid0", "mid1"))
+        mask = read_pfm(f"{a.base}.mask.pfm")[:, :1]
+        ours = synthesize_mid(A, B, mid0, mid1, mask, meta["t"], flow_mode=mode, still=meta.get("still", 0.0))
+    else:
+        ours = synthesize(A, B, fwd, bwd, meta["t"], meta["confidence"], flow_mode=mode, still=meta.get("still", 0.0))
     d = (ours - out).abs()
     mean, p99, mx = d.mean().item(), d.flatten().quantile(0.99).item(), d.max().item()
     # How different the engine's frame is from simply showing the nearer frame:

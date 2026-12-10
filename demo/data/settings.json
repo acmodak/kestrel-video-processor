@@ -119,6 +119,7 @@
   "mode": "flow",
   "model_path": "",
   "ncnn_model_path": "",
+  "occlusion_mask": true,
   "scene_cut": 6.0,
   "still_px": 0.5,
   "strength": 1.0,

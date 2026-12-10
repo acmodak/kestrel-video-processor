@@ -25,6 +25,16 @@ only if the clocks drift apart. Without it the positions could sit at 0.15,
    both are sampled, and they are blended by time and by a forward/backward
    consistency check. Where neither side is trustworthy (occlusions, text,
    thin patterns), the nearer real frame is shown instead.
+   With RIFE (ncnn) the synthesis follows RIFE's own model instead: its motion
+   from the in-between picture back to A and on to B, scaled to the output's
+   time, and its **occlusion mask**, which says per pixel which of the two
+   frames the in-between picture should come from. Where something is being
+   covered or uncovered (a person walking behind a car) the pixel comes from
+   the frame where it is visible, not a mix of both: a mix shows as a faint
+   double image. RIFE's backward motion is just the forward one reversed, so
+   the consistency check above can't see occlusions there; the mask does
+   (`interp.occlusion_mask`, on by default; off gives the older blend for
+   comparison).
 3. **Never across a cut:** the look-ahead knows where scene cuts are.
 
 `interp.strength` below 1 keeps some of the film's cadence; `interp.confidence`

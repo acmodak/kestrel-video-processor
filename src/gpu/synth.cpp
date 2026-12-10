@@ -21,6 +21,15 @@ bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out)
     out.height = f.height;
     bool ok = tex_upload(gpu, out.fwd, f.fwd.data());
     ok = ok && tex_upload(gpu, out.bwd, f.bwd.data());
+    out.has_mid = false;
+    if (ok && f.has_mid() && mk(&out.mid0) && mk(&out.mid1) && mk(&out.mask)) {
+        // The mask goes into a two-channel texture like the motion (second channel unused).
+        std::vector<float> m2(f.mask.size() * 2, 0.0f);
+        for (size_t i = 0; i < f.mask.size(); i++)
+            m2[i * 2] = f.mask[i];
+        out.has_mid = tex_upload(gpu, out.mid0, f.mid0.data()) && tex_upload(gpu, out.mid1, f.mid1.data()) &&
+                      tex_upload(gpu, out.mask, m2.data());
+    }
     return ok;
 }
 
@@ -30,6 +39,7 @@ bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out)
 static const char *kSynthHeader = R"(
 vec2 fwd_at(vec2 uv) { return texture(flow_fwd, uv).xy * flow_inv; }
 vec2 bwd_at(vec2 uv) { return texture(flow_bwd, uv).xy * flow_inv; }
+bool inside(vec2 p) { return all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0))); }
 )";
 
 static const char *kSynthBody = R"(
@@ -37,6 +47,23 @@ static const char *kSynthBody = R"(
     vec4 near_c = t_val < 0.5 ? texture(tex_a, uv) : texture(tex_b, uv);
     if (use_flow < 0.5) {
         color = mix(texture(tex_a, uv), texture(tex_b, uv), t_val);
+    } else if (use_mid > 0.5) {
+        // RIFE's own model: motion from the in-between picture back to A and on
+        // to B (estimated at the midpoint, scaled to t), and its occlusion mask
+        // choosing, per pixel, which frame the picture comes from. Where one
+        // side is covered the mask hands it to the other: no double image.
+        vec2 m0 = texture(flow_mid0, uv).xy * flow_inv;
+        vec2 m1 = texture(flow_mid1, uv).xy * flow_inv;
+        float mk = texture(flow_mask, uv).x;
+        vec2 xa = uv + 2.0 * t_val * m0;
+        vec2 xb = uv + 2.0 * (1.0 - t_val) * m1;
+        float wa = (1.0 - t_val) * mk * float(inside(xa));
+        float wb = t_val * (1.0 - mk) * float(inside(xb));
+        color = wa + wb > 1e-4 ? (texture(tex_a, xa) * wa + texture(tex_b, xb) * wb) / (wa + wb) : near_c;
+        if (still_px > 0.0) {
+            float m = length(texture(flow_mid1, uv).xy - texture(flow_mid0, uv).xy);
+            color = mix(near_c, color, smoothstep(still_px, 2.0 * still_px, m));
+        }
     } else {
         // Where was this pixel in A? x = xa + t * V(xa)  ->  xa = x - t * V(xa)
         vec2 xa = uv;
@@ -92,6 +119,8 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     const bool use_flow = p.use_flow && flow && flow->fwd;
     // Bind something valid for the flow samplers even without flow.
     pl_tex ff = use_flow ? flow->fwd : a.tex, fb = use_flow ? flow->bwd : a.tex;
+    const bool use_mid = use_flow && flow->has_mid && p.use_mask;
+    pl_tex fm0 = use_mid ? flow->mid0 : ff, fm1 = use_mid ? flow->mid1 : ff, fmk = use_mid ? flow->mask : ff;
     const auto flow_sample = use_flow && !ctx_.flow_linear() ? PL_TEX_SAMPLE_NEAREST
                                                              : PL_TEX_SAMPLE_LINEAR;
 
@@ -99,8 +128,9 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     float out_size[2] = {float(a.width), float(a.height)};
     float t = p.t, conf = std::max(p.confidence, 1e-3f), uf = use_flow ? 1.0f : 0.0f;
     float still = use_flow ? std::max(p.still, 0.0f) : 0.0f;
+    float um = use_mid ? 1.0f : 0.0f;
 
-    pl_shader_desc descs[4] = {};
+    pl_shader_desc descs[7] = {};
     descs[0].desc = {.name = "tex_a", .type = PL_DESC_SAMPLED_TEX};
     descs[0].binding = {.object = a.tex, .address_mode = PL_TEX_ADDRESS_CLAMP,
                         .sample_mode = PL_TEX_SAMPLE_LINEAR};
@@ -111,14 +141,21 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     descs[2].binding = {.object = ff, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
     descs[3].desc = {.name = "flow_bwd", .type = PL_DESC_SAMPLED_TEX};
     descs[3].binding = {.object = fb, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
+    descs[4].desc = {.name = "flow_mid0", .type = PL_DESC_SAMPLED_TEX};
+    descs[4].binding = {.object = fm0, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
+    descs[5].desc = {.name = "flow_mid1", .type = PL_DESC_SAMPLED_TEX};
+    descs[5].binding = {.object = fm1, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
+    descs[6].desc = {.name = "flow_mask", .type = PL_DESC_SAMPLED_TEX};
+    descs[6].binding = {.object = fmk, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
 
-    pl_shader_var vars[6] = {
+    pl_shader_var vars[7] = {
         {.var = pl_var_vec2("flow_inv"), .data = flow_inv},
         {.var = pl_var_vec2("out_size"), .data = out_size},
         {.var = pl_var_float("t_val"), .data = &t, .dynamic = true},
         {.var = pl_var_float("conf"), .data = &conf},
         {.var = pl_var_float("use_flow"), .data = &uf},
         {.var = pl_var_float("still_px"), .data = &still},
+        {.var = pl_var_float("use_mid"), .data = &um},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -129,9 +166,9 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     cs.input = PL_SHADER_SIG_NONE;
     cs.output = PL_SHADER_SIG_COLOR;
     cs.descriptors = descs;
-    cs.num_descriptors = 4;
+    cs.num_descriptors = 7;
     cs.variables = vars;
-    cs.num_variables = 6;
+    cs.num_variables = 7;
     cs.compute = true;
     cs.output_w = a.width;
     cs.output_h = a.height;

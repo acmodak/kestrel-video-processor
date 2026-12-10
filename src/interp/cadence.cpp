@@ -83,6 +83,14 @@ double phase_residual(double time, const std::vector<double> &ft, int points)
     return (std::round(u) - u) / points * (t1 - t0);
 }
 
+double track_phase(double offset, double residual, double grid)
+{
+    if (grid <= 0)
+        return 0;
+    auto wrap = [grid](double v) { return v - grid * std::round(v / grid); };
+    return wrap(offset + 0.1 * wrap(residual - offset));
+}
+
 CadenceStep with_strength(const CadenceStep &s, float strength)
 {
     if (!s.synthesize())

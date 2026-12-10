@@ -22,6 +22,7 @@
 #include <cuda_runtime_api.h>
 
 #include <fstream>
+#include <algorithm>
 #include <vector>
 
 namespace kestrel {
@@ -98,12 +99,18 @@ public:
         if (!ctx_->enqueueV3(stream_))
             return false;
         cudaMemcpyAsync(flow_.data(), d_flow_, px * 4 * sizeof(float), cudaMemcpyDeviceToHost, stream_);
+        mask_.resize(px);
+        cudaMemcpyAsync(mask_.data(), d_mask_, px * sizeof(float), cudaMemcpyDeviceToHost, stream_);
         if (cudaStreamSynchronize(stream_) != cudaSuccess)
             return false;
         out.width = w_;
         out.height = h_;
         out.fwd.resize(px * 2);
         out.bwd.resize(px * 2);
+        // RIFE's midpoint motion and occlusion mask too (see FlowField).
+        out.mid0.resize(px * 2);
+        out.mid1.resize(px * 2);
+        out.mask.resize(px);
         const float *f0x = &flow_[0], *f0y = &flow_[px], *f1x = &flow_[2 * px], *f1y = &flow_[3 * px];
         for (size_t i = 0; i < px; i++) {
             float vx = f1x[i] - f0x[i], vy = f1y[i] - f0y[i];
@@ -111,6 +118,11 @@ public:
             out.fwd[i * 2 + 1] = vy;
             out.bwd[i * 2] = -vx;
             out.bwd[i * 2 + 1] = -vy;
+            out.mid0[i * 2] = f0x[i];
+            out.mid0[i * 2 + 1] = f0y[i];
+            out.mid1[i * 2] = f1x[i];
+            out.mid1[i * 2 + 1] = f1y[i];
+            out.mask[i] = std::min(1.0f, std::max(0.0f, mask_[i]));
         }
         return true;
     }
@@ -122,6 +134,7 @@ private:
     nvinfer1::IExecutionContext *ctx_ = nullptr;
     cudaStream_t stream_ = nullptr;
     void *d_img0_ = nullptr, *d_img1_ = nullptr, *d_flow_ = nullptr, *d_mask_ = nullptr;
+    std::vector<float> mask_;
     std::vector<float> flow_;
     int w_ = 0, h_ = 0;
 };

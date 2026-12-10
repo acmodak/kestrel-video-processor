@@ -402,6 +402,9 @@
  "interp.ncnn_model_path": {
   "type": "string"
  },
+ "interp.occlusion_mask": {
+  "type": "bool"
+ },
  "interp.scene_cut": {
   "max": 50.0,
   "min": 0.5,
