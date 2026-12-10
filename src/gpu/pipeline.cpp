@@ -208,7 +208,14 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.upscaler = upscaler_;
     params.downscaler = downscaler_;
     params.antiringing_strength = s_.scaling.antiringing;
-    params.deband_params = s_.scaling.deband ? &pl_deband_default_params : nullptr;
+    // Deband without the library's added grain: on a 10-bit source the grain is
+    // all that would show.
+    static const pl_deband_params deband = [] {
+        pl_deband_params d = pl_deband_default_params;
+        d.grain = 0;
+        return d;
+    }();
+    params.deband_params = s_.scaling.deband ? &deband : nullptr;
     params.color_map_params = &cmap;
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
     params.dither_params = &pl_dither_default_params;

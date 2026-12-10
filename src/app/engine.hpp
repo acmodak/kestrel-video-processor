@@ -81,7 +81,8 @@ struct Bypass {
 
 struct StageTimes {
     // CPU wall time of each step on its thread (the GPU work it queues is not in it).
-    double ingest = 0, analysis = 0, flow = 0, synth = 0, render = 0, present = 0, frame = 0;
+    // wait: the screen handing over a buffer (pacing, not work).
+    double ingest = 0, analysis = 0, flow = 0, synth = 0, wait = 0, render = 0, present = 0, frame = 0;
     // GPU time per stage: upload and measure per source frame, the rest per
     // output frame.
     double gpu[int(GpuStage::Count)] = {};
@@ -263,6 +264,7 @@ private:
     std::atomic<bool> ended_{false};
     bool idle_shown_ = false;
     std::chrono::steady_clock::time_point next_open_try_{};
+    std::string failed_file_; // a file that would not open: not retried until the input changes
     void apply_transport();
     void handle_actions();
     void fit_target_color(pl_frame &target);

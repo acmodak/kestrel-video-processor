@@ -33,6 +33,11 @@ public:
     {
         // ALSA prints configuration noise to stderr on systems without a card; we log ourselves.
         snd_lib_error_set_handler(quiet_alsa);
+        if (pcm_) { // opened again (a fallback format): start clean
+            snd_pcm_drop(pcm_);
+            snd_pcm_close(pcm_);
+            pcm_ = nullptr;
+        }
         // Bitstreams need the IEC 958 "non-audio" flag on HDMI / S/PDIF devices.
         std::string dev = dev_;
         if (bitstream && (dev.rfind("hdmi", 0) == 0 || dev.rfind("iec958", 0) == 0))

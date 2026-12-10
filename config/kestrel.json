@@ -69,7 +69,7 @@
     ]
   },
   "input": {
-    "source": "testpattern",
+    "source": "idle",
     "path": "",
     "decklink_device": 0,
     "v4l2_device": "/dev/video0",

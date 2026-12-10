@@ -269,7 +269,7 @@
     st.bypass = bypass;
     st.frozen = pausedAt != null;
     st.histogram = histogram(fr);
-    st.timings_ms = { ingest: 1.9, analysis: 0.8, flow: 0, synth: 0, render: 2.6, present: 0.4, frame: 5.9 };
+    st.timings_ms = { ingest: 1.9, analysis: 0.8, flow: 0, synth: 0, wait: 14.2, render: 2.6, present: 0.4, frame: 19.9 };
     st.menu_open = false;
     st.projector = { memory: 0, picture_mode: "", error: "" };
     st.calibration = { generator: "off", connected: false, patches: 0, error: "" };
