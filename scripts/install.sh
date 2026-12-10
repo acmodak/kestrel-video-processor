@@ -10,10 +10,14 @@
 #   sudo scripts/install.sh --tensorrt /opt/TensorRT-10.x
 #   scripts/install.sh --build-only              # just build and test, no root needed
 #   sudo scripts/install.sh --light              # small GPU: no motion estimation (default on ARM)
+#   sudo scripts/install.sh --ncnn               # with RIFE on ncnn (any Vulkan GPU, e.g. GTX 10xx)
+#   scripts/update.sh                            # git pull, then this script (keeps the options above)
 #
 # Options:
 #   --decklink DIR   enable capture (DIR = the DeckLink SDK's Linux/include)
 #   --tensorrt DIR   build the RIFE/TensorRT plugin (DIR = TensorRT prefix with include/ and lib/)
+#   --ncnn           build the RIFE/ncnn plugin (ncnn is built once into deps/ncnn);
+#                    kept on later runs once used
 #   --prefix DIR     install prefix (default /usr/local)
 #   --no-service     install files but do not create the user or start services
 #   --keep-desktop   do not stop the display manager (direct output needs it stopped)
@@ -29,6 +33,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PREFIX=/usr/local
 DECKLINK=""
 TENSORRT=""
+NCNN=0
 SERVICE=1
 KEEP_DESKTOP=0
 BUILD_ONLY=0
@@ -38,13 +43,14 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --decklink) DECKLINK="$2"; shift 2 ;;
         --tensorrt) TENSORRT="$2"; shift 2 ;;
+        --ncnn) NCNN=1; shift ;;
         --prefix) PREFIX="$2"; shift 2 ;;
         --no-service) SERVICE=0; shift ;;
         --keep-desktop) KEEP_DESKTOP=1; shift ;;
         --build-only) BUILD_ONLY=1; shift ;;
         --light) LIGHT=yes; shift ;;
         --full) LIGHT=no; shift ;;
-        -h|--help) sed -n '3,27p' "$0"; exit 0 ;;
+        -h|--help) sed -n '3,31p' "$0"; exit 0 ;;
         *) echo "unknown option $1" >&2; exit 1 ;;
     esac
 done
@@ -91,8 +97,36 @@ if command -v vulkaninfo >/dev/null; then
     vulkaninfo --summary 2>/dev/null | grep -E "deviceName" || warn "Vulkan has no devices"
 fi
 
+# Build and test as the user who ran sudo, so build/ and deps/ stay theirs
+# (a root-owned build/ breaks later builds without sudo); install as root.
+AS_USER=()
+if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+    AS_USER=(sudo -u "$SUDO_USER" -H)
+    for d in "$ROOT/build" "$ROOT/deps"; do
+        if [[ -d "$d" && -n "$(find "$d" -user root -print -quit)" ]]; then
+            echo "giving $d back to $SUDO_USER (an earlier run built it as root)"
+            chown -R "$SUDO_USER": "$d"
+        fi
+    done
+fi
+run() { "${AS_USER[@]}" "$@"; }
+
 say "Building"
 CMAKE_ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
+# RIFE on ncnn: asked for, or already in this build (so an update keeps it).
+if [[ $NCNN -eq 0 ]] && grep -q '^KESTREL_WITH_NCNN:BOOL=ON' "$ROOT/build/CMakeCache.txt" 2>/dev/null; then
+    NCNN=1
+    echo "keeping RIFE on ncnn (this build had it)"
+fi
+if [[ $NCNN -eq 1 ]]; then
+    NCNN_DIR=$(sed -n 's/^NCNN_DIR:[A-Z]*=//p' "$ROOT/build/CMakeCache.txt" 2>/dev/null)
+    NCNN_DIR=${NCNN_DIR:-$ROOT/deps/ncnn}
+    if [[ ! -d "$NCNN_DIR/lib" && ! -d "$NCNN_DIR/lib64" ]]; then
+        say "Building ncnn into $NCNN_DIR (once; a few minutes)"
+        run "$ROOT/scripts/build-ncnn.sh" "$NCNN_DIR"
+    fi
+    CMAKE_ARGS+=(-DKESTREL_WITH_NCNN=ON -DNCNN_DIR="$NCNN_DIR")
+fi
 if [[ -n "$DECKLINK" ]]; then
     [[ -f "$DECKLINK/DeckLinkAPI.h" ]] || { echo "no DeckLinkAPI.h in $DECKLINK" >&2; exit 1; }
     CMAKE_ARGS+=(-DKESTREL_WITH_DECKLINK=ON -DDECKLINK_SDK_DIR="$DECKLINK")
@@ -100,13 +134,13 @@ fi
 if [[ -n "$TENSORRT" ]]; then
     CMAKE_ARGS+=(-DKESTREL_WITH_TENSORRT=ON -DTENSORRT_DIR="$TENSORRT")
 fi
-cmake -S "$ROOT" -B "$ROOT/build" "${CMAKE_ARGS[@]}"
-ninja -C "$ROOT/build"
+run cmake -S "$ROOT" -B "$ROOT/build" "${CMAKE_ARGS[@]}"
+run ninja -C "$ROOT/build"
 
 say "Testing"
-"$ROOT/build/kestrel_tests"
-(cd "$ROOT/ui" && python3 -m unittest discover -q tests)
-"$ROOT/build/kestreld" -c '' --socket '' -i testpattern -o null -n 3 \
+run "$ROOT/build/kestrel_tests"
+(cd "$ROOT/ui" && run python3 -m unittest discover -q tests)
+run "$ROOT/build/kestreld" -c '' --socket '' -i testpattern -o null -n 3 \
     -s '{"display":{"width":640,"height":360}}' >/dev/null 2>&1 \
     && echo "pipeline smoke test: ok" || warn "pipeline smoke test failed (is a Vulkan GPU available?)"
 
@@ -172,7 +206,9 @@ if [[ $SERVICE -eq 1 ]]; then
         systemctl disable --now display-manager || true
     fi
     systemctl daemon-reload
-    systemctl enable --now kestreld kestrel-ui
+    systemctl enable kestreld kestrel-ui
+    # Restart, not just start: a running engine and web UI keep the old code.
+    systemctl restart kestreld kestrel-ui
     sleep 2
     systemctl --no-pager --lines=5 status kestreld || true
     IP=$(hostname -I 2>/dev/null | awk '{print $1}')
@@ -181,4 +217,24 @@ if [[ $SERVICE -eq 1 ]]; then
 else
     systemctl daemon-reload 2>/dev/null || true
     say "Installed. Start with: systemctl enable --now kestreld kestrel-ui"
+fi
+
+# What is installed now: the box must serve what was just built.
+say "Installed"
+WEB_BUILT=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$ROOT/ui/kestrel_ui/web/index.html" || true)
+WEB_INST=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' "$PREFIX/share/kestrel/ui/kestrel_ui/web/index.html" 2>/dev/null || true)
+COMMIT=$(git -C "$ROOT" log -1 --format='%h %s' 2>/dev/null || echo "?")
+echo "source:  $COMMIT"
+echo "engine:  $("$PREFIX/bin/kestreld" -V 2>/dev/null || echo 'not found')"
+echo "web UI:  ${WEB_INST:-not found}"
+[[ $NCNN -eq 1 ]] && echo "RIFE:    ncnn plugin $(ls "$PREFIX"/lib/kestrel/libkestrel-rife-ncnn.so 2>/dev/null || echo 'MISSING')"
+if [[ -z "$WEB_INST" || "$WEB_INST" != "$WEB_BUILT" ]]; then
+    warn "the installed web UI ($WEB_INST) is not the one in the source ($WEB_BUILT)"
+    exit 1
+fi
+if [[ $SERVICE -eq 1 ]]; then
+    for u in kestreld kestrel-ui; do
+        systemctl is-active --quiet "$u" || { warn "$u is not running: journalctl -u $u -n 30"; exit 1; }
+    done
+    echo "services: kestreld and kestrel-ui restarted and running"
 fi

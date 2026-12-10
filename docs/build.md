@@ -95,8 +95,21 @@ fake engine and run the same requests; every API change goes there first.
 ## Install as a service
 
 ```sh
-sudo scripts/install.sh            # add --decklink DIR / --tensorrt DIR as needed
+sudo scripts/install.sh            # add --decklink DIR / --tensorrt DIR / --ncnn as needed
 ```
+
+To update later, as yourself (not with sudo):
+
+```sh
+scripts/update.sh                  # git pull (main), then install.sh; asks for sudo to install
+```
+
+The build and tests run as the user who called sudo, so `build/` and `deps/`
+stay theirs; only the install runs as root. A build that had RIFE on ncnn
+keeps it. Running services are restarted, so the box runs the new code at
+once, and the script ends by printing what is installed (source commit,
+engine version, web UI build) and fails if the installed web UI isn't the
+one just built or a service isn't running.
 
 The script installs build dependencies, builds, runs the tests, then runs
 `cmake --install` (prefix `/usr/local`: `bin/`, `lib/kestrel/`,
