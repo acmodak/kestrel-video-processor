@@ -63,12 +63,32 @@ TEST(choose_refresh_half_steps_when_interpolating)
     CHECK_NEAR(choose_refresh(24, 120, modes), 60, 1e-6);
     CHECK_NEAR(choose_refresh(30000.0 / 1001, 120, modes), 59.94, 1e-6); // whole 2x still
     CHECK_NEAR(choose_refresh(25, 120, modes), 50, 1e-6);
-    // Never across clock families (24.000 on 59.94), never without interpolation.
-    CHECK_NEAR(choose_refresh(24, 120, {23.976, 24, 59.94}), 24, 1e-6);
+    // Without interpolation: 1:1.
+    CHECK_NEAR(choose_refresh(24, 0, {23.976, 24, 59.94}), 24, 1e-6);
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, modes), 23.976, 1e-6);
     // A whole multiple as close to the target is preferred to a half step.
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 60, {23.976, 47.952, 59.94}), 59.94, 1e-6);
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 48, {23.976, 47.952, 59.94}), 47.952, 1e-6);
+}
+
+TEST(choose_refresh_any_standard_rate_when_interpolating)
+{
+    // An LG 4K monitor that offers 60.000 but not 59.94 at 4K.
+    std::vector<double> lg = {23.976, 24, 25, 29.97, 30, 50, 60};
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 64, lg), 60, 1e-6);
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 120, lg), 60, 1e-6);
+    CHECK_NEAR(choose_refresh(25, 64, lg), 50, 1e-6); // whole 2x, nearly as close
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, lg), 23.976, 1e-6); // no interpolation: 1:1
+    // Odd rates are never chosen, even nearest the target.
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 64, {23.976, 56, 64}), 23.976, 1e-6);
+    // Less than 2x the source isn't worth it (30 -> 50).
+    CHECK_NEAR(choose_refresh(30, 64, {30, 50}), 30, 1e-6);
+    // A rate a hair off a multiple is a clock mismatch, not a target.
+    CHECK_NEAR(choose_refresh(24, 120, {119.88, 60}), 60, 1e-6);
+    // Same distance: the half step (same clock) beats the other clock.
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 60, {59.94, 60}), 59.94, 1e-6);
+    CHECK(standard_rate(59.94) && standard_rate(119.88) && standard_rate(23.976) && standard_rate(144));
+    CHECK(!standard_rate(56) && !standard_rate(64) && !standard_rate(75.5));
 }
 
 TEST(choose_refresh_without_mode_list)

@@ -52,10 +52,12 @@ double snap_frame_rate(double fps);
 // lets one repeat or skip now and then.
 bool rate_slips(double source_fps, double output_hz);
 
-// Choose the display refresh: an integer multiple of the source rate, as close
-// as possible to `target_hz` (or to 60 when 0), from the modes the display offers.
-// With a target (interpolating), half-step multiples from 2.5x count too
-// (23.976 -> 59.94), so a 60 Hz link still gets in-between frames.
+// Choose the display refresh from the modes the display offers, as close as
+// possible to `target_hz` (or to 60 when 0). Without a target (no
+// interpolation): whole multiples of the source only. With one: also any
+// standard rate (standard_rate) from 2x the source up, whole multiples and
+// then half steps preferred when about as close.
+bool standard_rate(double hz);
 double choose_refresh(double source_fps, double target_hz, const std::vector<double> &available);
 
 // The ideal sequence of steps for a constant source rate and refresh, for tests

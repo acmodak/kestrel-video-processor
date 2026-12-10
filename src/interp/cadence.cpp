@@ -130,6 +130,17 @@ bool rate_slips(double src, double out)
     return off > 0.0002 && off < 0.005;
 }
 
+// Display rates people actually have: 24, 25, 30, 48, 50, 60, 72, 90, 100,
+// 120, 144, 240 Hz and the 1000/1001 versions (23.976, 59.94, 119.88...).
+bool standard_rate(double hz)
+{
+    static const double base[] = {24, 25, 30, 48, 50, 60, 72, 90, 100, 120, 144, 240};
+    for (double b : base)
+        if (std::fabs(hz - b) <= 0.005 || std::fabs(hz - b * 1000.0 / 1001.0) <= 0.005)
+            return true;
+    return false;
+}
+
 double choose_refresh(double src, double target, const std::vector<double> &avail)
 {
     const bool any_rate = target <= 0;
@@ -138,21 +149,26 @@ double choose_refresh(double src, double target, const std::vector<double> &avai
     if (src <= 0)
         return avail.empty() ? target : avail.front();
     double best = 0, best_err = 1e9;
-    // Prefer exact multiples the display offers; among them, the closest to target.
-    // When interpolating, half steps from 2.5x up count too (23.976 -> 59.94 where
-    // the link stops at 60 Hz, as HDMI 2.0 at 4K): every in-between frame is made,
-    // so there is no 3:2 judder, and it beats showing the film at 1:1 with nothing
-    // to make. Without interpolation (any_rate) only whole multiples.
+    // Without interpolation (any_rate): whole multiples only, so film never gets
+    // a 3:2 cadence. With interpolation every output frame is made at its own
+    // moment, so any standard rate from 2x the source up will do (23.976 ->
+    // 60.000 on a 4K link that stops at 60 Hz); a whole multiple, then a half
+    // step (23.976 -> 59.94), is preferred unless another rate is much closer
+    // to the target (25 -> 100 rather than 120). 1:1 only when nothing else is
+    // offered: there is nothing to make there. Never a rate a hair off a multiple (24.000 on 119.88): that is a
+    // clock mismatch, shown with real frames and an occasional repeat or skip.
     for (double hz : avail) {
         const double k = hz / src;
         const double kr = std::round(k), k2 = std::round(2 * k);
         double penalty;
         if (kr >= 1 && std::fabs(k - kr) <= 0.0002 * kr)
-            penalty = 0;
-        else if (!any_rate && k2 >= 5 && std::fabs(2 * k - k2) <= 0.0002 * k2)
-            penalty = 0.5; // a whole multiple as close to the target wins
-        else
+            penalty = any_rate || kr >= 2 ? 0 : 1e6; // interpolating at 1:1 makes nothing: last resort
+        else if (any_rate || rate_slips(src, hz) || k < 1.999 || !standard_rate(hz))
             continue;
+        else if (k2 >= 5 && std::fabs(2 * k - k2) <= 0.0002 * k2)
+            penalty = 0.1 * target; // half step (23.976 -> 59.94)
+        else
+            penalty = 0.2 * target; // another clock (23.976 -> 60.000)
         double err = std::fabs(hz - target) + (hz > target + 0.5 ? 0.25 : 0.0) + penalty;
         if (err < best_err) {
             best_err = err;
