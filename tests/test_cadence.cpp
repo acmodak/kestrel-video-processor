@@ -113,11 +113,11 @@ TEST(phase_lock_puts_real_frames_on_refreshes)
     for (int k = 0; k < 400; k++) {
         const double t = 1.0 + (0.15 + k * fps / hz) / fps;
         const double grid = 1.0 / (fps * 5);
-        const double r = phase_residual(t, ft, 5);
-        if (std::fabs(r - off) > 0.25 * grid)
-            off = r;
+        off = track_phase(off, phase_residual(t, ft, 5), grid);
         CHECK(std::fabs(off) <= 0.5 * grid + 1e-9);
         CadenceStep s = plan_step(t + off, ft, idx, cp);
+        if (k < 60)
+            continue; // settling (~1 s)
         n++;
         if (!s.synthesize())
             real++;
@@ -125,8 +125,56 @@ TEST(phase_lock_puts_real_frames_on_refreshes)
             worst = std::max(worst, std::fabs(s.t * 5 - std::round(s.t * 5)));
     }
     CHECK(real == n / 5);  // one refresh in five is a real frame
-    CHECK(worst < 0.1f);   // the others sit on 0.2, 0.4, 0.6, 0.8
+    CHECK(worst < 0.05f);  // the others sit on 0.2, 0.4, 0.6, 0.8
     CHECK(phase_residual(0.5, {}, 5) == 0 && phase_residual(5.0, ft, 0) == 0);
+}
+
+TEST(phase_lock_takes_out_small_offsets_and_follows_drift)
+{
+    // The box: +0.025 of a frame left many "real" frames at t ~ 0.03.
+    const double fps = 24000.0 / 1001, hz = 60000.0 / 1001, grid = 1.0 / (fps * 5);
+    std::vector<double> ft;
+    std::vector<int64_t> idx;
+    for (int i = 0; i < 2000; i++) {
+        ft.push_back(i / fps);
+        idx.push_back(i);
+    }
+    CadenceParams cp;
+    cp.mode = InterpMode::Flow;
+    for (double start : {0.025, 0.099, -0.099}) {
+        double off = 0;
+        int real = 0, n = 0;
+        for (int k = 0; k < 600; k++) {
+            const double t = 1.0 + (start + k * fps / hz) / fps;
+            off = track_phase(off, phase_residual(t, ft, 5), grid);
+            if (k < 60)
+                continue;
+            n++;
+            real += !plan_step(t + off, ft, idx, cp).synthesize();
+        }
+        CHECK(real == n / 5);
+    }
+    // A slow drift (display clock 50 ppm fast) is followed: still 1 in 5, no jumps.
+    double off = 0, prev = 0;
+    int real = 0, n = 0;
+    float worst = 0;
+    for (int k = 0; k < 3000; k++) {
+        const double t = 1.0 + (0.02 + k * fps / hz) / fps * (1.0 + 50e-6 * k / 3000.0 * 40);
+        prev = off;
+        off = track_phase(off, phase_residual(t, ft, 5), grid);
+        if (k < 60)
+            continue;
+        CHECK(std::fabs(off - prev) < 0.1 * grid || std::fabs(std::fabs(off - prev) - grid) < 0.1 * grid);
+        CadenceStep s = plan_step(t + off, ft, idx, cp);
+        n++;
+        if (!s.synthesize())
+            real++;
+        else
+            worst = std::max(worst, std::fabs(s.t * 5 - std::round(s.t * 5)));
+    }
+    CHECK(std::abs(real - n / 5) <= 3);
+    CHECK(worst < 0.1f);
+    CHECK(track_phase(0.4, 0.0, 1.0) > 0.3 && track_phase(0.45, -0.45, 1.0) > 0.45); // wraps the short way
 }
 
 TEST(choose_refresh_without_mode_list)

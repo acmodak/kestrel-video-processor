@@ -90,6 +90,35 @@ def synthesize(a, b, fwd, bwd, t, confidence=0.5, flow_mode="bilinear", still=0.
     return out
 
 
+def synthesize_mid(a, b, mid0, mid1, mask, t, flow_mode="bilinear", still=0.0):
+    """The frame at time t as Kestrel's shader builds it from RIFE's own output:
+    midpoint motion (mid0: midpoint -> a, mid1: midpoint -> b, [N,2,h,w] pixels at
+    flow size) scaled to t, and the occlusion mask ([N,1,h,w], 1 = from a)."""
+    n, _, h, w = a.shape
+    fh, fw = mid0.shape[-2:]
+    inv = torch.tensor([1.0 / fw, 1.0 / fh], dtype=a.dtype, device=a.device).view(1, 2, 1, 1)
+    ys = (torch.arange(h, dtype=a.dtype, device=a.device) + 0.5) / h
+    xs = (torch.arange(w, dtype=a.dtype, device=a.device) + 0.5) / w
+    uv = torch.stack(torch.meshgrid(xs, ys, indexing="xy"), 0).unsqueeze(0).expand(n, -1, -1, -1)
+    t = torch.as_tensor(t, dtype=a.dtype, device=a.device).view(-1, 1, 1, 1)
+    near = torch.where(t < 0.5, a, b)
+    m0 = _sample(mid0, uv, flow_mode) * inv
+    m1 = _sample(mid1, uv, flow_mode) * inv
+    mk = _sample(mask, uv, flow_mode)
+    xa = uv + 2.0 * t * m0
+    xb = uv + 2.0 * (1.0 - t) * m1
+    inside = lambda p: ((p >= 0) & (p <= 1)).all(dim=1, keepdim=True).to(a.dtype)  # noqa: E731
+    wa = (1.0 - t) * mk * inside(xa)
+    wb = t * (1.0 - mk) * inside(xb)
+    s = wa + wb
+    out = (_sample(a, xa) * wa + _sample(b, xb) * wb) / s.clamp_min(1e-4)
+    out = torch.where(s > 1e-4, out, near)
+    if still > 0:
+        m = (_sample(mid1, uv, flow_mode) - _sample(mid0, uv, flow_mode)).norm(dim=1, keepdim=True)
+        out = near + (out - near) * _smoothstep(still, 2.0 * still, m)
+    return out
+
+
 def midpoint_to_motion(flow):
     """RIFE's two midpoint flows [N,4,h,w] -> (fwd, bwd) as Kestrel's TensorRT back end makes them."""
     v = flow[:, 2:4] - flow[:, 0:2]

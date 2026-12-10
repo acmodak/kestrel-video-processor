@@ -28,7 +28,20 @@ struct FlowField {
     int width = 0, height = 0;
     std::vector<float> fwd; // interleaved (dx, dy), A -> B
     std::vector<float> bwd; // interleaved (dx, dy), B -> A
+    // Optional, from estimators that work at the midpoint (RIFE): the motion
+    // from the in-between picture back to A and on to B, and which of the two
+    // each in-between pixel should come from (1 = A, 0 = B: occlusions). When
+    // present the synthesis uses these instead of fwd/bwd, whose consistency
+    // check can't see occlusions when bwd is just -fwd.
+    std::vector<float> mid0; // interleaved (dx, dy), midpoint -> A
+    std::vector<float> mid1; // interleaved (dx, dy), midpoint -> B
+    std::vector<float> mask; // one per pixel, 0..1
     bool valid() const { return width > 0 && fwd.size() == size_t(width) * height * 2; }
+    bool has_mid() const
+    {
+        const size_t px = size_t(width) * height;
+        return mid0.size() == px * 2 && mid1.size() == px * 2 && mask.size() == px;
+    }
 };
 
 // The interface every motion backend implements (built in or plugin).
@@ -63,7 +76,7 @@ std::unique_ptr<FlowEstimator> make_cpu_flow();
 // Plugins are searched in $KESTREL_PLUGIN_DIR, next to kestreld (build tree),
 // then the installed plugin directory. Bump the ABI number whenever FlowEstimator,
 // FlowImage or FlowField change.
-constexpr int KESTREL_PLUGIN_ABI = 1;
+constexpr int KESTREL_PLUGIN_ABI = 2; // 2: FlowField mid0/mid1/mask
 using PluginAbiFn = int (*)();
 using MakeFlowFn = FlowEstimator *(*)(const char *model, int width, int height);
 

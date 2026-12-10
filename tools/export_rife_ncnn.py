@@ -19,7 +19,7 @@ RIFE checkouts and models, --weights for a fine-tuned model):
 
     inputs  in0, in1   [3,Hp,Wp]  float, 0..1 (Kestrel feeds PQ-encoded RGB)
     output  out0       [4,Hp,Wp]  pixels; 0:2 = midpoint -> in0, 2:4 = midpoint -> in1
-            out1       [1,Hp,Wp]  mask (unused by Kestrel)
+            out1       [1,Hp,Wp]  occlusion mask, 0..1 (1 = from in0); Kestrel uses it to pick each made pixel from the frame where it is visible
 
 Hp, Wp are the motion size rounded up to RIFE's multiples of 64; the plugin
 pads the pictures by repeating their edges and crops the motion (ncnn cannot

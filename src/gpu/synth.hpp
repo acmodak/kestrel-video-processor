@@ -11,11 +11,18 @@ namespace kestrel {
 // Motion fields uploaded to the GPU for one frame pair.
 struct GpuFlow {
     pl_tex fwd = nullptr, bwd = nullptr;
+    // Midpoint motion and occlusion mask (RIFE); has_mid when uploaded.
+    pl_tex mid0 = nullptr, mid1 = nullptr, mask = nullptr;
+    bool has_mid = false;
     int width = 0, height = 0;
     void destroy(pl_gpu gpu)
     {
         pl_tex_destroy(gpu, &fwd);
         pl_tex_destroy(gpu, &bwd);
+        pl_tex_destroy(gpu, &mid0);
+        pl_tex_destroy(gpu, &mid1);
+        pl_tex_destroy(gpu, &mask);
+        has_mid = false;
     }
 };
 
@@ -29,6 +36,7 @@ struct SynthParams {
     // flow pixels, show the nearer real frame: still titles, logos and grain
     // stay as filmed. 0: off (output identical to before).
     float still = 0.0f;
+    bool use_mask = true; // the estimator's occlusion mask and midpoint motion, when it has them
 };
 
 class Synthesizer {

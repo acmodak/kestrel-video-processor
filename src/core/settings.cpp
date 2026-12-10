@@ -30,7 +30,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscaler, downs
                                                 deband)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
                                                 model_path, ncnn_model_path, flow_width, target_hz, strength,
-                                                confidence, scene_cut, still_px, flow_fail, adapt_seconds)
+                                                confidence, scene_cut, still_px, flow_fail, adapt_seconds,
+                                                occlusion_mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
@@ -508,7 +509,7 @@ json settings_schema()
     for (auto &c : choices())
         out[c.path] = {{"type", "choice"}, {"options", c.options}};
     for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
-                          "geometry.enabled", "scaling.deband", "interp.enabled", "calibration.lut_on_patterns",
+                          "geometry.enabled", "scaling.deband", "interp.enabled", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "input.v4l2_device", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",

@@ -875,17 +875,16 @@ bool Engine::present_one()
     cp.strength = settings_.interp.strength;
     if (rate_slips(fps, out_hz_))
         cp.mode = InterpMode::Repeat; // a clock mismatch: real frames, an occasional repeat or skip
-    // Phase lock (real time): shift the cadence by a constant at most half a
-    // grid step (2.5x: a tenth of a frame, ~4 ms) so real frames land on
-    // refreshes. Re-centred only when it wanders off by a quarter step (clock
-    // drift), so the offset stays steady instead of flipping between points.
+    // Phase lock (real time): shift the cadence by at most half a grid step
+    // (2.5x: a tenth of a frame, ~4 ms) so real frames land on refreshes. The
+    // offset follows the measured residual smoothly, so a small steady offset
+    // (seen: +0.025 of a frame, leaving many real frames at t ~ 0.03) is taken
+    // out too, and a slow clock drift is followed without jumps.
     double t_plan = t;
     if (realtime && !frozen_ && cp.mode != InterpMode::Repeat && clock_.mode() != ClockMode::Virtual) {
         if (const int pts_per = cadence_points(fps, out_hz_); pts_per > 1) {
             const double grid = 1.0 / (fps * pts_per);
-            const double r = phase_residual(t, times, pts_per);
-            if (std::fabs(r - phase_off_) > 0.25 * grid)
-                phase_off_ = r;
+            phase_off_ = track_phase(phase_off_, phase_residual(t, times, pts_per), grid);
             t_plan = t + phase_off_;
         }
     }
@@ -968,6 +967,7 @@ bool Engine::present_one()
         SynthParams sp;
         sp.t = step.t;
         sp.confidence = settings_.interp.confidence;
+        sp.use_mask = settings_.interp.occlusion_mask;
         sp.use_flow = cp.mode == InterpMode::Flow;
         // Still areas keep the real frame (threshold in flow pixels).
         if (flow_used && A->working.width > 0)
@@ -1015,7 +1015,8 @@ bool Engine::present_one()
             do_tap("synth", synth_out_.tex, synth_out_.width, synth_out_.height);
         else if (tap_stage_ == "synthset" && synth && flow_used && A->flow && A->flow->valid() && B) {
             // Everything one synthesis step used, for checking a reimplementation
-            // (tools/train/kestrel_synth.py): <path>.{a,b,out,fwd,bwd}.pfm + .json
+            // (tools/train/kestrel_synth.py): <path>.{a,b,out,fwd,bwd}.pfm + .json,
+            // and {mid0,mid1,mask}.pfm when RIFE's mask was used
             const FlowField &f = *A->flow;
             auto flow_pfm = [&](const std::vector<float> &v, const std::string &p) {
                 std::vector<float> rgb(size_t(f.width) * f.height * 3, 0.0f);
@@ -1030,10 +1031,19 @@ bool Engine::present_one()
                       save_tex(base + ".b.pfm", B->working.tex, B->working.width, B->working.height) &&
                       save_tex(base + ".out.pfm", synth_out_.tex, synth_out_.width, synth_out_.height) &&
                       flow_pfm(f.fwd, base + ".fwd.pfm") && flow_pfm(f.bwd, base + ".bwd.pfm");
+            // RIFE's midpoint motion and occlusion mask, when the synthesis used them.
+            const bool mid = f.has_mid() && settings_.interp.occlusion_mask && A->gpu_flow.has_mid;
+            if (mid) {
+                std::vector<float> m2(f.mask.size() * 2, 0.0f);
+                for (size_t i = 0; i < f.mask.size(); i++)
+                    m2[i * 2] = f.mask[i];
+                ok = ok && flow_pfm(f.mid0, base + ".mid0.pfm") && flow_pfm(f.mid1, base + ".mid1.pfm") &&
+                     flow_pfm(m2, base + ".mask.pfm");
+            }
             if (FILE *j = std::fopen((base + ".json").c_str(), "w")) {
-                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s, \"still\": %.9g}\n",
+                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s, \"still\": %.9g, \"mid\": %s}\n",
                              step.t, std::max(settings_.interp.confidence, 1e-3f),
-                             ctx_->flow_linear() ? "true" : "false", still_used);
+                             ctx_->flow_linear() ? "true" : "false", still_used, mid ? "true" : "false");
                 std::fclose(j);
             }
             KLOGI("debug", "tap synthset (t=%.3f) -> %s.*: %s", step.t, base.c_str(), ok ? "ok" : "failed");

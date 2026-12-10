@@ -329,6 +329,17 @@ if [[ -f "$BUILD/libkestrel-fake-flow.so" ]]; then
             fail "plugin not used"; grep -i "flow\|plugin" "$WORK/plugin.log" | head -5
         fi
     fi
+    # With RIFE-style midpoint motion and an occlusion mask (mask.model): the
+    # engine's masked synthesis must match a NumPy copy of the same maths.
+    if KESTREL_PLUGIN_DIR="$WORK/plugins" run plugin_mask -i "file:$CLIP" -o null -n 40 \
+            --tap "synthset:$WORK/mask_ss@21" \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"target_hz\":120,\"flow_backend\":\"tensorrt\",\"model_path\":\"mask.model\"}}" >/dev/null; then
+        if python3 "$ROOT/tests/tools/check_mask_synth.py" "$WORK/mask_ss" > "$WORK/mask_ss.txt" 2>&1; then
+            pass "occlusion mask: $(head -1 "$WORK/mask_ss.txt")"
+        else
+            fail "occlusion mask synthesis"; cat "$WORK/mask_ss.txt"
+        fi
+    fi
 else
     echo "skipped (built without tests)"
 fi
@@ -353,6 +364,23 @@ PY
             && (( $(counter ncnn synthesised) >= 30 )) \
             && pass "auto chose ncnn, motion $motion px, $(counter ncnn synthesised) synthesised" \
             || { fail "ncnn plugin: motion '$motion'"; grep -E "ncnn|flow" "$WORK/ncnn.log" | head -5; }
+    fi
+    # RIFE's occlusion mask (out1) comes through: logged, and the engine's
+    # masked synthesis matches the NumPy copy. An old export without it is explained.
+    if run ncnn_mask -i "file:$CLIP" -o null -n 40 --tap "synthset:$WORK/ncnn_ss@21" \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"target_hz\":120,\"flow_backend\":\"ncnn\",\"ncnn_model_path\":\"$WORK/const.ncnn.param\"}}" >/dev/null; then
+        if grep -q "with its occlusion mask" "$WORK/ncnn_mask.log" \
+                && python3 "$ROOT/tests/tools/check_mask_synth.py" "$WORK/ncnn_ss" > "$WORK/ncnn_ss.txt" 2>&1; then
+            pass "ncnn occlusion mask: $(head -1 "$WORK/ncnn_ss.txt")"
+        else
+            fail "ncnn occlusion mask"; grep -E "ncnn|flow" "$WORK/ncnn_mask.log" | head -5; cat "$WORK/ncnn_ss.txt" 2>/dev/null
+        fi
+    fi
+    python3 "$ROOT/tests/tools/make_ncnn_flow_model.py" "$WORK/nomask" --no-mask >/dev/null
+    if run ncnn_nomask -i "file:$CLIP" -o null -n 12 \
+            -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_backend\":\"ncnn\",\"ncnn_model_path\":\"$WORK/nomask.ncnn.param\"}}" >/dev/null; then
+        grep -q "no mask output" "$WORK/ncnn_nomask.log" && grep -q "motion estimator: rife-ncnn" "$WORK/ncnn_nomask.log" \
+            && pass "old export without a mask: still used, explained" || fail "ncnn old export"
     fi
     # A missing model is explained, and motion falls back to the CPU estimator.
     if run ncnn_size -i "file:$CLIP" -o null -n 8 \
