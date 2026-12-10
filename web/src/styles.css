@@ -88,6 +88,17 @@ b { font-weight: 600; }
 canvas { display: block; width: 100%; height: auto; border-radius: 6px; }
 canvas[hidden] { display: none; }
 .cap { margin: 8px 0 0; font-size: 13px; color: var(--ink3); }
+
+/* ---- playback controls under the picture ----------------------------------------------- */
+.transport { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.tp-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 14px; }
+.tp-name { color: var(--ink2); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-time { color: var(--ink); white-space: nowrap; }
+.tp-dur { color: var(--ink3); }
+.tp-bar { width: 100%; margin: 6px 0 4px; height: 28px; }
+.tp-buttons { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.tp-btn { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+.tp-play { min-width: 56px; }
 .check, .gain { display: inline-flex; align-items: center; gap: 6px; }
 .gain { margin-left: auto; }
 .gain input { width: 110px; }

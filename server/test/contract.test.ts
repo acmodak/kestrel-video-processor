@@ -100,6 +100,29 @@ for (const kind of kinds()) {
       assert.equal((await req(base, "/api/key/reboot", { method: "POST" })).status, 400);
     });
 
+    test("seek: to or by, numbers checked", async () => {
+      let r = await req(base, "/api/seek", { body: { to: 754.5 } });
+      assert.deepEqual([r.status, r.body], [200, { to: 754.5 }]);
+      assert.deepEqual(engine.last("seek"), { cmd: "seek", to: 754.5 });
+      r = await req(base, "/api/seek", { body: { by: -10 } });
+      assert.deepEqual([r.status, r.body], [200, { to: 90 }]);
+      assert.deepEqual(engine.last("seek"), { cmd: "seek", by: -10 });
+      for (const bad of [{}, { to: 1, by: 1 }, { to: -1 }, { to: "60" }, { by: true }, { to: 1e9 }, { by: null }]) {
+        assert.equal((await req(base, "/api/seek", { body: bad })).status, 400, JSON.stringify(bad));
+      }
+      assert.equal((await req(base, "/api/seek/60", { body: {} })).status, 404);
+    });
+
+    test("pause: set or toggle", async () => {
+      let r = await req(base, "/api/pause", { body: { on: false } });
+      assert.deepEqual([r.status, r.body], [200, { paused: false }]);
+      assert.deepEqual(engine.last("pause"), { cmd: "pause", on: false });
+      r = await req(base, "/api/pause", { body: {} });
+      assert.equal(r.status, 200);
+      assert.deepEqual(engine.last("pause"), { cmd: "pause" });
+      assert.equal((await req(base, "/api/pause", { body: { on: "yes" } })).status, 400);
+    });
+
     test("projector: memory and picture mode validated and forwarded", async () => {
       let r = await req(base, "/api/projector", { body: { memory: 3 } });
       assert.equal(r.status, 200);

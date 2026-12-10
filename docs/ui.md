@@ -124,6 +124,11 @@ it can be bookmarked.
   phone. It is drawn at the size the page shows it (sharp on high-resolution
   screens, up to 1280 pixels wide) about twice a second. It shows the picture
   *before* geometry correction; check geometry on the real screen.
+- **Playback** (under the picture, while a film plays from a file): the
+  file's name, where the film is and how long it runs, a bar to click or drag
+  to any point, buttons to jump back or forward 1 minute or 10 seconds, and
+  play/pause (after the end, play starts again from the beginning). A capture
+  input has no length, so it shows none of this.
 - **Waveform**: brightness of every column of the picture, bottom to top on a
   PQ-spaced scale (equal steps look equally different), labelled in nits on
   the left. Choices above it, remembered by the browser:
@@ -941,6 +946,8 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/auth/login` | `{"password": "..."}`; sets the session cookie |
 | `POST /api/auth/logout` | Ends this session |
 | `POST /api/auth/password` | `{"current": "...", "new": "..."}`; an empty `new` removes the password. Signs out everyone else |
+| `POST /api/seek` | `{"to": seconds}` jumps to that point of the film playing; `{"by": seconds}` jumps from where it is (negative goes back). Returns `{"to": seconds}` |
+| `POST /api/pause` | `{"on": true}` pauses, `{"on": false}` plays, `{}` toggles. Returns `{"paused": bool}` |
 | `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks

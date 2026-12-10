@@ -91,6 +91,10 @@ export class FakeEngine {
         };
       case "key":
         return { ok: true };
+      case "seek":
+        return { ok: true, to: req.to ?? 100 + Number(req.by ?? 0) };
+      case "pause":
+        return { ok: true, paused: req.on ?? true };
       case "projector":
         return { ok: true, memory: req.memory ?? 0, picture_mode: req.picture_mode ?? "", error: "" };
       case "log": {

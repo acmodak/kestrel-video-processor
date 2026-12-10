@@ -150,6 +150,19 @@
     return Math.floor(t / 1000 / reel.every) % reel.frames.length;
   }
   const currentFrame = () => data.reels[reelName()].frames[frameIndex()];
+  const reelSeconds = () => data.reels[reelName()].frames.length * data.reels[reelName()].every;
+  function setPaused(on) {
+    const now = performance.now();
+    if (on && pausedAt == null) pausedAt = now;
+    if (!on && pausedAt != null) { t0 += now - pausedAt; pausedAt = null; }
+  }
+  // The recorded clip loops, so a seek lands anywhere inside it.
+  function seekTo(s) {
+    const d = reelSeconds();
+    const to = Math.min(Math.max(0, s), d - 0.01);
+    t0 = (pausedAt ?? performance.now()) - to * 1000;
+    return to;
+  }
 
   // Recorded source picture (PQ), decoded once per frame.
   const pqCache = new Map();
@@ -275,7 +288,7 @@
     st.calibration = { generator: "off", connected: false, patches: 0, error: "" };
     st.tracks = {};
     st.playback = { state: roomState(st).playback, position: frameIndex() * data.reels[reelName()].every,
-                    duration: data.reels[reelName()].frames.length * data.reels[reelName()].every, can_seek: false,
+                    duration: reelSeconds(), can_seek: reelName() === "clip" && settings.input.source === "file",
                     path: settings.input.source === "file" ? settings.input.path : "" };
     st.source.description = data.reels[reelName()].title + " (recorded)";
     return st;
@@ -404,12 +417,22 @@
                          input: ["file", "decklink", "v4l2", "patterns", "testpattern", "idle"], game: ["on", "off"] },
                automation: room.automation.enabled ? { running: true, port: room.automation.port, clients: 0, error: "" } : { running: false } };
     }
+    if (head === "seek") {
+      const pos = frameIndex() * data.reels[reelName()].every;
+      const to = body && typeof body.to === "number" ? body.to : body && typeof body.by === "number" ? pos + body.by : null;
+      if (to == null) throw new Error('send {"to": seconds} or {"by": seconds}');
+      return { to: seekTo(to) };
+    }
+    if (head === "pause") {
+      setPaused(body && typeof body.on === "boolean" ? body.on : pausedAt == null);
+      return { paused: pausedAt != null };
+    }
     if (head === "key") { if (!KEYS.includes(parts[1])) throw new Error("unknown key"); return { sent: parts[1] }; }
     if (head === "projector") return { memory: 0, picture_mode: "", error: "demo: no projector here" };
     if (head === "luts") { if (method !== "GET") throw new Error(DEMO); return { dir: "/var/lib/kestrel/luts", luts: [] }; }
     if (head === "debug") {
       if (parts[1] === "bypass") Object.assign(bypass, body || {});
-      if (parts[1] === "freeze") { pausedAt = body && body.on ? performance.now() : null; }
+      if (parts[1] === "freeze") setPaused(!!(body && body.on));
       if (parts[1] === "tap" || parts[1] === "trace") throw new Error(DEMO);
       return {};
     }

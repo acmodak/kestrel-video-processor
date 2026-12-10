@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { drawCurve, drawHist, drawHistory, drawWaveform, type Curve, type HistoryPoint, type Waveform } from "../scopes";
 import { usePoll, useStore } from "../store";
 import { Seg } from "../ui";
+import { Transport } from "./Transport";
 import { nits } from "../util";
 
 interface Scopes {
@@ -92,6 +93,7 @@ export function Monitor() {
       <section className="pane picture">
         <div className="preview" ref={previewRef}>{scopes?.preview && <img src={scopes.preview.src} alt="Live picture" />}</div>
         <p className="cap">Processed picture, before geometry correction</p>
+        <Transport />
       </section>
 
       <section className="pane">
