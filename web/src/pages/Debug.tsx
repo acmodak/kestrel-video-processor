@@ -13,7 +13,13 @@ export function Debug() {
   const dbg = (cmd: string, body: object, ok?: (r: { path?: string }) => string) =>
     post<{ path?: string }>("debug/" + cmd, body).then((r) => ok && toast(ok(r))).catch((e) => toast(errMsg(e)));
   const b = status?.bypass || {};
-  const ms: Record<string, number> = status?.timings_ms || {};
+  // Flat rows: CPU stages, then the GPU's ("gpu render", ...). Only numbers.
+  const ms: [string, number][] = [];
+  for (const [k, v] of Object.entries((status?.timings_ms || {}) as Record<string, unknown>)) {
+    if (typeof v === "number") ms.push([k, v]);
+    else if (v && typeof v === "object")
+      for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) if (typeof v2 === "number") ms.push([`${k} ${k2}`, v2]);
+  }
   return (
     <>
       <Group title="Bypass a stage">
@@ -48,7 +54,7 @@ export function Debug() {
       <Group title="Timings (ms per frame)">
         <table className="timings">
           <tbody>
-            {Object.entries(ms).map(([k, v]) => (
+            {ms.map(([k, v]) => (
               <tr key={k}>
                 <td>{k}</td>
                 <td>{v.toFixed(2)}</td>

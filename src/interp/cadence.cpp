@@ -139,12 +139,21 @@ double choose_refresh(double src, double target, const std::vector<double> &avai
         return avail.empty() ? target : avail.front();
     double best = 0, best_err = 1e9;
     // Prefer exact multiples the display offers; among them, the closest to target.
+    // When interpolating, half steps from 2.5x up count too (23.976 -> 59.94 where
+    // the link stops at 60 Hz, as HDMI 2.0 at 4K): every in-between frame is made,
+    // so there is no 3:2 judder, and it beats showing the film at 1:1 with nothing
+    // to make. Without interpolation (any_rate) only whole multiples.
     for (double hz : avail) {
-        double k = hz / src;
-        double kr = std::round(k);
-        if (kr < 1 || std::fabs(k - kr) > 0.0002 * kr)
+        const double k = hz / src;
+        const double kr = std::round(k), k2 = std::round(2 * k);
+        double penalty;
+        if (kr >= 1 && std::fabs(k - kr) <= 0.0002 * kr)
+            penalty = 0;
+        else if (!any_rate && k2 >= 5 && std::fabs(2 * k - k2) <= 0.0002 * k2)
+            penalty = 0.5; // a whole multiple as close to the target wins
+        else
             continue;
-        double err = std::fabs(hz - target) + (hz > target + 0.5 ? 0.25 : 0.0);
+        double err = std::fabs(hz - target) + (hz > target + 0.5 ? 0.25 : 0.0) + penalty;
         if (err < best_err) {
             best_err = err;
             best = hz;
