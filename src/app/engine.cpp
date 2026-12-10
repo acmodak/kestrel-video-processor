@@ -237,6 +237,9 @@ bool Engine::init()
                                   : make_null_sink(*ctx_, m, out.sink == "null-paced");
     }
     KLOGI("engine", "source %.3f fps -> output %.3f Hz (%s)", fps, out_hz_, sink_->name());
+    rate_for_refresh_ = settings_.display.refresh_hz;
+    rate_for_target_ = settings_.interp.target_hz;
+    rate_for_interp_ = settings_.interp.enabled;
 
     applied_version_ = 0; // force apply
     apply_settings_if_changed();
@@ -328,6 +331,7 @@ void Engine::apply_settings_if_changed()
     uint64_t v = settings_version_.load();
     if (v == applied_version_)
         return;
+    bool interp_wanted = false;
     {
         std::lock_guard<std::mutex> lk(settings_m_);
         if (pending_.log_level != settings_.log_level) {
@@ -336,6 +340,7 @@ void Engine::apply_settings_if_changed()
             KLOGI("engine", "log level: %s", log_level_name(log_level()));
         }
         settings_ = pending_;
+        interp_wanted = settings_.interp.enabled; // before the debug bypass: a bypass is an A/B, not a new rate
         // Debug bypasses act on an effective copy.
         if (bypass_.tonemap) settings_.tonemap.enabled = false;
         if (bypass_.lut) settings_.calibration.enabled = false;
@@ -369,6 +374,19 @@ void Engine::apply_settings_if_changed()
         if (game) {
             settings_.tonemap.lookahead_frames = 0;
             settings_.interp.enabled = false;
+            interp_wanted = false;
+        }
+        // Motion turned on or off, or Output rate / Refresh changed while a
+        // film plays: the display rate follows (it was only picked at open).
+        if (source_ && rate_for_interp_ >= 0 &&
+            (int(interp_wanted) != rate_for_interp_ || settings_.display.refresh_hz != rate_for_refresh_ ||
+             (interp_wanted && settings_.interp.target_hz != rate_for_target_))) {
+            const double before = out_hz_;
+            pick_output_rate(interp_wanted);
+            if (std::fabs(out_hz_ - before) > 0.001) {
+                KLOGI("engine", "output rate %.3f -> %.3f Hz (motion %s)", before, out_hz_, interp_wanted ? "on" : "off");
+                first_present_ = true; // restart the clock and refresh timing at the new rate
+            }
         }
         // Display queue: frames rendered ahead of their refresh. Game mode keeps
         // the shortest that still double-buffers.
@@ -1154,20 +1172,31 @@ void Engine::restart_source()
     }
     resume_at_ = -1;
     // Follow the new source's frame rate.
+    pick_output_rate(settings_.interp.enabled);
+    KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(),
+          snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0), out_hz_);
+}
+
+void Engine::pick_output_rate(bool interp_on)
+{
+    rate_for_refresh_ = settings_.display.refresh_hz;
+    rate_for_target_ = settings_.interp.target_hz;
+    rate_for_interp_ = interp_on;
+    if (!sink_ || !sink_->realtime() || !source_)
+        return;
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
-    double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
-                    : settings_.interp.enabled       ? settings_.interp.target_hz
-                                                     : 0.0;
-    if (sink_->realtime()) {
-        std::vector<double> rates;
-        const DisplayMode cur = sink_->mode();
-        for (auto &m : sink_->modes())
-            if (m.width == cur.width && m.height == cur.height)
-                rates.push_back(m.refresh);
-        sink_->set_mode({cur.width, cur.height, choose_refresh(fps, target, rates)});
-        out_hz_ = sink_->mode().refresh;
-    }
-    KLOGI("engine", "input switched: %s (%.3f fps -> %.3f Hz)", src_info_.description.c_str(), fps, out_hz_);
+    const double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
+                          : interp_on                       ? settings_.interp.target_hz
+                                                            : 0.0;
+    std::vector<double> rates;
+    const DisplayMode cur = sink_->mode();
+    for (auto &m : sink_->modes())
+        if (m.width == cur.width && m.height == cur.height)
+            rates.push_back(m.refresh);
+    const double hz = choose_refresh(fps, target, rates);
+    if (std::fabs(hz - cur.refresh) > 0.001)
+        sink_->set_mode({cur.width, cur.height, hz});
+    out_hz_ = sink_->mode().refresh;
 }
 
 // A screen's swapchain reports a generic colour space (usually sRGB). What goes
