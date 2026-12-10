@@ -8,7 +8,7 @@
 // revert, layers (without the base), remote keys, seek and pause, projector,
 // debug commands, logs and the log download, and the web UI's files. Still only in the Python
 // server (answered here with 501): base settings, backups, profiles, LUTs, room
-// control and the automation server, daily log files.
+// control and the automation server, daily log files, remote-debugging access.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -29,7 +29,7 @@ const SCALES = new Set(["source", "display"]);
 const DEBUG_CMDS = new Set(["bypass", "trace", "tap", "freeze", "step"]);
 const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back"]);
 const SEEK_LIMIT = 7 * 24 * 3600; // seconds; anything longer is a mistake
-const NOT_YET = new Set(["base", "backups", "profiles", "luts", "room"]);
+const NOT_YET = new Set(["base", "backups", "profiles", "luts", "room", "remote-debug"]);
 const JSON_LIMIT = 1 << 20;
 const LUT_LIMIT = 64 << 20; // same as luts.py MAX_BYTES
 const MIME: Record<string, string> = {

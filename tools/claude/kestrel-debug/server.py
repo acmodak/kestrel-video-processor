@@ -5,12 +5,20 @@ hardware checks, the full kestrel-diag report, the picture itself.
 
 Python standard library only (nothing to install on the box). It runs as the
 user who started Claude Code there, who needs to be in group `kestrel` (the
-engine socket) and `systemd-journal` (the journal). Read-only by default:
-commands that change the picture or playback (bypass, freeze, step, pause,
-seek, set_settings, revert, key) work only when /etc/kestrel/remote-debug.json
-says {"allow_control": true}. Saving settings, stopping the engine and
-talking to the projector are never offered. Passwords are blanked in
-everything returned.
+engine socket) and `systemd-journal` (the journal).
+
+Access, chosen in the web UI (Security → Remote debugging) or by the admin:
+  off      every tool refuses
+  read     look only (the default)
+  control  also the commands that change the picture or playback (bypass,
+           freeze, step, pause, seek, set_settings, revert, key); each one is
+           written to the engine's log (module "remote") so the web UI lists it
+/etc/kestrel/remote-debug.json ({"access": LEVEL}, or the older
+{"allow_control": true}) wins when it exists; otherwise the web UI's
+/var/lib/kestrel/remote-debug.json, whose control ends at a time or at the
+next restart (then: read). Same rules as ui/kestrel_ui/remote_debug.py.
+Saving settings, stopping the engine and talking to the projector are never
+offered. Passwords are blanked in everything returned.
 """
 
 import base64
@@ -26,9 +34,12 @@ import tempfile
 import time
 import zlib
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SOCK = os.environ.get("KESTREL_SOCKET", "/run/kestrel/kestreld.sock")
 POLICY = os.environ.get("KESTREL_DEBUG_POLICY", "/etc/kestrel/remote-debug.json")
+UI_POLICY = os.environ.get("KESTREL_DEBUG_UI_POLICY", "/var/lib/kestrel/remote-debug.json")
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+LEVELS = ("off", "read", "control")
 RUN_DIR = os.path.dirname(SOCK)
 TEXT_LIMIT = 100_000  # characters per tool answer; more goes to a file
 
@@ -41,6 +52,13 @@ def log(msg):
 
 
 # ---------------------------------------------------------------- helpers
+
+def _paths(patch, prefix=""):
+    """Setting paths in a settings patch (values left out)."""
+    out = []
+    for k, v in patch.items() if isinstance(patch, dict) else []:
+        out += _paths(v, f"{prefix}{k}.") if isinstance(v, dict) else [f"{prefix}{k}"]
+    return out
 
 SECRET = re.compile(r"password|passwd|secret|token|credential|api_?key", re.I)
 URL_CRED = re.compile(r"(\w+://)[^/@\s]+@")
@@ -65,12 +83,54 @@ def redact_text(text):
                   r'\1"(removed)"', text)
 
 
-def allow_control():
+def _policy_file(path):
     try:
-        with open(POLICY) as f:
-            return bool(json.load(f).get("allow_control"))
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError):
-        return False
+        return {}
+
+
+def access():
+    """(level, where it comes from) — see the top of this file."""
+    d = _policy_file(POLICY)
+    if d is not None:
+        if d.get("access") in LEVELS:
+            return d["access"], POLICY
+        return ("control" if d.get("allow_control") is True else "read"), POLICY
+    d = _policy_file(UI_POLICY) or {}
+    lvl = d.get("access")
+    if lvl not in LEVELS:
+        return "read", "default"
+    until, boot = d.get("until") or 0, d.get("boot_id") or ""
+    if until and time.time() >= until:
+        return "read", "web UI (control ended)"
+    if boot and boot != read_text(BOOT_ID).strip():
+        return "read", "web UI (control ended at restart)"
+    if lvl == "control" and not until and not boot:
+        return "read", "web UI (control without an end is ignored)"
+    if lvl == "control":
+        left = f"until {time.strftime('%H:%M', time.localtime(until))}" if until else "until the box restarts"
+        return lvl, f"web UI, {left}"
+    return lvl, "web UI"
+
+
+def box_user():
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return str(os.getuid())
+
+
+def allow_control():
+    return access()[0] == "control"
+
+
+HOW_TO = "web UI → Security → Remote debugging"
 
 
 def run(argv, timeout=20):
@@ -245,7 +305,9 @@ def tool_overview(_):
         parts += [f"{l['time']} {l['level']} {l['module']}: {l['message']}" for l in bad[-30:]]
     except (RuntimeError, OSError, ValueError) as ex:
         parts.append(f"engine: {ex}")
-    parts.append(f"remote control commands: {'allowed' if allow_control() else 'off (read-only)'}")
+    lvl, src = access()
+    parts.append(f"remote debugging access: {lvl} ({src})" +
+                 ("" if lvl == "control" else f"; control commands need control ({HOW_TO})"))
     return clip("\n".join(parts))
 
 
@@ -277,8 +339,8 @@ def tool_engine(a):
     if not isinstance(args, dict):
         raise ValueError("args must be an object")
     if cmd in CONTROL_CMDS and not allow_control():
-        raise PermissionError(f"'{cmd}' changes the picture or playback; it is off on this box. "
-                              f'To allow it: {{"allow_control": true}} in {POLICY}')
+        raise PermissionError(f"'{cmd}' changes the picture or playback; access on this box is "
+                              f"'{access()[0]}'. The owner can allow it for a while: {HOW_TO}")
     if cmd not in READ_CMDS | CONTROL_CMDS:
         raise PermissionError(f"'{cmd}' is not offered. Read: {sorted(READ_CMDS)}; control: {sorted(CONTROL_CMDS)}")
     # Trace and tap files go to the engine's runtime folder (group kestrel can read it).
@@ -288,6 +350,12 @@ def tool_engine(a):
             raise PermissionError(f"trace/tap paths must be under {RUN_DIR}/ or /tmp/")
     if cmd == "trace":
         args.setdefault("max_mb", 64)
+    if cmd in CONTROL_CMDS:
+        # Logged by the engine (module "remote"), listed in the web UI. Setting
+        # names only for set_settings: values can be passwords.
+        what = ", ".join(_paths(args.get("patch") or {})) if cmd == "set_settings" else \
+            json.dumps(redact(args), separators=(",", ":"))
+        args["via"] = f"kestrel-debug ({box_user()}): {cmd} {what}"[:300]
     e = Engine()
     r = e.ask(**args, cmd=cmd)
     e.close()
@@ -576,6 +644,9 @@ def tool_list():
 def call(name, args):
     for n, fn, *_ in TOOLS:
         if n == name:
+            if access()[0] == "off":
+                return {"content": [{"type": "text", "text": f"Remote debugging is off on this box. The owner can "
+                                     f"turn it on: {HOW_TO}."}], "isError": True}
             try:
                 r = fn(args or {})
                 content = r if isinstance(r, list) else [{"type": "text", "text": r}]
@@ -587,7 +658,7 @@ def call(name, args):
 
 
 def main():
-    log(f"{VERSION} started; socket {SOCK}; control {'allowed' if allow_control() else 'off'}")
+    log(f"{VERSION} started; socket {SOCK}; access {'%s (%s)' % access()}")
     for line in sys.stdin:
         line = line.strip()
         if not line:

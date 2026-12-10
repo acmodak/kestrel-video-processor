@@ -39,6 +39,7 @@
   // ---- state -----------------------------------------------------------------------
 
   let settings, saved, base = null, profiles = {}, backups = [], room, pausedAt = null, t0 = performance.now();
+  let remoteDebug = "read";
   let counters = { ingested: 0, presented: 0, synthesized: 0, flow_late: 0, flow_failed: 0, dropped: 0, scene_cuts: 0, render_errors: 0 };
   const bypass = { tonemap: false, interp: false, warp: false, lut: false };
 
@@ -426,6 +427,15 @@
     if (head === "pause") {
       setPaused(body && typeof body.on === "boolean" ? body.on : pausedAt == null);
       return { paused: pausedAt != null };
+    }
+    if (head === "remote-debug") {
+      if (method === "POST") {
+        if (!body || !["off", "read", "control"].includes(body.access)) throw new Error("access must be off, read or control");
+        if (body.access === "control") throw new Error("set a web UI password first: anyone on the network could turn this on");
+        remoteDebug = body.access;
+      }
+      return { access: remoteDebug, source: remoteDebug === "read" ? "default" : "web", until: 0, until_restart: false,
+               locked: false, password_set: false, commands: [] };
     }
     if (head === "key") { if (!KEYS.includes(parts[1])) throw new Error("unknown key"); return { sent: parts[1] }; }
     if (head === "projector") return { memory: 0, picture_mode: "", error: "demo: no projector here" };
