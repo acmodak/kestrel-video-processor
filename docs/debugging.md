@@ -172,3 +172,33 @@ contrast recovery off for that reason. On a real GPU, if you see flickering
 blocks in bright detail, set contrast recovery to 0 and report it with a `tap`
 of the frame.
 
+
+## Letting Claude look at the box
+
+`tools/claude` is a Claude Code plugin marketplace with one plugin,
+**kestrel-debug**: a small tool server (Python standard library only) that
+lets a Claude Code session on the box check the engine's status and
+counters, record a trace, look at any pipeline stage (a 1:1 crop or the
+whole frame), and read the journal, driver, GPU, display, audio and thread
+state. It is read-only unless you allow control (below).
+
+Set up once, on the box, as your own user:
+
+```sh
+sudo usermod -aG kestrel,systemd-journal $USER      # then log out and back in
+curl -fsSL https://claude.ai/install.sh | bash        # Claude Code
+claude plugin marketplace add /usr/local/share/kestrel/tools/claude   # /usr/share/... for the .deb
+claude plugin install kestrel-debug@kestrel
+```
+
+(From a source checkout, `~/kestrel-video-processor/tools/claude` works too.)
+Then start `claude` on the box while a film plays and describe what you see;
+it starts with `kestrel_overview`.
+
+- **Read-only by default.** Commands that change the picture or playback
+  (bypass, freeze, step, pause, seek, unsaved settings, revert, key) work only
+  with `{"allow_control": true}` in `/etc/kestrel/remote-debug.json`.
+- **Never offered:** saving settings, stopping the engine, projector
+  commands, reading `auth.json`, a free shell. Passwords, secrets and tokens
+  are blanked in every answer.
+- Trace and tap files go to `/run/kestrel` or `/tmp` only.

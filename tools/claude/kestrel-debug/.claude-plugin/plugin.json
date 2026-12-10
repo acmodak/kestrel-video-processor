@@ -1,0 +1,8 @@
+{
+  "name": "kestrel-debug",
+  "version": "0.1.0",
+  "description": "Tools for Claude to inspect a running Kestrel box: engine status and counters, logs, journal, driver and hardware checks, the kestrel-diag report, the picture. Read-only unless the box allows control.",
+  "author": { "name": "Kestrel project" },
+  "homepage": "https://github.com/acmodak/kestrel-video-processor/blob/main/docs/debugging.md",
+  "license": "GPL-3.0-or-later"
+}

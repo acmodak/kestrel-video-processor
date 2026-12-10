@@ -1,0 +1,11 @@
+{
+  "name": "kestrel",
+  "owner": { "name": "Kestrel project" },
+  "plugins": [
+    {
+      "name": "kestrel-debug",
+      "source": "./kestrel-debug",
+      "description": "Tools for Claude to inspect a running Kestrel box: engine status and counters, logs, journal, driver and hardware checks, the picture. Read-only unless the box allows control."
+    }
+  ]
+}
