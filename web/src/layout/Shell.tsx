@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The page frame: top bar, signal chain, rail of pages.
+import { LoadPill } from "./LoadStrip";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, post } from "../api";
 import { PAGES } from "../pages";
@@ -53,6 +54,7 @@ export function TopBar({ theme }: { theme: ReactNode }) {
         <span className={"conn" + (connected ? " ok" : "")} role="status" title={connected ? "Engine connected" : "Engine not answering"} />
       </div>
       <div className="actions">
+        <LoadPill />
         {theme}
         <select aria-label="Load a profile" value="" onFocus={() => api<{ profiles: string[] }>("profiles").then((r) => setProfiles(r.profiles)).catch(() => {})}
           onChange={(e) => e.target.value && run(`profiles/${encodeURIComponent(e.target.value)}/load`, "Loaded " + e.target.value)}>

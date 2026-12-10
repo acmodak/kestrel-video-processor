@@ -4,6 +4,7 @@ import { post } from "../api";
 import { useStore } from "../store";
 import { Group, Note, Row, Switch } from "../ui";
 import { errMsg } from "../util";
+import { LoadStrip } from "../layout/LoadStrip";
 
 const BYPASS: [string, string][] = [["tonemap", "Tone mapping"], ["interp", "Interpolation"], ["warp", "Geometry / NLS"], ["lut", "3D LUT"]];
 
@@ -22,6 +23,9 @@ export function Debug() {
   }
   return (
     <>
+      <Group title="Load">
+        <LoadStrip />
+      </Group>
       <Group title="Bypass a stage">
         {BYPASS.map(([k, n]) => (
           <Row key={k} name={n}>

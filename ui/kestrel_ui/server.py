@@ -39,6 +39,7 @@
     POST /api/room              replace the room configuration (validated)
     POST /api/room/test/<n>     run trigger n now
     POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
+    GET  /api/load              how busy the box is: CPU (box, engine, its threads), memory, GPU
     POST /api/seek              {"to": seconds} or {"by": seconds}: jump in the film playing
     POST /api/pause             {"on": true | false}, or {} to toggle
     GET  /api/remote-debug      what Claude's kestrel-debug tools may do on the box, and
@@ -80,6 +81,7 @@ from .engine_client import EngineClient, EngineError
 from .luts import MAX_BYTES, Luts
 from .png import encode_rgb
 from .profiles import Profiles
+from .load import Load
 from .remote_debug import RemoteDebug
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (React); see docs/build.md
@@ -138,8 +140,9 @@ def _paths(patch, prefix=""):
 
 class Api:
     def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
-                 daily=None, remote_debug=None):
+                 daily=None, remote_debug=None, load=None):
         self.engine = engine
+        self.load = load  # load.Load (or None)
         self.remote_debug = remote_debug  # remote_debug.RemoteDebug (or None)
         self.daily = daily  # archive.DailyLogs (or None)
         self.profiles = profiles
@@ -337,6 +340,8 @@ class Api:
                 self.luts.delete(parts[1])
                 slog.info("LUT %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "load" and len(parts) == 1 and method == "GET":
+            return 200, self.load.get() if self.load else {}
         if head == "remote-debug" and len(parts) == 1 and self.remote_debug:
             if method == "GET":
                 return 200, self.remote_debug_info()
@@ -581,8 +586,10 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
     # Daily log files: their own engine connection, like the room watcher.
     daily = archive.DailyLogs(state_dir, EngineClient(socket_path))
     threading.Thread(target=daily.run, daemon=True).start()
+    load = Load()
+    load.start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation, auth, daily, RemoteDebug(state_dir))
+              room, automation, auth, daily, RemoteDebug(state_dir), load)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)
