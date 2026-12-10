@@ -171,6 +171,10 @@ private:
     std::vector<WorkingFrame> pool_;
     bool eof_ = false;
     int64_t last_shown_ = -1;
+    // Real time: the first frame of the pair now on screen. The motion worker
+    // skips queued pairs before it: their moment has passed, and working on
+    // them would only make every later pair late too. -1: offline, skip nothing.
+    std::atomic<int64_t> flow_needed_from_{-1};
     WorkingFrame synth_out_;
 
     // analysis lane
@@ -192,6 +196,7 @@ private:
     bool flow_rebuild_ = false;           // backend or model changed (under flow_m_)
     std::string flow_backend_;
     std::atomic<double> flow_ms_{0};
+    std::atomic<int64_t> flow_skipped_{0}; // pairs dropped because the picture had passed them
 
     // placement cache
     Placement placement_;

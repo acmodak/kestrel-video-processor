@@ -107,6 +107,24 @@ static const char *kSynthBody = R"(
     color.a = 1.0;
 )";
 
+Synthesizer::~Synthesizer()
+{
+    for (pl_tex &t : spare_)
+        pl_tex_destroy(ctx_.gpu(), &t);
+}
+
+pl_tex Synthesizer::spare(int i)
+{
+    if (!spare_[i]) {
+        tex_ensure(ctx_.gpu(), &spare_[i], tex_desc(1, 1, ctx_.fmt_flow(), false, false, true));
+        if (spare_[i]) {
+            const float zero[2] = {0.0f, 0.0f};
+            tex_upload(ctx_.gpu(), spare_[i], zero);
+        }
+    }
+    return spare_[i];
+}
+
 bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlow *flow,
                       const SynthParams &p, WorkingFrame &out)
 {
@@ -116,11 +134,25 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     out.width = a.width;
     out.height = a.height;
 
-    const bool use_flow = p.use_flow && flow && flow->fwd;
-    // Bind something valid for the flow samplers even without flow.
-    pl_tex ff = use_flow ? flow->fwd : a.tex, fb = use_flow ? flow->bwd : a.tex;
+    const bool use_flow = p.use_flow && flow && flow->fwd && flow->bwd;
     const bool use_mid = use_flow && flow->has_mid && p.use_mask;
-    pl_tex fm0 = use_mid ? flow->mid0 : ff, fm1 = use_mid ? flow->mid1 : ff, fmk = use_mid ? flow->mask : ff;
+    // Unused samplers get their own stand-ins: never one texture twice.
+    pl_tex ff = use_flow ? flow->fwd : spare(0), fb = use_flow ? flow->bwd : spare(1);
+    pl_tex fm0 = use_mid ? flow->mid0 : spare(2), fm1 = use_mid ? flow->mid1 : spare(3),
+           fmk = use_mid ? flow->mask : spare(4);
+    {
+        const pl_tex all[7] = {a.tex, b.tex, ff, fb, fm0, fm1, fmk};
+        for (int i = 0; i < 7; i++)
+            for (int j = i + 1; j < 7; j++)
+                if (!all[i] || all[i] == all[j]) {
+                    static bool said = false;
+                    if (!said) {
+                        said = true;
+                        KLOGE("synth", "a texture is missing or bound twice (%d, %d); not synthesising", i, j);
+                    }
+                    return false;
+                }
+    }
     const auto flow_sample = use_flow && !ctx_.flow_linear() ? PL_TEX_SAMPLE_NEAREST
                                                              : PL_TEX_SAMPLE_LINEAR;
 
