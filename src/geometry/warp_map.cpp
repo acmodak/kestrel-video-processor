@@ -109,7 +109,7 @@ WarpMap build_warp_map(const Placement &p, const GeometrySettings &g, int out_w,
     m.uv.resize(size_t(gw) * gh * 2);
     m.identity = !p.needs_warp;
 
-    NlsCurve nls(p.nls);
+    NlsCurve nls_h(p.nls_h), nls_v(p.nls_v);
     const float ow = float(out_w), oh = float(out_h);
     const float aspect = ow / oh;
     const bool geo = g.enabled;
@@ -142,13 +142,22 @@ WarpMap build_warp_map(const Placement &p, const GeometrySettings &g, int out_w,
                 }
             }
 
-            // NLS: output position across the picture -> uniformly-stretched position.
-            if (p.nls.enabled) {
+            // NLS: output position across the picture -> uniformly-stretched
+            // position, separately along each axis.
+            if (p.nls_h.enabled) {
                 float px = qx * ow;
                 if (px >= p.dst.x0 && px <= p.dst.x1) {
                     float s = (px - p.dst.x0) / p.dst.w();
-                    px = p.dst.x0 + nls.inverse(s) * p.dst.w();
+                    px = p.dst.x0 + nls_h.inverse(s) * p.dst.w();
                     qx = px / ow;
+                }
+            }
+            if (p.nls_v.enabled) {
+                float py = qy * oh;
+                if (py >= p.dst.y0 && py <= p.dst.y1) {
+                    float s = (py - p.dst.y0) / p.dst.h();
+                    py = p.dst.y0 + nls_v.inverse(s) * p.dst.h();
+                    qy = py / oh;
                 }
             }
             m.uv[(size_t(j) * gw + i) * 2 + 0] = qx;

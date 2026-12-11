@@ -31,7 +31,7 @@ export const PAGES: Page[] = [
     <GroupsPage groups={[
       ["Screen", ["aspect.screen_aspect", "aspect.anamorphic_factor", "aspect.mode", "aspect.vertical_anchor"]],
       ["Detection", ["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits", "aspect.keep_subtitles"]],
-      ["Non-linear stretch", ["aspect.nls_strength", "aspect.nls_center"]],
+      ["Non-linear stretch", ["aspect.nls_strength", "aspect.nls_center", "aspect.nls_squeeze", "aspect.nls_crop"]],
       ["Masks", ["aspect.mask_top", "aspect.mask_bottom", "aspect.mask_left", "aspect.mask_right"]],
     ]} />) },
   { id: "motion", title: "Motion", section: "Picture", render: () => (

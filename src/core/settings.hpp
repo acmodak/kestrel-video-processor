@@ -47,7 +47,9 @@ struct AspectSettings {
     float screen_aspect = 16.0f / 9.0f;  // physical screen shape (2.35, 2.40 for scope)
     std::string mode = "fit";            // fit | fill_height | fill_width | nls | crop_fill
     float nls_strength = 0.5f;           // 0..1 share of the expansion done non-linearly
-    float nls_center = 0.6f;             // protected (linear) centre width fraction
+    float nls_center = 0.6f;             // protected (linear) centre fraction, both axes
+    float nls_squeeze = 0.3f;            // 0..1 share of the shape change done by squeezing the other axis
+    float nls_crop = 0.0f;               // 0..0.25 share of the picture cut off (zoom) before stretching
     float anamorphic_factor = 1.0f;      // horizontal squeeze for an A-lens (1.33, 1.25, 1.5)
     std::string vertical_anchor = "center"; // center | top | bottom (CIW shift)
     float mask_top = 0, mask_bottom = 0, mask_left = 0, mask_right = 0; // fractions of output

@@ -12,6 +12,8 @@
     "mask_top": 0.0,
     "mode": "fit",
     "nls_center": 0.6,
+    "nls_crop": 0.0,
+    "nls_squeeze": 0.3,
     "nls_strength": 0.5,
     "screen_aspect": 1.77778,
     "vertical_anchor": "center"

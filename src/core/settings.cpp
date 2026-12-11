@@ -22,7 +22,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve,
                                                 contrast_recovery, knee_offset, brightness, knee, steepness,
                                                 scene_target, bright_area_limit, target_speed)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
-                                                nls_strength, nls_center, anamorphic_factor,
+                                                nls_strength, nls_center, nls_squeeze, nls_crop, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
                                                 mask_right, detect_threshold, detect_hold_frames,
                                                 dark_frame_nits, keep_subtitles)
@@ -269,6 +269,8 @@ const std::vector<Range<float>> &float_ranges()
         {"aspect.screen_aspect", 1.0f, 3.0f, [](Settings &s) { return &s.aspect.screen_aspect; }},
         {"aspect.nls_strength", 0, 1, [](Settings &s) { return &s.aspect.nls_strength; }},
         {"aspect.nls_center", 0, 1, [](Settings &s) { return &s.aspect.nls_center; }},
+        {"aspect.nls_squeeze", 0, 1, [](Settings &s) { return &s.aspect.nls_squeeze; }},
+        {"aspect.nls_crop", 0, 0.25f, [](Settings &s) { return &s.aspect.nls_crop; }},
         {"aspect.anamorphic_factor", 1, 2, [](Settings &s) { return &s.aspect.anamorphic_factor; }},
         {"aspect.mask_top", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_top; }},
         {"aspect.mask_bottom", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_bottom; }},

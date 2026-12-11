@@ -73,6 +73,8 @@ Menu::Menu()
             {"Detect black bars", K::Bool, "aspect.auto_detect"},
             {"Keep subtitles in view", K::Bool, "aspect.keep_subtitles"},
             {"NLS strength", K::Number, "aspect.nls_strength", 0.05, {}, "", 2},
+            {"NLS squeeze", K::Number, "aspect.nls_squeeze", 0.05, {}, "", 2},
+            {"NLS crop", K::Number, "aspect.nls_crop", 0.01, {}, "", 2},
         }},
         {"motion", "Motion", {
             {"Interpolation", K::Bool, "interp.enabled"},
