@@ -67,6 +67,7 @@ bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out, bool want_mi
 // weight each by its forward/backward consistency, and fall back to the nearer
 // real frame where neither side is trustworthy (occlusions, text, cuts).
 static const char *kSynthHeader = R"(
+const float MID_SMOOTH = 8.0; // flow pixels: reach of the motion averaged where it is unreliable
 vec2 fwd_at(vec2 uv) { return texture(flow_fwd, uv).xy * flow_inv; }
 vec2 bwd_at(vec2 uv) { return texture(flow_bwd, uv).xy * flow_inv; }
 bool inside(vec2 p) { return all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0))); }
@@ -85,18 +86,12 @@ static const char *kSynthBody = R"(
         vec2 m0 = texture(flow_mid0, uv).xy * flow_inv;
         vec2 m1 = texture(flow_mid1, uv).xy * flow_inv;
         float mk = texture(flow_mask, uv).x;
-        vec2 xa = uv + 2.0 * t_val * m0;
-        vec2 xb = uv + 2.0 * (1.0 - t_val) * m1;
-        float wa = (1.0 - t_val) * mk * float(inside(xa));
-        float wb = t_val * (1.0 - mk) * float(inside(xb));
-        color = wa + wb > 1e-4 ? (texture(tex_a, xa) * wa + texture(tex_b, xb) * wb) / (wa + wb) : near_c;
         if (mid_conf > 0.0) {
-            // Where the motion can't be trusted, fall back to the nearer real
-            // frame here only (the CPU path's check, in RIFE's terms): the
-            // motion A -> B should be the same at both ends of this pixel's
-            // path. Blurred, fast motion that RIFE can't follow fails it and
-            // would otherwise tear. Fast motion gets a little more slack, and
-            // where the mask already chose one side (an occlusion RIFE saw)
+            // Where the motion can't be trusted (the CPU path's check, in
+            // RIFE's terms): the motion A -> B should be the same at both ends
+            // of this pixel's path. Blurred, fast motion that RIFE can't follow
+            // fails it and would tear. Fast motion gets a little more slack,
+            // and where the mask already chose one side (an occlusion RIFE saw)
             // the difference is expected, so it counts much less.
             vec2 v = texture(flow_mid1, uv).xy - texture(flow_mid0, uv).xy;
             vec2 pa = uv + m0, pb = uv + m1;
@@ -104,8 +99,32 @@ static const char *kSynthBody = R"(
             vec2 vb = texture(flow_mid1, pb).xy - texture(flow_mid0, pb).xy;
             float e = length(va - vb) / (1.0 + 0.1 * length(v));
             e *= mix(0.3, 1.0, 1.0 - abs(2.0 * mk - 1.0));
-            color = mix(near_c, color, smoothstep(0.5 * mid_conf, mid_conf, exp(-e * e)));
+            float trust = smoothstep(0.5 * mid_conf, mid_conf, exp(-e * e));
+            // There, follow the motion of the neighbourhood (5x5 taps over
+            // MID_SMOOTH flow pixels each way) instead of this pixel's own.
+            // Not the nearer real frame: that is from another moment, so
+            // patches of it beside made pixels put a moving object in two
+            // places at once (a see-through double on fast pans).
+            if (trust < 0.999) {
+                vec2 s0 = vec2(0.0), s1 = vec2(0.0);
+                float sk = 0.0;
+                for (int j = -2; j <= 2; j++)
+                    for (int i = -2; i <= 2; i++) {
+                        vec2 o = uv + vec2(float(i), float(j)) * (0.5 * MID_SMOOTH) * flow_inv;
+                        s0 += texture(flow_mid0, o).xy;
+                        s1 += texture(flow_mid1, o).xy;
+                        sk += texture(flow_mask, o).x;
+                    }
+                m0 = mix(s0 * flow_inv / 25.0, m0, trust);
+                m1 = mix(s1 * flow_inv / 25.0, m1, trust);
+                mk = mix(sk / 25.0, mk, trust);
+            }
         }
+        vec2 xa = uv + 2.0 * t_val * m0;
+        vec2 xb = uv + 2.0 * (1.0 - t_val) * m1;
+        float wa = (1.0 - t_val) * mk * float(inside(xa));
+        float wb = t_val * (1.0 - mk) * float(inside(xb));
+        color = wa + wb > 1e-4 ? (texture(tex_a, xa) * wa + texture(tex_b, xb) * wb) / (wa + wb) : near_c;
         if (still_px > 0.0) {
             float m = length(texture(flow_mid1, uv).xy - texture(flow_mid0, uv).xy);
             color = mix(near_c, color, smoothstep(still_px, 2.0 * still_px, m));

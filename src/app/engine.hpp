@@ -149,9 +149,11 @@ private:
     // its motion is applied (interp.cut_match). Caller holds flow_m_ when
     // passing `motion` from flow_stats_.
     bool honours_cut(const PairMotion *motion) const;
-    // Uploads at most one motion texture for the pairs from `from` a few
-    // ahead (present lane, after presenting). Returns the time it took (ms).
+    // Uploads motion textures for the pairs from `from` a few ahead (present
+    // lane, after presenting), at the rate the source needs them plus a
+    // margin: one or two a refresh. Returns the time it took (ms).
     double upload_ahead(int64_t from, bool wanted);
+    double upload_credit_ = 0; // textures upload_ahead may still send (present lane)
     // Smoothness for the pair starting at frame `a` (motion-adaptive mode).
     float adaptive_strength(int64_t a, double fps);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,

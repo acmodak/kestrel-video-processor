@@ -64,6 +64,13 @@ FlowStats measure_flow(const FlowField &f)
         for (int x = 0; x < w; x++) {
             const size_t i = (size_t(y) * w + x) * 2;
             const float dx = f.fwd[i], dy = f.fwd[i + 1];
+            // NaN motion (a broken estimate) fails every comparison, so it is
+            // caught here before it could become an index: it disagrees.
+            if (!std::isfinite(dx) || !std::isfinite(dy)) {
+                counted++;
+                bad++;
+                continue;
+            }
             const float tx = x + dx, ty = y + dy;
             if (tx < 0 || ty < 0 || tx > w - 1 || ty > h - 1)
                 continue; // moved out of the picture: nothing to compare with
@@ -73,8 +80,9 @@ FlowStats measure_flow(const FlowField &f)
             const float err = std::hypot(dx + bu, dy + bv);
             counted++;
             // One flow pixel, plus a little for fast motion (estimates of large
-            // motion are less exact without being wrong).
-            if (err > 1.0f + 0.1f * mag)
+            // motion are less exact without being wrong). Written so a NaN
+            // backward motion counts as disagreeing.
+            if (!(err <= 1.0f + 0.1f * mag))
                 bad++;
             else
                 speeds.push_back(mag);
@@ -187,7 +195,10 @@ float motion_match(const FlowImage &a, const FlowImage &b, const FlowField &f)
                 bx = x + f.fwd[i];
                 by = y + f.fwd[i + 1];
             }
-            if (ax < 0 || ay < 0 || bx < 0 || by < 0 || ax > w - 1 || ay > h - 1 || bx > w - 1 || by > h - 1)
+            // Written so NaN motion (a broken estimate) is skipped too: it
+            // fails every comparison and must never reach the sampler's index.
+            if (!(ax >= 0 && ay >= 0 && bx >= 0 && by >= 0 && ax <= w - 1 && ay <= h - 1 && bx <= w - 1 &&
+                  by <= h - 1))
                 continue; // moved out of the picture: nothing to compare with
             const double va = sa.sample(ax, ay), vb = sb.sample(bx, by);
             n++;

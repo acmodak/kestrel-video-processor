@@ -65,6 +65,39 @@ def main():
         return img[np.clip((y * fh).astype(int), 0, fh - 1), np.clip((x * fw).astype(int), 0, fw - 1)]
 
     M0, M1, K = flow_at(m0), flow_at(m1), flow_at(mk)[..., 0]
+    near = A if t < 0.5 else B
+
+    def smoothstep(e0, e1, x):
+        u = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return u * u * (3 - 2 * u)
+
+    conf = meta.get("mid_confidence", 0.0)
+    fell = 0.0
+    if conf > 0:
+        # Where the motion A -> B differs at the two ends of the pixel's path,
+        # follow the neighbourhood's motion (5x5 taps over 8 flow pixels).
+        v = (M1 - M0)[..., :2]
+        pax, pay = xs + M0[..., 0] / fw, ys + M0[..., 1] / fh
+        pbx, pby = xs + M1[..., 0] / fw, ys + M1[..., 1] / fh
+        va = (flow_at(m1, pax, pay) - flow_at(m0, pax, pay))[..., :2]
+        vb = (flow_at(m1, pbx, pby) - flow_at(m0, pbx, pby))[..., :2]
+        e = np.linalg.norm(va - vb, axis=-1) / (1 + 0.1 * np.linalg.norm(v, axis=-1))
+        e *= 0.3 + 0.7 * (1 - np.abs(2 * K - 1))
+        trust = smoothstep(0.5 * conf, conf, np.exp(-e * e))
+        trust = np.where(trust < 0.999, trust, 1.0)
+        S0, S1, SK = np.zeros_like(M0), np.zeros_like(M1), np.zeros_like(K)
+        for j in range(-2, 3):
+            for i in range(-2, 3):
+                ox, oy = xs + i * 4.0 / fw, ys + j * 4.0 / fh
+                S0 += flow_at(m0, ox, oy)
+                S1 += flow_at(m1, ox, oy)
+                SK += flow_at(mk, ox, oy)[..., 0]
+        tr = trust[..., None]
+        M0 = S0 / 25 + (M0 - S0 / 25) * tr
+        M1 = S1 / 25 + (M1 - S1 / 25) * tr
+        K = SK / 25 + (K - SK / 25) * trust
+        fell = float((trust < 0.99).mean())
+
     xa, ya = xs + 2 * t * M0[..., 0] / fw, ys + 2 * t * M0[..., 1] / fh
     xb, yb = xs + 2 * (1 - t) * M1[..., 0] / fw, ys + 2 * (1 - t) * M1[..., 1] / fh
 
@@ -74,29 +107,9 @@ def main():
     wa = (1 - t) * K * inside(xa, ya)
     wb = t * (1 - K) * inside(xb, yb)
     s = wa + wb
-    near = A if t < 0.5 else B
     ours = (sample(A, xa, ya) * wa[..., None] + sample(B, xb, yb) * wb[..., None]) / np.maximum(s, 1e-4)[..., None]
     ours = np.where((s > 1e-4)[..., None], ours, near)
-
-    def smoothstep(e0, e1, x):
-        u = np.clip((x - e0) / (e1 - e0), 0, 1)
-        return u * u * (3 - 2 * u)
-
-    conf = meta.get("mid_confidence", 0.0)
-    if conf > 0:
-        # Per-pixel fallback: the motion A -> B at both ends of the pixel's path.
-        v = (M1 - M0)[..., :2]
-        pax, pay = xs + M0[..., 0] / fw, ys + M0[..., 1] / fh
-        pbx, pby = xs + M1[..., 0] / fw, ys + M1[..., 1] / fh
-        va = (flow_at(m1, pax, pay) - flow_at(m0, pax, pay))[..., :2]
-        vb = (flow_at(m1, pbx, pby) - flow_at(m0, pbx, pby))[..., :2]
-        e = np.linalg.norm(va - vb, axis=-1) / (1 + 0.1 * np.linalg.norm(v, axis=-1))
-        e *= 0.3 + 0.7 * (1 - np.abs(2 * K - 1))
-        trust = smoothstep(0.5 * conf, conf, np.exp(-e * e))
-        ours = near + (ours - near) * trust[..., None]
-        fell = float((trust < 0.99).mean())
-    else:
-        fell = 0.0
+    M0, M1 = flow_at(m0), flow_at(m1)  # the still check uses the pixel's own motion
     still = meta.get("still", 0.0)
     if still > 0:
         m = np.linalg.norm((M1 - M0)[..., :2], axis=-1)
