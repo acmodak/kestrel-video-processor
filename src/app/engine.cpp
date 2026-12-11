@@ -780,8 +780,9 @@ void Engine::flow_worker()
             const FlowStats st = measure_flow(*field);
             pm.inconsistent = st.inconsistent;
             pm.widths_per_frame = field->width > 0 ? st.speed / float(field->width) : 0.0f;
-            KLOGD("flow", "pair %lld: %.1f%% inconsistent, speed %.2f flow px", (long long)job.index,
-                  100.0 * st.inconsistent, st.speed);
+            pm.match = motion_match(*job.a, *job.b, *field);
+            KLOGD("flow", "pair %lld: %.1f%% inconsistent, speed %.2f flow px, match %.2f", (long long)job.index,
+                  100.0 * st.inconsistent, st.speed, pm.match);
         }
         double ms = ms_since(t0);
         std::lock_guard<std::mutex> lk(flow_m_);
@@ -814,16 +815,28 @@ void Engine::drop_before(int64_t idx)
         it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
 }
 
+bool Engine::honours_cut(const PairMotion *motion) const
+{
+    const float need = settings_.interp.cut_match;
+    if (need >= 1.0f || !motion || !std::isfinite(motion->match))
+        return true;
+    return motion->match < need;
+}
+
 float Engine::adaptive_strength(int64_t a, double fps)
 {
     constexpr int R = 3; // pairs: an eighth of a second at 24 fps, each side
-    auto is_cut = [&](int64_t i) {
-        const FrameRecord *r = find(i);
-        return r && r->tone && r->tone->scene_cut;
-    };
     const float fail = settings_.interp.flow_fail / 100.0f;
     std::vector<float> f(2 * R + 1, -1.0f);
     std::lock_guard<std::mutex> lk(flow_m_);
+    // Frame i starts a new shot (pair i - 1 ends on it).
+    auto is_cut = [&](int64_t i) {
+        const FrameRecord *r = find(i);
+        if (!r || !r->tone || !r->tone->scene_cut)
+            return false;
+        auto it = flow_stats_.find(i - 1);
+        return honours_cut(it != flow_stats_.end() ? &it->second : nullptr);
+    };
     auto factor = [&](int64_t p) -> float {
         auto it = flow_stats_.find(p);
         if (it == flow_stats_.end() || (fail < 1.0f && it->second.inconsistent > fail))
@@ -1013,10 +1026,15 @@ bool Engine::present_one()
     // Interpolate?
     const char *fallback = nullptr;
     bool synth = step.synthesize() && B && B != A;
-    if (synth && B->tone && B->tone->scene_cut) {
+    // A brightness cut stops interpolation at once unless the motion estimate
+    // can show it was only light (interp.cut_match): then wait for it below.
+    const bool cut_candidate = synth && B->tone && B->tone->scene_cut;
+    const bool cut_checkable = cut_candidate && cp.mode == InterpMode::Flow && settings_.interp.cut_match < 1.0f;
+    if (cut_candidate && !cut_checkable) {
         synth = false;
         fallback = "scene-cut";
     }
+    bool cut_ignored = false;
     bool flow_used = false;
     if (synth && cp.mode == InterpMode::Flow) {
         if (!A->flow) {
@@ -1044,6 +1062,15 @@ bool Engine::present_one()
         std::lock_guard<std::mutex> lk(flow_m_);
         if (auto it = flow_stats_.find(A->index); it != flow_stats_.end())
             motion = it->second;
+    }
+    if (cut_checkable) {
+        if (synth && motion && !honours_cut(&*motion)) {
+            cut_ignored = true;
+            counters_.cuts_ignored++;
+        } else {
+            synth = false;
+            fallback = "scene-cut"; // also when the motion came late: it was a cut either way
+        }
     }
     if (synth && motion && settings_.interp.flow_fail < 100 &&
         motion->inconsistent * 100.0f > settings_.interp.flow_fail) {
@@ -1238,7 +1265,7 @@ bool Engine::present_one()
         last_step_ = step;
     }
     if (trace_)
-        trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback);
+        trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback, cut_ignored);
 
     drop_before(A->index);
     if (settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
@@ -1795,9 +1822,10 @@ int Engine::run()
         }
     }
     pl_gpu_finish(ctx_->gpu());
-    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped",
+    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped, %lld cuts ignored",
           (long long)counters_.presented, (long long)counters_.synthesized,
-          (long long)counters_.flow_late, (long long)counters_.flow_failed, (long long)counters_.dropped);
+          (long long)counters_.flow_late, (long long)counters_.flow_failed, (long long)counters_.dropped,
+          (long long)counters_.cuts_ignored);
     return counters_.render_errors > 0 ? 2 : 0;
 }
 
@@ -1872,7 +1900,8 @@ void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
 }
 
 void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
-                         float strength, const PairMotion *motion, const char *fallback)
+                         float strength, const PairMotion *motion, const char *fallback,
+                         bool cut_ignored)
 {
     json j = {{"out", counters_.presented},
               {"time", now()},
@@ -1896,7 +1925,14 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
         // picture widths per second (90th percentile).
         j["inconsistent"] = motion->inconsistent;
         j["speed"] = motion->widths_per_frame * snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+        // How well the pair matches once its motion is applied (null: can't tell).
+        if (std::isfinite(motion->match))
+            j["match"] = motion->match;
+        else
+            j["match"] = nullptr;
     }
+    if (cut_ignored)
+        j["cut_ignored"] = true; // a brightness cut that was only light: interpolated
     if (fallback)
         j["fallback"] = fallback;
     const std::string line = j.dump();
@@ -1954,7 +1990,7 @@ json Engine::status_json()
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
-                      {"flow_failed", counters_.flow_failed}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
+                      {"flow_failed", counters_.flow_failed}, {"cuts_ignored", counters_.cuts_ignored}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
                       {"render_errors", counters_.render_errors}, {"flow_skipped", flow_skipped_.load()}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},

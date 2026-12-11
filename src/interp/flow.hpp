@@ -101,6 +101,19 @@ struct FlowStats {
 };
 FlowStats measure_flow(const FlowField &f);
 
+// How well two pictures agree once their motion is applied: the normalised
+// correlation (-1..1) of A and B both warped to the midpoint (mid0 / mid1 when
+// the estimator has them, else B warped back onto A with fwd), on luma, over
+// pixels whose motion stays inside the picture. Correlation ignores a change
+// of overall brightness or contrast, so a flash or a light switched on keeps a
+// high value, while a cut to another shot drops it towards 0 whatever the
+// estimator made of it. Because an estimator can bend one shot into
+// something like another, the pictures must also agree coarsely (blocks of
+// about a 24th of the width) without the motion: the lower value is returned.
+// NaN when either picture is too flat to tell (a fade to black, a full-screen
+// flash) or the sizes don't match.
+float motion_match(const FlowImage &a, const FlowImage &b, const FlowField &f);
+
 // Luma (or first channel) of an RGB flow image.
 FlowImage to_luma(const FlowImage &rgb);
 

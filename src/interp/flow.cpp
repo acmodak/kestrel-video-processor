@@ -10,6 +10,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 #ifndef KESTREL_PLUGIN_DIR
@@ -89,6 +90,131 @@ FlowStats measure_flow(const FlowField &f)
         st.speed = *k;
     }
     return st;
+}
+
+namespace {
+
+// Luma of a flow image at (x, y), bilinear, clamped to the edge.
+struct LumaSampler {
+    const FlowImage &im;
+    float at(int x, int y) const
+    {
+        const size_t i = size_t(y) * im.width + x;
+        if (im.channels < 3)
+            return im.plane(0)[i];
+        return 0.2627f * im.plane(0)[i] + 0.6780f * im.plane(1)[i] + 0.0593f * im.plane(2)[i];
+    }
+    float sample(float x, float y) const
+    {
+        x = std::clamp(x, 0.0f, float(im.width - 1));
+        y = std::clamp(y, 0.0f, float(im.height - 1));
+        const int x0 = int(x), y0 = int(y);
+        const int x1 = std::min(x0 + 1, im.width - 1), y1 = std::min(y0 + 1, im.height - 1);
+        const float fx = x - float(x0), fy = y - float(y0);
+        const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
+        const float bot = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
+        return top + (bot - top) * fy;
+    }
+};
+
+} // namespace
+
+// Correlation of two block-averaged pictures (no motion applied). NaN when
+// either is flat.
+static float coarse_match(const FlowImage &a, const FlowImage &b)
+{
+    const int w = a.width, h = a.height;
+    // Blocks of about a 24th of the width: a few pixels of motion move little
+    // light between blocks, a different shot changes the whole pattern.
+    const int bs = std::max(2, w / 24);
+    const int bw = w / bs, bh = h / bs;
+    if (bw < 4 || bh < 2)
+        return std::numeric_limits<float>::quiet_NaN();
+    const LumaSampler sa{a}, sb{b};
+    std::vector<double> va(size_t(bw) * bh, 0.0), vb(va.size(), 0.0);
+    for (int y = 0; y < bh * bs; y++)
+        for (int x = 0; x < bw * bs; x++) {
+            const size_t k = size_t(y / bs) * bw + x / bs;
+            va[k] += sa.at(x, y);
+            vb[k] += sb.at(x, y);
+        }
+    const double n = double(va.size());
+    double ma = 0, mb = 0;
+    for (size_t k = 0; k < va.size(); k++) {
+        ma += va[k];
+        mb += vb[k];
+    }
+    ma /= n;
+    mb /= n;
+    double saa = 0, sbb = 0, sab = 0;
+    for (size_t k = 0; k < va.size(); k++) {
+        const double da = va[k] - ma, db = vb[k] - mb;
+        saa += da * da;
+        sbb += db * db;
+        sab += da * db;
+    }
+    // Same flatness limit as below, for block sums of bs*bs pixels.
+    const double flat = n * (0.01 * bs * bs) * (0.01 * bs * bs);
+    if (saa < flat || sbb < flat)
+        return std::numeric_limits<float>::quiet_NaN();
+    return float(std::clamp(sab / std::sqrt(saa * sbb), -1.0, 1.0));
+}
+
+float motion_match(const FlowImage &a, const FlowImage &b, const FlowField &f)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    if (!f.valid() || a.width != f.width || a.height != f.height || b.width != f.width ||
+        b.height != f.height || a.data.empty() || b.data.empty())
+        return nan;
+    const int w = f.width, h = f.height;
+    const bool mid = f.has_mid();
+    const LumaSampler sa{a}, sb{b};
+    // Every second pixel each way is plenty for one number, and keeps this
+    // well under a millisecond at the usual flow sizes.
+    double n = 0, ma = 0, mb = 0, saa = 0, sbb = 0, sab = 0;
+    for (int y = 0; y < h; y += 2)
+        for (int x = 0; x < w; x += 2) {
+            const size_t i = (size_t(y) * w + x) * 2;
+            float ax, ay, bx, by;
+            if (mid) {
+                ax = x + f.mid0[i];
+                ay = y + f.mid0[i + 1];
+                bx = x + f.mid1[i];
+                by = y + f.mid1[i + 1];
+            } else {
+                ax = float(x);
+                ay = float(y);
+                bx = x + f.fwd[i];
+                by = y + f.fwd[i + 1];
+            }
+            if (ax < 0 || ay < 0 || bx < 0 || by < 0 || ax > w - 1 || ay > h - 1 || bx > w - 1 || by > h - 1)
+                continue; // moved out of the picture: nothing to compare with
+            const double va = sa.sample(ax, ay), vb = sb.sample(bx, by);
+            n++;
+            ma += va;
+            mb += vb;
+            saa += va * va;
+            sbb += vb * vb;
+            sab += va * vb;
+        }
+    if (n < 16)
+        return nan;
+    ma /= n;
+    mb /= n;
+    const double var_a = saa / n - ma * ma, var_b = sbb / n - mb * mb;
+    // Below about 1 % PQ of spread there is no picture to compare.
+    constexpr double kFlat = 0.01 * 0.01;
+    if (var_a < kFlat || var_b < kFlat)
+        return nan;
+    const double cov = sab / n - ma * mb;
+    const float warped = float(std::clamp(cov / std::sqrt(var_a * var_b), -1.0, 1.0));
+    // An estimator can bend one shot into something like another (large,
+    // made-up motion across a cut), so the pictures must also agree coarsely
+    // without any motion: the lower of the two counts.
+    const float coarse = coarse_match(a, b);
+    if (!std::isfinite(coarse))
+        return nan;
+    return std::min(warped, coarse);
 }
 
 static std::vector<std::string> plugin_dirs()

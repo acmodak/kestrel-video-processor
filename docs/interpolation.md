@@ -53,7 +53,24 @@ sets how readily it falls back.
   more of the picture than this fails (a whip pan, a flash, a jump in one
   frame), the pair is shown as real frames, the same as at a cut. Ordinary
   motion on the CPU estimator stays well below 80 %; a cut is near 100 %.
-  100 turns it off.
+  100 turns it off. With RIFE this check sees little (its backward motion is
+  just the forward motion reversed), so the next safeguard matters more there.
+- **A jump in light is not a cut** (`interp.cut_match`, default 0.6). The tone
+  tracker marks a scene change wherever the average brightness jumps, and
+  interpolation used to stop at every one of them, so flashing light (strobes,
+  lightning, muzzle flashes, police lights) left long stretches of film
+  cadence. Now, when a pair has a motion estimate, the analysis lane also
+  measures how well the two frames match: their correlation once the motion is
+  applied, and also block by block (about a 24th of the width) without it, the
+  lower of the two. Correlation ignores a change of overall brightness, so a
+  flash keeps a high value; a cut to another shot falls towards 0 whatever
+  motion the estimator invented for it (the test clip's cut: 0.09). At or above
+  `cut_match` the brightness cut is ignored for motion and the pair is made as
+  usual. Below it, or with no estimate, or when either frame is too flat to
+  judge (a fade, a full-screen white flash), it stays a cut. Fast motion lowers
+  the block check, so a flash during a whip pan stays a cut too, the safe side.
+  The tone curve still treats every brightness cut as a scene change. 1 turns
+  it off (the earlier behaviour).
 
 ## Smoothing only fast motion
 
@@ -76,7 +93,9 @@ line per output frame: the pair and position (`a`, `b`, `t`), whether it was
 made (`synth`), the `strength` used, the share of the motion that failed its
 check (`inconsistent`), the motion `speed` in picture widths per second, and
 the `fallback` reason when a frame was not made (`scene-cut`, `flow-late`,
-`flow-fail`). The status counters include `flow_failed`.
+`flow-fail`), the pair's `match` (above; null when it can't tell), and
+`cut_ignored` on refreshes made across a brightness cut that was only light.
+The status counters include `flow_failed` and `cuts_ignored`.
 
 ## Try it offline first
 

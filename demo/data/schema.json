@@ -403,6 +403,11 @@
   "min": 0.0,
   "type": "float"
  },
+ "interp.cut_match": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "interp.enabled": {
   "type": "bool"
  },

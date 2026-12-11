@@ -134,6 +134,12 @@ struct InterpSettings {
     // When the motion estimate fails over more than this % of the picture (a whip
     // pan or flash that jumps in one frame), the pair is treated like a cut. 100: off.
     float flow_fail = 80.0f;
+    // A cut found by brightness alone (the tone tracker's scene change) is
+    // ignored for motion when the two frames still match at least this well
+    // once the motion is applied (correlation, analysis lane): a flash, a
+    // strobe or a light switched on changes brightness, not the picture. Only
+    // with a motion estimate. 1: off (every brightness cut stops interpolation).
+    float cut_match = 0.6f;
     // Motion-adaptive smoothness: full `strength` only for motion at least as fast
     // as crossing the screen in this many seconds, fading to none at a quarter of
     // that speed; the look-ahead ramps it in before a pan and out after. 0: off.

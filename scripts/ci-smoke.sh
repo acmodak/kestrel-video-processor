@@ -68,6 +68,9 @@ if run interp -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true}}"
     else
         fail "interp counters: presented=$pres synthesised=$syn dropped=$drop late=$late"
     fi
+    # The clip's cut (colour bars to a fractal) is a real one: never ignored.
+    ign=$(counter interp "cuts ignored")
+    [[ "$ign" == 0 ]] && pass "the real cut is kept" || fail "real cut ignored ($ign refreshes)"
 fi
 
 # ---------------------------------------------------------------------------
@@ -89,6 +92,24 @@ if run flowfail -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,
     ff=$(counter flowfail "flow failed"); syn=$(counter flowfail synthesised)
     (( ff > 100 && syn < 150 )) && pass "$ff frames shown real after failed motion, $syn synthesised" \
         || fail "flow_fail 5: $ff failed, $syn synthesised"
+fi
+
+# ---------------------------------------------------------------------------
+say "Flashes are not cuts (interp.cut_match)"
+# The clip's first 30 frames with every third frame much brighter: each flash
+# is a brightness cut to the tone tracker, but the picture is the same. Flow
+# failure is off so only the cut decision differs (the CPU estimator itself
+# fails on such a jump in light; RIFE does not).
+ffmpeg -loglevel error -y -i "$CLIP" -frames:v 30 \
+    -vf "eq=eval=frame:brightness='if(eq(mod(n\\,3)\\,1)\\,0.25\\,0)'" \
+    -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
+    "$WORK/flash.mkv"
+if run flash_cut -i "file:$WORK/flash.mkv" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":100,\"cut_match\":1}}" &&
+   run flash -i "file:$WORK/flash.mkv" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":100}}"; then
+    before=$(counter flash_cut synthesised); after=$(counter flash synthesised); ign=$(counter flash "cuts ignored")
+    (( ign >= 40 && after >= before + 40 )) \
+        && pass "flashes interpolated: $before -> $after synthesised, $ign refreshes past a light-only cut" \
+        || fail "flashes: $before -> $after synthesised, $ign cuts ignored"
 fi
 
 # ---------------------------------------------------------------------------

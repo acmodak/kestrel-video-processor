@@ -2,6 +2,7 @@
 #include "interp/flow.hpp"
 #include "test.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace kestrel;
@@ -179,4 +180,118 @@ TEST(ncnn_backend_without_plugin_names_its_package)
     auto e = make_flow_estimator(s, 480, 270);
     CHECK(e != nullptr); // the CPU estimator, or the plugin refusing the model and falling back
     CHECK(std::string(e->name()) == "cpu-lk");
+}
+
+// ---- motion_match: is a brightness jump a cut, or only light? ----------------
+
+// A field of constant motion (dx, dy), without midpoint motion.
+static FlowField constant_field(int w, int h, float dx, float dy)
+{
+    FlowField f;
+    f.width = w;
+    f.height = h;
+    f.fwd.resize(size_t(w) * h * 2);
+    f.bwd.resize(f.fwd.size());
+    for (size_t i = 0; i < f.fwd.size(); i += 2) {
+        f.fwd[i] = dx;
+        f.fwd[i + 1] = dy;
+        f.bwd[i] = -dx;
+        f.bwd[i + 1] = -dy;
+    }
+    return f;
+}
+
+// Another shot: an unrelated texture.
+static FlowImage other_shot(int w, int h)
+{
+    FlowImage im;
+    im.width = w;
+    im.height = h;
+    im.channels = 1;
+    im.data.resize(size_t(w) * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            im.data[size_t(y) * w + x] = 0.45f + 0.25f * std::sin(x * 0.53f + 1.3f) * std::sin(y * 0.41f + 0.4f) +
+                                         0.05f * std::cos((x - 2 * y) * 0.31f);
+    return im;
+}
+
+static FlowImage scaled(FlowImage im, float gain, float offset)
+{
+    for (float &v : im.data)
+        v = std::clamp(v * gain + offset, 0.0f, 1.0f);
+    return im;
+}
+
+TEST(motion_match_ignores_a_flash)
+{
+    FlowImage a = pattern(160, 90, 0, 0);
+    FlowField f = constant_field(160, 90, 0, 0);
+    // Same picture, brighter (a light switched on): a near perfect match.
+    float m = motion_match(a, scaled(a, 1.2f, 0.08f), f);
+    CHECK(std::isfinite(m));
+    CHECK(m > 0.99f);
+    // A flash that clips much of the picture to white loses some of it, and a
+    // dark scene lit up the same way too, but both stay above the default.
+    const float need = InterpSettings{}.cut_match;
+    CHECK(motion_match(a, scaled(a, 2.2f, 0.08f), f) > need + 0.05f);
+    CHECK(motion_match(scaled(a, 0.3f, 0.0f), scaled(a, 2.2f, 0.0f), f) > need + 0.05f);
+}
+
+// Motion tests at the usual estimation width: the coarse check judges motion
+// relative to the picture, and 4 pixels of 480 is ordinary motion.
+TEST(motion_match_follows_the_motion)
+{
+    FlowImage a = pattern(480, 270, 0, 0), b = scaled(pattern(480, 270, 4.0f, -3.0f), 1.4f, 0.0f);
+    // With the right motion the moved, brighter picture matches...
+    float right = motion_match(a, b, constant_field(480, 270, 4.0f, -3.0f));
+    CHECK(right > InterpSettings{}.cut_match + 0.2f);
+    // ...and better than if the motion were ignored.
+    CHECK(right > motion_match(a, b, constant_field(480, 270, 0, 0)));
+}
+
+TEST(motion_match_does_not_trust_a_whip_pan)
+{
+    // Far too much motion for the coarse picture to stay put: even with the
+    // motion right, a brightness jump here stays a cut (the safe side).
+    FlowImage a = pattern(480, 270, 0, 0), b = pattern(480, 270, 40.0f, 0.0f);
+    CHECK(motion_match(a, b, constant_field(480, 270, 40.0f, 0.0f)) < InterpSettings{}.cut_match);
+}
+
+TEST(motion_match_uses_midpoint_motion)
+{
+    // RIFE style: bwd is just -fwd, the midpoint fields carry the motion.
+    FlowImage a = pattern(480, 270, 0, 0), b = pattern(480, 270, 4.0f, 2.0f);
+    FlowField f = constant_field(480, 270, 0, 0); // fwd deliberately useless
+    f.mid0.assign(size_t(480) * 270 * 2, 0.0f);
+    f.mid1.assign(f.mid0.size(), 0.0f);
+    f.mask.assign(size_t(480) * 270, 0.5f);
+    for (size_t i = 0; i < f.mid0.size(); i += 2) {
+        f.mid0[i] = -2.0f;
+        f.mid0[i + 1] = -1.0f;
+        f.mid1[i] = 2.0f;
+        f.mid1[i + 1] = 1.0f;
+    }
+    CHECK(f.has_mid());
+    CHECK(motion_match(a, b, f) > InterpSettings{}.cut_match + 0.2f);
+}
+
+TEST(motion_match_sees_a_cut)
+{
+    FlowImage a = pattern(160, 90, 0, 0), b = other_shot(160, 90);
+    // Whatever motion the estimator came up with, another shot does not match.
+    const float need = InterpSettings{}.cut_match;
+    CHECK(std::fabs(motion_match(a, b, constant_field(160, 90, 0, 0))) < need / 2);
+    CHECK(std::fabs(motion_match(a, b, constant_field(160, 90, 2.5f, 1.0f))) < need / 2);
+    // Also when the new shot is much brighter.
+    CHECK(std::fabs(motion_match(a, scaled(b, 1.5f, 0.1f), constant_field(160, 90, 0, 0))) < need / 2);
+}
+
+TEST(motion_match_cannot_judge_flat_pictures)
+{
+    FlowImage a = pattern(160, 90, 0, 0);
+    FlowImage white = scaled(a, 0.0f, 1.0f); // a full-screen flash: no picture left
+    CHECK(std::isnan(motion_match(a, white, constant_field(160, 90, 0, 0))));
+    // Sizes that don't match the field: no answer rather than a wrong one.
+    CHECK(std::isnan(motion_match(a, a, constant_field(80, 45, 0, 0))));
 }

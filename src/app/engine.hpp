@@ -36,6 +36,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -137,12 +138,19 @@ private:
     // widths per source frame): decides flow failure and adaptive smoothness.
     struct PairMotion {
         float inconsistent = 0, widths_per_frame = 0;
+        // motion_match() of the pair: NaN when it can't tell.
+        float match = std::numeric_limits<float>::quiet_NaN();
     };
+    // A brightness cut (tone tracker) at the start of pair `a`'s second frame
+    // that interpolation should honour: not when the pair still matches once
+    // its motion is applied (interp.cut_match). Caller holds flow_m_ when
+    // passing `motion` from flow_stats_.
+    bool honours_cut(const PairMotion *motion) const;
     // Smoothness for the pair starting at frame `a` (motion-adaptive mode).
     float adaptive_strength(int64_t a, double fps);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                      float strength, const PairMotion *motion,
-                     const char *fallback);
+                     const char *fallback, bool cut_ignored);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
 
     Settings settings_;            // applied (render thread)
@@ -217,7 +225,7 @@ private:
     Bypass bypass_;
     StageTimes times_;
     struct Counters {
-        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0,
+        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0, cuts_ignored = 0,
                 dropped = 0, scene_cuts = 0, render_errors = 0;
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
