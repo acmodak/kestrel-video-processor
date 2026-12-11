@@ -351,6 +351,15 @@
   ],
   "type": "choice"
  },
+ "input.port_names": {
+  "note": "capture input id -> name, max 40 characters",
+  "type": "names"
+ },
+ "input.signal_grace_s": {
+  "max": 10.0,
+  "min": 0.20000000298023224,
+  "type": "float"
+ },
  "input.source": {
   "options": [
    "testpattern",

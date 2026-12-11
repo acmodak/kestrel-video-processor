@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 
 namespace kestrel {
@@ -145,6 +146,10 @@ bool Engine::open_source()
         KLOGE("engine", "built without V4L2: no capture");
         return false;
 #endif
+    } else if (in.source == "testcapture") {
+        double a = 1e9, b = 1e9;
+        std::sscanf(in.path.c_str(), "%lf-%lf", &a, &b);
+        source_ = make_testcapture_source(a, b);
     } else if (in.source == "patterns") {
         source_ = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
                                             in.pattern_signal == "hdr10", in.pattern_level);
@@ -238,6 +243,7 @@ bool Engine::init()
                                   : make_null_sink(*ctx_, m, out.sink == "null-paced");
     }
     KLOGI("engine", "source %.3f fps -> output %.3f Hz (%s)", fps, out_hz_, sink_->name());
+    rate_for_fps_ = src_info_.fps;
     rate_for_refresh_ = settings_.display.refresh_hz;
     rate_for_target_ = settings_.interp.target_hz;
     rate_for_interp_ = settings_.interp.enabled;
@@ -377,10 +383,11 @@ void Engine::apply_settings_if_changed()
             settings_.interp.enabled = false;
             interp_wanted = false;
         }
-        // Motion turned on or off, or Output rate / Refresh changed while a
-        // film plays: the display rate follows (it was only picked at open).
+        // Motion turned on or off, Output rate / Refresh changed while a film
+        // plays, or a capture source changed its rate: the display rate follows.
         if (source_ && rate_for_interp_ >= 0 &&
             (int(interp_wanted) != rate_for_interp_ || settings_.display.refresh_hz != rate_for_refresh_ ||
+             src_info_.fps != rate_for_fps_ ||
              (interp_wanted && settings_.interp.target_hz != rate_for_target_))) {
             const double before = out_hz_;
             pick_output_rate(interp_wanted);
@@ -542,8 +549,32 @@ bool Engine::ingest_one(bool block)
         recycle(rec->working);
         return true;
     }
-    if (is_capture_source(settings_.input.source))
+    if (is_capture_source(settings_.input.source)) {
         clock_.observe_arrival(rec->pts, now());
+        last_arrival_ = clk::now();
+        no_signal_shown_ = false;
+        // The source changed format (resolution, rate, HDR): status, game mode
+        // and the display rate follow, and the clock starts again.
+        const SourceInfo si = source_->info();
+        if (si.width != src_info_.width || si.height != src_info_.height || std::fabs(si.fps - src_info_.fps) > 0.001 ||
+            src_info_.hdr != rec->hdr) {
+            KLOGI("engine", "%s: now %dx%d %.3f Hz %s", si.description.c_str(), si.width, si.height, si.fps,
+                  rec->hdr ? "HDR" : "SDR");
+            const bool rate_changed = std::fabs(si.fps - src_info_.fps) > 0.001;
+            {
+                std::lock_guard<std::mutex> lk(status_m_);
+                src_info_ = si;
+                src_info_.hdr = rec->hdr;
+            }
+            if (rate_changed)
+                settings_version_++; // re-evaluates game mode and the output rate
+        }
+        if (signal_lost_.exchange(false)) {
+            const SourceInfo si = source_->info();
+            KLOGI("engine", "%s: signal back: %dx%d %.3f Hz %s", si.description.c_str(), si.width, si.height,
+                  si.fps, rec->hdr ? "HDR" : "SDR");
+        }
+    }
 
     // Small copies for measurement, motion and the web UI's picture. They come
     // back from the GPU while the loop goes on; analyse_pending() uses them.
@@ -817,7 +848,11 @@ bool Engine::present_one()
         return nullptr;
     };
 
-    // Start: fill the look-ahead before the first picture.
+    // Start: fill the look-ahead before the first picture. A capture input on a
+    // display may have no signal: don't block the loop waiting for one.
+    const bool live_capture = realtime && is_capture_source(settings_.input.source);
+    if (first_present_ && live_capture && !newest_decided() && !wait_for_signal())
+        return true;
     if (first_present_) {
         while (!newest_decided() && !eof_ && !stop_) {
             ingest_one(true);
@@ -895,6 +930,19 @@ bool Engine::present_one()
         return !eof_;
     if (eof_ && t > times.back() + 1.0 / fps && !frozen_)
         return false; // played everything
+    // Capture gone quiet: within the grace time the last picture stays (a
+    // source renegotiating HDR or its resolution); after it, start over as at
+    // opening, which shows black and waits without blocking the loop.
+    if (live_capture && !frozen_ && t > times.back() + 2.0 / fps &&
+        std::chrono::duration<double>(clk::now() - last_arrival_).count() >= settings_.input.signal_grace_s) {
+        flush_frames();
+        tracker_.reset();
+        bars_.reset();
+        first_present_ = true;
+        last_shown_ = -1;
+        wait_for_signal();
+        return true;
+    }
 
     CadenceParams cp;
     cp.mode = interp_mode(settings_.interp);
@@ -1177,7 +1225,7 @@ bool Engine::present_one()
     return true;
 }
 
-void Engine::restart_source()
+void Engine::flush_frames()
 {
     pl_gpu gpu = ctx_->gpu();
     pl_gpu_finish(gpu);
@@ -1186,13 +1234,42 @@ void Engine::restart_source()
         recs_.front()->gpu_flow.destroy(gpu);
         recs_.pop_front();
     }
-    {
-        std::lock_guard<std::mutex> lk(flow_m_);
-        flow_pending_ -= int(flow_jobs_.size()); // a running job still counts itself down
-        flow_jobs_.clear();
-        flow_done_.clear();
-        flow_stats_.clear();
+    std::lock_guard<std::mutex> lk(flow_m_);
+    flow_pending_ -= int(flow_jobs_.size()); // a running job still counts itself down
+    flow_jobs_.clear();
+    flow_done_.clear();
+    flow_stats_.clear();
+}
+
+// Capture on a display, nothing decided to show yet (just opened, or the
+// signal went away): wait a little, keep the loop responsive (settings,
+// remote keys, another input), and after the grace time show black and say
+// "no signal" once. Returns true as soon as a frame has a tone decision.
+bool Engine::wait_for_signal()
+{
+    for (int i = 0; i < 2 && !stop_; i++) {
+        ingest_one(true); // up to 100 ms each
+        analyse_pending(true);
+        for (auto &r : recs_)
+            if (r->tone)
+                return true;
     }
+    const double gone = std::chrono::duration<double>(clk::now() - last_arrival_).count();
+    if (gone >= settings_.input.signal_grace_s && !no_signal_shown_) {
+        if (!signal_lost_)
+            KLOGI("engine", "%s: no signal for %.1f s: black screen until it is back",
+                  src_info_.description.c_str(), gone);
+        signal_lost_ = true;
+        no_signal_shown_ = true;
+        show_black();
+    }
+    return false;
+}
+
+void Engine::restart_source()
+{
+    flush_frames();
+    pl_gpu gpu = ctx_->gpu();
     if (source_)
         source_->release_gpu(gpu);
     source_.reset();
@@ -1208,6 +1285,9 @@ void Engine::restart_source()
         std::lock_guard<std::mutex> lk(status_m_);
         src_meta_ = {};
     }
+    last_arrival_ = clk::now(); // the grace time counts from opening
+    signal_lost_ = false;
+    no_signal_shown_ = false;
     if (!open_source()) {
         // A file that will not open is not tried again until the input changes
         // (a capture card that is not there yet is retried every 2 s).
@@ -1241,6 +1321,7 @@ void Engine::restart_source()
 
 void Engine::pick_output_rate(bool interp_on)
 {
+    rate_for_fps_ = src_info_.fps;
     rate_for_refresh_ = settings_.display.refresh_hz;
     rate_for_target_ = settings_.interp.target_hz;
     rate_for_interp_ = interp_on;
@@ -1545,20 +1626,7 @@ void Engine::apply_transport()
     if (seek_req_.exchange(false) && source_->can_seek()) {
         double to = seek_to_.load();
         KLOGI("engine", "seek to %.2f s", to);
-        pl_gpu gpu = ctx_->gpu();
-        pl_gpu_finish(gpu);
-        while (!recs_.empty()) {
-            recycle(recs_.front()->working);
-            recs_.front()->gpu_flow.destroy(gpu);
-            recs_.pop_front();
-        }
-        {
-            std::lock_guard<std::mutex> lk(flow_m_);
-            flow_pending_ -= int(flow_jobs_.size());
-            flow_jobs_.clear();
-            flow_done_.clear();
-            flow_stats_.clear();
-        }
+        flush_frames();
         source_->seek(to);
         tracker_.reset();
         eof_ = false;
@@ -1788,7 +1856,10 @@ json Engine::status_json()
                     // HDR10 static metadata as the stream gives it (0: not given).
                     {"mastering_nits", src_info_.hdr ? src_meta_.max_luma : 0.0f},
                     {"max_cll", src_info_.hdr ? src_meta_.max_cll : 0.0f},
-                    {"max_fall", src_info_.hdr ? src_meta_.max_fall : 0.0f}}},
+                    {"max_fall", src_info_.hdr ? src_meta_.max_fall : 0.0f},
+                    // Capture only: "locked" or "none" (after input.signal_grace_s without frames).
+                    {"signal", source_ && is_capture_source(open_input_.source)
+                                   ? (signal_lost_ ? "none" : "locked") : ""}}},
         {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
                     {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
@@ -2016,6 +2087,60 @@ json Engine::handle(const json &req)
         std::lock_guard<std::mutex> lk(settings_m_);
         st["unsaved"] = unsaved_locked();
         return {{"ok", true}, {"status", st}};
+    }
+    if (cmd == "inputs") {
+        // Capture inputs on this box with the user's names; the one in use is
+        // marked (its signal comes from the engine, not from probing the device).
+        Settings cur;
+        std::string active_id;
+        {
+            std::lock_guard<std::mutex> lk(settings_m_);
+            cur = settings_;
+        }
+        if (cur.input.source == "decklink")
+            active_id = "decklink:" + std::to_string(cur.input.decklink_device);
+        else if (cur.input.source == "v4l2")
+            active_id = "v4l2:" + cur.input.v4l2_device;
+        std::vector<CapturePort> ports;
+#ifdef KESTREL_WITH_DECKLINK
+        for (auto &p : list_decklink_ports())
+            ports.push_back(p);
+#endif
+#ifdef KESTREL_WITH_V4L2
+        for (auto &p : list_v4l2_ports())
+            ports.push_back(p);
+#endif
+        json list = json::array();
+        for (auto &p : ports) {
+            const bool active = p.id == active_id;
+            auto nm = cur.input.port_names.find(p.id);
+            int signal = p.signal;
+            std::string format = p.format;
+            if (active) {
+                std::lock_guard<std::mutex> lk(status_m_);
+                if (source_) {
+                    signal = signal_lost_ ? 0 : 1;
+                    if (signal) {
+                        char f[96];
+                        std::snprintf(f, sizeof f, "%dx%d %.3f %s", src_info_.width, src_info_.height, src_info_.fps,
+                                      src_info_.hdr ? "HDR" : "SDR");
+                        format = f;
+                    }
+                }
+            }
+            list.push_back({{"id", p.id}, {"kind", p.kind}, {"device", p.kind == "decklink" ? json(std::stoi(p.device)) : json(p.device)},
+                            {"hw_name", p.hw_name}, {"name", nm != cur.input.port_names.end() ? nm->second : ""},
+                            {"signal", signal == 1 ? "locked" : signal == 0 ? "none" : "unknown"},
+                            {"format", format}, {"active", active}});
+        }
+        json built = json::array();
+#ifdef KESTREL_WITH_DECKLINK
+        built.push_back("decklink");
+#endif
+#ifdef KESTREL_WITH_V4L2
+        built.push_back("v4l2");
+#endif
+        return {{"ok", true}, {"inputs", {{"ports", list}, {"kinds", built}}}};
     }
     if (cmd == "get_settings") {
         std::lock_guard<std::mutex> lk(settings_m_);

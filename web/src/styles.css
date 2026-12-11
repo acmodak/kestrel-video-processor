@@ -147,6 +147,8 @@ input[type=range] { flex: 1; min-width: 90px; accent-color: var(--rust); height:
 .item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--raise); border-radius: 8px; flex-wrap: wrap; }
 .item > span { flex: 1; min-width: 200px; }
 .item small { display: block; color: var(--ink3); font-size: 14px; }
+.sig.locked { color: var(--ok); }
+.sig.none { color: var(--warn); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .chip { padding: 6px 12px; background: var(--raise); border: 1px solid var(--line2); border-radius: 8px; }
 .chip small { color: var(--ink3); margin-right: 6px; }

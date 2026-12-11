@@ -440,6 +440,50 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "Capture signal loss (simulated live input)"
+# A live input with no frames from 1.5 to 4.5 s: black and "no signal" after
+# the grace time, then the picture again. And an input with no signal at all
+# must not block the engine: another input can be chosen while it waits.
+SMALL='"display":{"width":320,"height":180},"input":{"signal_grace_s":1}'
+if timeout 60 "$K" -c /dev/null --socket '' -i testcapture:1.5-4.5 -o null-paced -n 150 -s "{$SMALL}" \
+        >"$WORK/gap.log" 2>&1 &&
+   grep -q "no signal for" "$WORK/gap.log" && grep -q "signal back" "$WORK/gap.log"; then
+    pass "signal lost, black screen, signal back"
+else
+    fail "capture gap"; grep -v "parse error" "$WORK/gap.log" | tail -8
+fi
+GSOCK="$WORK/g.sock"
+"$K" -c /dev/null --socket "$GSOCK" -i testcapture:0-1000 -o null-paced -s "{$SMALL}" >"$WORK/nosig.log" 2>&1 &
+GPID=$!
+for _ in $(seq 50); do [[ -S "$GSOCK" ]] && break; sleep 0.1; done
+if timeout 30 python3 - "$GSOCK" <<'PYEOF'
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+    f = s.makefile("rw"); f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+for _ in range(60):
+    st = ask({"cmd": "status"})["status"]
+    if st["source"]["signal"] == "none":
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError(("no-signal not reported", st["source"]))
+assert ask({"cmd": "inputs"})["ok"]
+ask({"cmd": "set_settings", "patch": {"input": {"source": "testpattern"}}})
+for _ in range(100):
+    st = ask({"cmd": "status"})["status"]
+    if st["source"]["description"] == "test pattern" and st["counters"]["presented"] > 0:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError(("engine stuck on the input without signal", st["source"], st["counters"]))
+print("no signal reported; switched to another input while waiting")
+PYEOF
+then pass "no-signal input does not block the engine"; else fail "no-signal input"; grep -v "parse error" "$WORK/nosig.log" | tail -5; fi
+kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 say "Control socket"
 SOCK="$WORK/k.sock"
 "$K" -c /dev/null --socket "$SOCK" -i "file:$CLIP" -o null-paced -s "{$LOOP}" >"$WORK/sock.log" 2>&1 &

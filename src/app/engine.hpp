@@ -171,6 +171,7 @@ private:
     double phase_off_ = 0; // phase lock: seconds added to the clock for the cadence
     // What the output rate was last picked for: refresh_hz, interp on, target_hz.
     float rate_for_refresh_ = -1, rate_for_target_ = -1;
+    double rate_for_fps_ = -1;
     int rate_for_interp_ = -1;
 
     std::deque<std::unique_ptr<FrameRecord>> recs_;
@@ -242,6 +243,13 @@ private:
 
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
+    // Capture signal: when the last frame arrived (or the input opened), and
+    // whether the grace time (input.signal_grace_s) has run out since.
+    std::chrono::steady_clock::time_point last_arrival_{};
+    std::atomic<bool> signal_lost_{false};
+    bool no_signal_shown_ = false;
+    void flush_frames();             // drop every queued frame and motion job
+    bool wait_for_signal();          // capture start / loss: false = still nothing
     bool reopen_ = false;          // input settings changed: switch source
     double resume_at_ = -1;
     ProjectorClient projector_;    // lens memories

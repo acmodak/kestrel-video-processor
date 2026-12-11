@@ -198,6 +198,7 @@ export class Api {
       }
     }
     if (method === "GET" && head === "schema") return [200, (await this.call("schema")).schema];
+    if (method === "GET" && head === "inputs" && n === 1) return [200, (await this.call("inputs")).inputs];
     if (method === "POST" && head === "save") {
       await this.call("save");
       slog.info("settings saved");

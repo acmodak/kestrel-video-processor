@@ -76,8 +76,9 @@ export function Chain({ page, go }: { page: string; go: (id: string) => void }) 
   const src = s?.source || {}, out = s?.output || {}, tn = s?.tone || {}, c = s?.counters || {};
   const interp = settings.interp || {}, geo = settings.geometry || {}, asp = settings.aspect || {};
   const stages: { id: string; name: string; main: string; sub: string }[] = [
-    { id: "input", name: "Source", main: src.height ? `${src.height}p ${src.hdr ? "HDR" : "SDR"}` : "–",
-      sub: src.height ? `${(src.fps || 0).toFixed(3)} fps${src.audio ? " · sound" : ""}${src.max_cll ? ` · MaxCLL ${nits(src.max_cll)}` : src.mastering_nits ? ` · mastered ${nits(src.mastering_nits)}` : ""}` : "no source" },
+    { id: "input", name: "Source", main: src.signal === "none" ? "No signal" : src.height ? `${src.height}p ${src.hdr ? "HDR" : "SDR"}` : "–",
+      sub: src.signal === "none" ? src.description || "" :
+        src.height ? `${(src.fps || 0).toFixed(3)} fps${src.audio ? " · sound" : ""}${src.max_cll ? ` · MaxCLL ${nits(src.max_cll)}` : src.mastering_nits ? ` · mastered ${nits(src.mastering_nits)}` : ""}` : "no source" },
     { id: "tone", name: "Tone mapping", main: tn.target_peak_nits ? `${nits(tn.frame_peak_nits)} → ${nits(tn.target_peak_nits)} nits` : "–",
       sub: tn.target_peak_nits ? `average ${(tn.avg_pq * 100).toFixed(0)}% · ${c.scene_cuts ?? 0} cuts` : "" },
     { id: "shape", name: "Shape", main: s?.aspect?.ratio ? `${s.aspect.ratio.toFixed(2)}:1` : "–",

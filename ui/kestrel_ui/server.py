@@ -265,6 +265,8 @@ class Api:
                 return 200, self._engine("set_settings", patch=body)["settings"]
         if method == "GET" and head == "schema":
             return 200, self._engine("schema")["schema"]
+        if method == "GET" and head == "inputs" and len(parts) == 1:
+            return 200, self._engine("inputs")["inputs"]
         if method == "POST" and head == "save":
             self._engine("save")
             slog.info("settings saved")

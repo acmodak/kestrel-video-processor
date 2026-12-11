@@ -46,6 +46,14 @@ for (const kind of kinds()) {
       assert.match(bad.body.error, /no such setting/);
     });
 
+    test("capture inputs", async () => {
+      const r = await req(base, "/api/inputs");
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.body.kinds, ["v4l2"]);
+      assert.equal(r.body.ports[0].name, "Apple TV");
+      assert.equal(r.body.ports[0].signal, "locked");
+    });
+
     test("schema", async () => {
       assert.equal((await req(base, "/api/schema")).body.tonemap.brightness.max, 1);
     });

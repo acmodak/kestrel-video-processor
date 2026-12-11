@@ -76,6 +76,8 @@
     "decklink_device": 0,
     "v4l2_device": "/dev/video0",
     "capture_signal": "auto",
+    "signal_grace_s": 2.0,
+    "port_names": {},
     "loop": false
   },
   "interp": {

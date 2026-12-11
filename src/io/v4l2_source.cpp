@@ -29,6 +29,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -623,6 +624,61 @@ private:
 };
 
 } // namespace
+
+std::vector<CapturePort> list_v4l2_ports()
+{
+    std::vector<CapturePort> out;
+    for (int n = 0; n < 64; n++) {
+        const std::string path = "/dev/video" + std::to_string(n);
+        if (access(path.c_str(), F_OK) != 0)
+            continue;
+        CapturePort p;
+        p.id = "v4l2:" + path;
+        p.kind = "v4l2";
+        p.device = path;
+        const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) {
+            p.hw_name = std::string("cannot open: ") + std::strerror(errno);
+            out.push_back(p);
+            continue;
+        }
+        v4l2_capability cap{};
+        if (xioctl(fd, VIDIOC_QUERYCAP, &cap) < 0) {
+            ::close(fd);
+            continue;
+        }
+        const uint32_t c = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
+        // Capture only: decoders/encoders (memory to memory) and metadata nodes are not inputs.
+        const bool capture = c & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE);
+        const bool m2m = c & (V4L2_CAP_VIDEO_M2M | V4L2_CAP_VIDEO_M2M_MPLANE | V4L2_CAP_VIDEO_OUTPUT |
+                              V4L2_CAP_VIDEO_OUTPUT_MPLANE);
+        if (!capture || m2m) {
+            ::close(fd);
+            continue;
+        }
+        p.hw_name = reinterpret_cast<const char *>(cap.card);
+        v4l2_input in{};
+        if (xioctl(fd, VIDIOC_G_INPUT, &in.index) == 0 && xioctl(fd, VIDIOC_ENUMINPUT, &in) == 0 &&
+            (in.capabilities & V4L2_IN_CAP_DV_TIMINGS)) {
+            v4l2_dv_timings t{};
+            if (xioctl(fd, VIDIOC_QUERY_DV_TIMINGS, &t) == 0) {
+                const v4l2_bt_timings &bt = t.bt;
+                const double tw = double(bt.width + bt.hfrontporch + bt.hsync + bt.hbackporch);
+                const double th = double(bt.height + bt.vfrontporch + bt.vsync + bt.vbackporch);
+                char f[64];
+                std::snprintf(f, sizeof f, "%ux%u %.3f", bt.width, bt.height,
+                              tw > 0 && th > 0 ? double(bt.pixelclock) / (tw * th) : 0.0);
+                p.signal = 1;
+                p.format = f;
+            } else if (errno == ENOLINK || errno == ENOLCK || errno == ERANGE) {
+                p.signal = 0; // no link / not locked / out of range
+            }
+        }
+        ::close(fd);
+        out.push_back(p);
+    }
+    return out;
+}
 
 std::unique_ptr<VideoSource> make_v4l2_source(const std::string &device, const std::string &signal)
 {

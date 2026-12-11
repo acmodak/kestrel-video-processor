@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Calibration } from "./Calibration";
 import { Debug } from "./Debug";
 import { GroupsPage, Remote } from "./Generic";
+import { CaptureInputs } from "./Inputs";
 import { Logs } from "./Logs";
 import { Geometry } from "./Geometry";
 import { Patterns } from "./Patterns";
@@ -53,9 +54,10 @@ export const PAGES: Page[] = [
   { id: "input", title: "Input", section: "Sources", render: () => (
     <GroupsPage groups={[
       ["Source", ["input.source", "input.path", "input.loop", "input.hwdec"]],
-      ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal"]],
+      ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal", "input.signal_grace_s"]],
       ["Latency", ["input.game_mode"]],
     ]}>
+      <CaptureInputs />
       <Remote />
     </GroupsPage>) },
   { id: "audio", title: "Audio", section: "Sources", render: () => (

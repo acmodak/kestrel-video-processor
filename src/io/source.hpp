@@ -70,6 +70,9 @@ public:
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
+// The test pattern as a live capture with no frames from gap_start to gap_end
+// seconds after opening (source "testcapture", for tests; input.path = "START-END").
+std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end);
 // Built-in set-up patterns (io/setup_patterns.hpp), drawn at w x h.
 std::unique_ptr<VideoSource> make_setup_pattern_source(int w, int h, const std::string &name, bool hdr, float level);
 #ifdef KESTREL_WITH_FFMPEG
@@ -86,16 +89,33 @@ std::unique_ptr<VideoSource> make_ffmpeg_source(const std::string &path, bool lo
                                                 const std::string &hwdec = "auto",
                                                 const SubtitleSettings *subs = nullptr);
 #endif
+// One capture input the box has, for the web UI's list. Listing is quick but
+// opens devices: call it from the control thread, never the present lane.
+struct CapturePort {
+    std::string id;      // "decklink:N" or "v4l2:/dev/videoN" (key of input.port_names)
+    std::string kind;    // decklink | v4l2
+    std::string device;  // DeckLink index ("0") or the device path
+    std::string hw_name; // as the driver names it
+    int signal = -1;     // 1 locked, 0 no signal, -1 unknown (busy or not reported)
+    std::string format;  // e.g. "3840x2160 23.976" when known
+};
+
 #ifdef KESTREL_WITH_DECKLINK
 std::unique_ptr<VideoSource> make_decklink_source(int device_index);
+std::vector<CapturePort> list_decklink_ports();
 #endif
 #ifdef KESTREL_WITH_V4L2
 // Any Video4Linux2 capture device (`device` = /dev/videoN), e.g. the HDMI input
 // of RK3588 boards. `signal` = input.capture_signal (auto | sdr | hdr10 | hlg).
 std::unique_ptr<VideoSource> make_v4l2_source(const std::string &device, const std::string &signal);
+// Video capture devices under /dev (decoders and other memory-to-memory devices left out).
+std::vector<CapturePort> list_v4l2_ports();
 #endif
 
 // Capture inputs: frames arrive in real time from a device.
-inline bool is_capture_source(const std::string &source) { return source == "decklink" || source == "v4l2"; }
+inline bool is_capture_source(const std::string &source)
+{
+    return source == "decklink" || source == "v4l2" || source == "testcapture";
+}
 
 } // namespace kestrel

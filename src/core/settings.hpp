@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -163,6 +164,13 @@ struct InputSettings {
     // What a capture input carries: auto = what the device reports; sdr,
     // hdr10, hlg override it (for receivers that do not report HDR).
     std::string capture_signal = "auto";
+    // A capture input with no frames for this long shows black and reports
+    // "no signal"; shorter gaps (a source switching between SDR and HDR, a
+    // resolution change) keep the last picture.
+    float signal_grace_s = 2.0f;
+    // The user's names for capture inputs, keyed by CapturePort::id
+    // ("decklink:0", "v4l2:/dev/video0"), e.g. "Apple TV".
+    std::map<std::string, std::string> port_names;
     bool loop = false;
     std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.
