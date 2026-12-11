@@ -40,7 +40,7 @@
 
   let settings, saved, base = null, profiles = {}, backups = [], room, pausedAt = null, t0 = performance.now();
   let remoteDebug = "read";
-  let counters = { ingested: 0, presented: 0, synthesized: 0, flow_late: 0, flow_failed: 0, dropped: 0, scene_cuts: 0, render_errors: 0 };
+  let counters = { ingested: 0, presented: 0, synthesized: 0, flow_late: 0, flow_failed: 0, cuts_ignored: 0, dropped: 0, scene_cuts: 0, render_errors: 0 };
   const bypass = { tonemap: false, interp: false, warp: false, lut: false };
 
   function boot() {

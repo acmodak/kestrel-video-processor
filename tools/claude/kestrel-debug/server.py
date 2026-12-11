@@ -583,7 +583,7 @@ TOOLS = [
      "and its recent warnings/errors.", {}),
     ("kestrel_counters", tool_counters, True,
      "Watch the engine for N seconds (1-120): presented, ingested, synthesized, dropped, late_refreshes, flow_late, "
-     "flow_failed, render_errors, scene_cuts as deltas and per second, plus timings incl. GPU per refresh vs budget.",
+     "flow_failed, cuts_ignored, render_errors, scene_cuts as deltas and per second, plus timings incl. GPU per refresh vs budget.",
      {"seconds": {"type": "integer", "minimum": 1, "maximum": 120, "default": 10}}),
     ("kestrel_engine", tool_engine, False,
      "Send one command to kestreld's control socket. Read: status, timings, log (args {after: seq}), get_settings, "

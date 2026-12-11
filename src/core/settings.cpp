@@ -32,7 +32,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscaler, downs
                                                 deband)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
                                                 model_path, ncnn_model_path, flow_width, target_hz, strength,
-                                                confidence, scene_cut, still_px, flow_fail, adapt_seconds,
+                                                confidence, scene_cut, still_px, flow_fail, cut_match, adapt_seconds,
                                                 occlusion_mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
@@ -307,6 +307,7 @@ const std::vector<Range<float>> &float_ranges()
         {"interp.scene_cut", 0.5f, 50, [](Settings &s) { return &s.interp.scene_cut; }},
         {"interp.still_px", 0, 4, [](Settings &s) { return &s.interp.still_px; }},
         {"interp.flow_fail", 5, 100, [](Settings &s) { return &s.interp.flow_fail; }},
+        {"interp.cut_match", 0, 1, [](Settings &s) { return &s.interp.cut_match; }},
         {"interp.adapt_seconds", 0, 30, [](Settings &s) { return &s.interp.adapt_seconds; }},
         {"log_debug_hours", 0, 168, [](Settings &s) { return &s.log_debug_hours; }},
         {"audio.delay_ms", -500, 500, [](Settings &s) { return &s.audio.delay_ms; }},
