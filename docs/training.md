@@ -26,10 +26,25 @@ needs `pip install torch numpy onnx onnxruntime` and FFmpeg.
 
 ## 1. Footage
 
-Training needs real in-between frames, so it learns from footage shot at a
-whole multiple of 24 fps: **120 fps** (or 119.88) is ideal, 240 fps works
-too. Many phones and cameras shoot it. Public high-frame-rate research
-datasets also exist; check each one's licence before training on it.
+Training needs real in-between frames, so it learns from high-frame-rate
+footage. **120 fps** (or 119.88) is ideal: four real frames between two film
+frames, exactly where Kestrel shows them at 120 Hz. 240 fps works too. Many
+phones and cameras shoot it. Public high-frame-rate research datasets also
+exist; check each one's licence before training on it.
+
+Other rates are used as well, with some loss:
+
+| Footage | A to B | Real frames in between (t) |
+|---|---|---|
+| 120 / 119.88, 240 | 1/24 s | 4 at 0.2, 0.4, 0.6, 0.8 |
+| 1000 | 42 frames (1/23.8 s) | 4 at 0.19, 0.40, 0.60, 0.81 |
+| 60 / 59.94 | 3 frames (1/20 s) | 2 at 1/3, 2/3 (each used twice) |
+| below 36 fps | not used | |
+
+When A and B are further apart than 1/24 s, the frames are scaled down by
+the excess (60 fps: to 83 %) so motion per example still matches a film's.
+60 fps footage never shows the network the hardest positions (0.4 and 0.6),
+so treat it as extra material next to 120 fps footage, not instead of it.
 
 What helps most is variety that looks like films: camera pans and dolly
 moves, people walking past each other (occlusion), fast hands, foliage,
@@ -43,8 +58,8 @@ result on (on your projector) out of training.
 python3 tools/train/make_dataset.py --out data/film clips/*.mp4
 ```
 
-For each window it takes two frames 1/24 s apart (A and B) and the four real
-frames in between, then:
+For each window it takes two frames 1/24 s apart (A and B; the nearest whole
+frame for other rates, see above) and the real frames in between, then:
 
 - **film motion blur:** averages the frames a 24p shutter would have exposed
   (`--shutter 180` degrees), in linear light; the in-between targets get the
@@ -82,7 +97,9 @@ step 1200: validation PSNR model 36.10 dB, repeat 32.88, blend 34.79; per t 37.9
 - **model** must end above **repeat** (what Kestrel shows without
   interpolation) and **blend** (a cross-fade), and above its own step-0 value
   (the model you started from). Otherwise the run has not helped.
-- **per t** is the four positions; the middle two are the hardest.
+- **per t** is the four targets in order (0.2 … 0.8 for 120 fps footage);
+  the middle two are the hardest. With 60 fps footage in the mix, the columns
+  average examples whose targets sit at slightly different t.
 
 The best weights by validation are saved as `runs/film1/flownet.pkl`
 (`last.pkl` is the latest), with `log.jsonl` and `summary.json`.
