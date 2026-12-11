@@ -365,6 +365,14 @@
   "note": "capture input id -> name, max 40 characters",
   "type": "names"
  },
+ "input.remote": {
+  "options": [
+   "auto",
+   "on",
+   "off"
+  ],
+  "type": "choice"
+ },
  "input.signal_grace_s": {
   "max": 10.0,
   "min": 0.20000000298023224,

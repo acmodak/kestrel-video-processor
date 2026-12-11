@@ -4,6 +4,7 @@
 #include "core/color.hpp"
 #include "core/cpu_work.hpp"
 #include "core/log.hpp"
+#include "io/remote_keys.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -387,6 +388,7 @@ void Engine::apply_settings_if_changed()
         }
     }
     applied_version_ = v;
+    update_remote();
     // Game mode: no look-ahead and no interpolation, so the picture leaves as
     // soon as it arrives. Auto: capture input above 30 fps (consoles, PCs).
     {
@@ -1403,16 +1405,78 @@ void Engine::fit_target_color(pl_frame &target)
     target.color = want;
 }
 
-// Keys / remote from the output window.
+// The remote: read from /dev/input when input.remote says so ("auto": with
+// the direct display output, where no desktop delivers keys).
+void Engine::update_remote()
+{
+    const auto &r = settings_.input.remote;
+    const bool want = r == "on" || (r == "auto" && settings_.output.sink == "display");
+    if (want && !remote_)
+        remote_ = std::make_unique<RemoteInput>();
+    else if (!want && remote_)
+        remote_.reset();
+}
+
+// Keys go to Kodi while its menus are shown, unless Kestrel's own menu is open.
+bool Engine::keys_to_kodi() const
+{
+    return source_ && open_input_.source == "kodi" && !menu_.open();
+}
+
+void Engine::route_remote_key(const RemoteKey &k)
+{
+    // A release goes where its press went.
+    auto down = kodi_down_.find(k.code);
+    if (down != kodi_down_.end()) {
+        if (k.value == 0) {
+            if (source_)
+                source_->send_key(down->second, false);
+            kodi_down_.erase(down);
+        }
+        return; // repeats: Kodi repeats held keys itself
+    }
+    if (k.value == 1 && keys_to_kodi()) {
+        const int code = kodi_key_for(k.code);
+        if (source_->send_key(code, true))
+            kodi_down_[k.code] = code;
+        return;
+    }
+    if (k.value == 1 || (k.value == 2 && kestrel_key_repeats(k.code))) {
+        const std::string a = kestrel_action_for_key(k.code);
+        if (!a.empty())
+            do_action(a);
+    }
+}
+
+// Keys / remote from the output window, the control socket and /dev/input.
 void Engine::handle_actions()
 {
-    std::vector<std::string> acts = sink_->take_actions();
+    std::vector<std::string> acts, names;
+    for (std::string &a : sink_->take_actions()) {
+        if (a.rfind("key:", 0) == 0)
+            names.push_back(a.substr(4)); // window keys: to Kodi too, when its menus are shown
+        else
+            acts.push_back(std::move(a));
+    }
     {
         std::lock_guard<std::mutex> lk(keys_m_);
-        for (auto &k : injected_keys_)
-            acts.push_back("key:" + k);
+        names.insert(names.end(), injected_keys_.begin(), injected_keys_.end());
         injected_keys_.clear();
     }
+    for (auto &k : names) {
+        // The web remote and automation keys work Kodi's menus too.
+        const int code = kodi_key_for_name(k);
+        if (code && keys_to_kodi() && source_->send_key(code, true)) {
+            source_->send_key(code, false);
+            continue;
+        }
+        acts.push_back("key:" + k);
+    }
+    if (kodi_down_.size() && (!source_ || open_input_.source != "kodi"))
+        kodi_down_.clear(); // Kodi's connection went with its source: nothing is held there now
+    if (remote_)
+        for (const RemoteKey &k : remote_->take())
+            route_remote_key(k);
     for (const std::string &a : acts)
         do_action(a);
 }

@@ -28,6 +28,7 @@
 #include "interp/cadence.hpp"
 #include "interp/clock_sync.hpp"
 #include "interp/flow.hpp"
+#include "io/remote_input.hpp"
 #include "io/sink.hpp"
 #include "io/source.hpp"
 
@@ -268,6 +269,13 @@ private:
     bool osd_shown_ = false;
     std::mutex keys_m_;
     std::vector<std::string> injected_keys_; // from the control socket
+    // The remote read from /dev/input (input.remote), and the keys pressed
+    // while Kodi's menus were shown: their release goes to Kodi too.
+    std::unique_ptr<RemoteInput> remote_;
+    std::map<int, int> kodi_down_; // key code read -> key code sent to Kodi
+    void update_remote();
+    bool keys_to_kodi() const;
+    void route_remote_key(const RemoteKey &k);
     void update_osd();
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
     void tap_final(const pl_frame &target);

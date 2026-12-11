@@ -50,6 +50,7 @@ picture. When you play a film, Kodi starts `kestrel-play` as before; the input
 switches to the film, and back to Kodi's menus when it ends or you stop it.
 
 What Kestrel does with the menus:
+- keys from the remote go to Kodi (see "Remote control" below);
 - shown whole (aspect `fit`, even when films use NLS), no bar detection, no
   motion, no look-ahead (game mode), so the menus answer the remote at once;
 - the display keeps its current mode: after a 23.976 Hz film the menus stay at
@@ -78,16 +79,34 @@ What Kestrel does with the menus:
    - **Services → Control:** if you enable Kodi's web server, use port 8081
      (Kestrel's web UI has 8080).
 
-### Remote control in this first version
+### Remote control
 
-The headless compositor has no keyboard or IR receiver attached, so Kodi does
-not see them. What works:
-- a **CEC adapter** (Pulse-Eight USB): Kodi talks to it directly;
-- **Kore** or another Kodi remote app, and Kodi's own web interface (JSON-RPC);
-- during a film, Kestrel's keys work as before (web UI remote, `/api/key`).
+Kestrel reads the remote itself and passes the keys on: **while Kodi's menus
+are shown, every key goes to Kodi; during a film, keys go to Kestrel** (seek,
+pause, Back to stop, Menu for Kestrel's own menu). Kodi needs no set-up: it
+gets ordinary key presses through a virtual keyboard on its compositor.
 
-Planned: Kestrel passes the remote's keys to Kodi while the menus are shown, and
-takes them itself while a film plays.
+- **What works as a remote:** anything the kernel sees as an input device
+  with arrow keys and a select key: a USB IR receiver such as FLIRC (program
+  it as a keyboard: arrows, Enter, Backspace, C, I, Space, X), an MCE remote
+  with its USB receiver, a keyboard. Plugged-in devices are found within 2
+  seconds and grabbed, so the console does not also see the keys.
+- **Setting:** Input → Remote → **Remote control** (`input.remote`): `auto`
+  (with the direct display output), `on`, `off`. The `kestrel` user needs
+  group `input`; the package adds it (`sudo usermod -aG input kestrel` after a
+  source install, then restart kestreld).
+- **Keys Kodi gets:** remote-only keys become the keyboard keys Kodi's default
+  keymap knows: OK → Enter (select), Back/Exit → Backspace (back), Menu →
+  C (context menu), Info → I. Everything else goes as it is, so letters and
+  numbers work for searching and media keys for play/pause.
+- **Kestrel's keys during a film:** arrows seek ±10 s / ±60 s, OK or
+  Play/Pause pauses, Back/Esc or Stop stops (back to Kodi), Menu opens
+  Kestrel's menu, Info its information page, Fast forward / Rewind ±10 s.
+- **The web UI's remote** (phone) and `/api/key` follow the same rule: Kodi's
+  menus while they are shown, Kestrel during a film.
+- A key held when a film starts is released in Kodi, never left stuck.
+- A **CEC adapter** (Pulse-Eight USB) still talks to Kodi directly; its keys
+  reach Kodi only, not Kestrel during a film.
 
 ### What to check on the box (first run)
 

@@ -66,7 +66,7 @@ fi
 say "Installing build dependencies"
 PKGS=(build-essential cmake ninja-build pkg-config libplacebo-dev libvulkan-dev vulkan-tools
       libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libasound2-dev
-      nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev python3 ffmpeg libass-dev fonts-dejavu-core)
+      nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev libxkbcommon-dev python3 ffmpeg libass-dev fonts-dejavu-core)
 if command -v apt-get >/dev/null; then
     $SUDO apt-get update -qq
     $SUDO apt-get install -y -qq "${PKGS[@]}"
@@ -192,7 +192,8 @@ fi
 
 if [[ $SERVICE -eq 1 ]]; then
     say "Creating the service user and starting Kestrel"
-    id kestrel >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -G video,render,audio kestrel
+    id kestrel >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -G video,render,audio,input kestrel
+    usermod -a -G input kestrel # the remote control (/dev/input), also on existing installs
     chown -R kestrel:kestrel /var/lib/kestrel /etc/kestrel
     # CPU latency limit (needs the kestrel group). udev reads only /usr/lib and
     # /etc, not /usr/local.

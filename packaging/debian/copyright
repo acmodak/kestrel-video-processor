@@ -44,6 +44,16 @@ License: MIT
  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  DEALINGS IN THE SOFTWARE.
 
+Files: third_party/wlr-protocols/virtual-keyboard-unstable-v1.xml
+Copyright: 2008-2011 Kristian Høgsberg
+           2010-2013 Intel Corporation
+           2012-2013 Collabora, Ltd.
+           2018 Purism SPC
+License: MIT
+ The virtual-keyboard protocol description (from wlroots), from which the
+ code that passes remote keys to Kodi is generated. Same MIT licence text as
+ the wlr-screencopy entry above.
+
 Files: share/kestrel/ui/kestrel_ui/web/assets/barlow-*
 Copyright: 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
 License: OFL-1.1

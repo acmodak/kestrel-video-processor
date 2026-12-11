@@ -111,6 +111,7 @@
   "pattern_level": 50.0,
   "pattern_signal": "sdr",
   "port_names": {},
+  "remote": "auto",
   "signal_grace_s": 2.0,
   "source": "testpattern",
   "v4l2_device": "/dev/video0"

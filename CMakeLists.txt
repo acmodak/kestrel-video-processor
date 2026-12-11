@@ -15,7 +15,7 @@ option(KESTREL_WITH_FFMPEG   "File player source (FFmpeg decode)"          ON)
 option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_X11      "Fullscreen X11 window output (with Kodi)"    ON)
 option(KESTREL_WITH_V4L2     "Video4Linux2 capture (HDMI input of RK3588 boards, USB/PCIe capture cards)" ON)
-option(KESTREL_WITH_WAYLAND  "Kodi as an input: its menus from a headless wlroots compositor (needs libwayland-client)" ON)
+option(KESTREL_WITH_WAYLAND  "Kodi as an input: its menus from a headless wlroots compositor (needs libwayland-client, libxkbcommon)" ON)
 option(KESTREL_WITH_DECKLINK "Blackmagic DeckLink capture (needs the SDK headers; the driver is found at run time)" OFF)
 option(KESTREL_WITH_TENSORRT "Build the RIFE/TensorRT plugin (libkestrel-rife-trt.so)" OFF)
 option(KESTREL_WITH_NCNN "Build the RIFE/ncnn (Vulkan) plugin (libkestrel-rife-ncnn.so)" OFF)
@@ -90,6 +90,7 @@ set(KESTREL_APP_SOURCES
   src/io/testpattern_source.cpp
   src/io/setup_pattern_source.cpp
   src/io/y4m_sink.cpp
+  src/io/remote_input.cpp
   src/control/control_socket.cpp
 )
 set(KESTREL_APP_LIBS kestrel_core)
@@ -139,18 +140,21 @@ endif()
 # Kodi input: a Wayland client of the compositor Kodi runs in. The protocol
 # file (MIT licence) is generated into C at build time.
 if(KESTREL_WITH_WAYLAND)
-  pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+  pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client xkbcommon)
   find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-  set(_proto ${CMAKE_SOURCE_DIR}/third_party/wlr-protocols/wlr-screencopy-unstable-v1.xml)
   set(_gen ${CMAKE_BINARY_DIR}/wayland)
   file(MAKE_DIRECTORY ${_gen})
-  add_custom_command(
-    OUTPUT ${_gen}/wlr-screencopy-unstable-v1-client-protocol.h ${_gen}/wlr-screencopy-unstable-v1-protocol.c
-    COMMAND ${WAYLAND_SCANNER} client-header ${_proto} ${_gen}/wlr-screencopy-unstable-v1-client-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code ${_proto} ${_gen}/wlr-screencopy-unstable-v1-protocol.c
-    DEPENDS ${_proto})
-  list(APPEND KESTREL_APP_SOURCES src/io/kodi_source.cpp
-       ${_gen}/wlr-screencopy-unstable-v1-client-protocol.h ${_gen}/wlr-screencopy-unstable-v1-protocol.c)
+  # Screen copy (Kodi's pictures) and virtual keyboard (the remote's keys to Kodi).
+  foreach(_p wlr-screencopy-unstable-v1 virtual-keyboard-unstable-v1)
+    set(_proto ${CMAKE_SOURCE_DIR}/third_party/wlr-protocols/${_p}.xml)
+    add_custom_command(
+      OUTPUT ${_gen}/${_p}-client-protocol.h ${_gen}/${_p}-protocol.c
+      COMMAND ${WAYLAND_SCANNER} client-header ${_proto} ${_gen}/${_p}-client-protocol.h
+      COMMAND ${WAYLAND_SCANNER} private-code ${_proto} ${_gen}/${_p}-protocol.c
+      DEPENDS ${_proto})
+    list(APPEND KESTREL_APP_SOURCES ${_gen}/${_p}-client-protocol.h ${_gen}/${_p}-protocol.c)
+  endforeach()
+  list(APPEND KESTREL_APP_SOURCES src/io/kodi_source.cpp)
   list(APPEND KESTREL_APP_LIBS PkgConfig::WAYLAND_CLIENT)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_WAYLAND=1)
   set(KESTREL_WAYLAND_INCLUDE ${_gen})

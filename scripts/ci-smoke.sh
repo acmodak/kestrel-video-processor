@@ -7,8 +7,8 @@
 #   scripts/ci-smoke.sh build --update-refs  # rewrite tests/data/ref_*.png after an intended change
 #
 # Needs: ffmpeg (with libx265 not required: the clip is in tests/data), python3.
-# Optional: xvfb-run for the window test, sway + swaybg for the Kodi input test
-# (each skipped if missing).
+# Optional: xvfb-run for the window test, sway + swaybg (+ foot) for the Kodi
+# input and key tests (each skipped if missing).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -637,6 +637,40 @@ PY
         [[ "$(counter kodi presented)" == 6 ]] && pass "kodi: 6 presented" || fail "kodi: counters wrong"
     fi
     kill "$SWAY_PID" 2>/dev/null; wait "$SWAY_PID" 2>/dev/null || true
+
+    # Remote keys reach the app: a terminal in place of Kodi records the first
+    # two characters it is typed; Kestrel's "menu" and "info" keys must arrive
+    # as C and I (Kodi's context-menu and info keys).
+    if command -v foot >/dev/null; then
+        KEYS_RT="$WORK/keys-run"; install -d -m 700 "$KEYS_RT"
+        printf 'output HEADLESS-1 mode 320x180@60Hz\nxwayland disable\nexec foot bash -c "IFS= read -rn2 k; printf %%s \\"\\$k\\" > %s/keys.txt; sleep 60"\n' \
+            "$WORK" >"$WORK/sway-keys.conf"
+        XDG_RUNTIME_DIR="$KEYS_RT" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+            sway --unsupported-gpu -c "$WORK/sway-keys.conf" >"$WORK/sway-keys.log" 2>&1 &
+        SWAY_PID=$!
+        for _ in $(seq 50); do ls "$KEYS_RT"/wayland-* >/dev/null 2>&1 && break; sleep 0.1; done
+        sleep 2 # foot starts and takes the focus
+        KSOCK="$WORK/keys.sock"
+        "$K" -c /dev/null --socket "$KSOCK" -i "kodi:$KEYS_RT" -o null-paced -s '{"display":{"width":320,"height":180}}' \
+            >"$WORK/keys.log" 2>&1 &
+        KPID=$!
+        for _ in $(seq 100); do [[ -S "$KSOCK" ]] && break; sleep 0.1; done
+        sleep 1
+        python3 - "$KSOCK" <<'PY'
+import sys, time
+import json, socket
+for k in ("menu", "info"):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+    s.sendall((json.dumps({"cmd": "key", "name": k}) + "\n").encode()); s.recv(4096); s.close()
+    time.sleep(0.5)
+PY
+        sleep 1
+        got="$(cat "$WORK/keys.txt" 2>/dev/null || true)"
+        [[ "$got" == ci ]] && pass "remote keys reach the app (menu, info -> C, I)" || fail "kodi keys: got '$got', expected 'ci'"
+        kill "$KPID" "$SWAY_PID" 2>/dev/null; wait "$KPID" "$SWAY_PID" 2>/dev/null || true
+    else
+        echo "foot not installed: key check skipped"
+    fi
 else
     echo "sway / swaybg not installed, or kestreld built without Wayland: skipped"
 fi

@@ -16,6 +16,10 @@
 // step hosts Kodi in a small compositor inside Kestrel and takes its GPU
 // buffers directly (docs/kodi.md, "Kodi inside Kestrel").
 //
+// Keys: the engine passes the remote's keys on (send_key) while the menus
+// are shown; they reach Kodi through a virtual keyboard on the compositor's
+// seat (virtual-keyboard protocol, US keymap), as ordinary key presses.
+//
 // The compositor may come and go (Kodi restarts, the service is stopped):
 // this source then waits and connects again, and the last picture stays.
 #include "core/log.hpp"
@@ -23,10 +27,13 @@
 #include "io/kodi_input.hpp"
 #include "io/source.hpp"
 
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <libplacebo/utils/upload.h>
+#include <sys/eventfd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <atomic>
@@ -117,12 +124,28 @@ private:
 
 class KodiSource final : public VideoSource {
 public:
-    explicit KodiSource(std::string display) : display_(std::move(display)) {}
+    explicit KodiSource(std::string display) : display_(std::move(display)) { wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK); }
     ~KodiSource() override
     {
         stop_ = true;
         if (thread_.joinable())
             thread_.join();
+        if (wake_ >= 0)
+            ::close(wake_);
+    }
+
+    // Called from the engine's thread; sent from the capture thread.
+    bool send_key(int code, bool pressed) override
+    {
+        {
+            std::lock_guard<std::mutex> lk(keys_m_);
+            if (keys_.size() < 128)
+                keys_.push_back({code, pressed});
+        }
+        uint64_t one = 1;
+        if (wake_ >= 0 && ::write(wake_, &one, sizeof one) < 0) {
+        }
+        return true;
     }
 
     bool open() override
@@ -229,6 +252,7 @@ private:
             return false;
         }
         KLOGI("kodi", "connected to %s (screencopy v%u)", socket_.c_str(), mgr_ver_);
+        make_keyboard();
         next_tick_ = mono_now();
         return true;
     }
@@ -239,6 +263,11 @@ private:
             shm_ = static_cast<wl_shm *>(wl_registry_bind(r, name, &wl_shm_interface, 1));
         } else if (!std::strcmp(iface, wl_output_interface.name) && !output_) {
             output_ = static_cast<wl_output *>(wl_registry_bind(r, name, &wl_output_interface, 1));
+        } else if (!std::strcmp(iface, wl_seat_interface.name) && !seat_) {
+            seat_ = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, 1));
+        } else if (!std::strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name)) {
+            vk_mgr_ = static_cast<zwp_virtual_keyboard_manager_v1 *>(
+                wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1));
         } else if (!std::strcmp(iface, zwlr_screencopy_manager_v1_interface.name)) {
             mgr_ver_ = std::min<uint32_t>(ver, 3);
             mgr_ = static_cast<zwlr_screencopy_manager_v1 *>(
@@ -255,6 +284,15 @@ private:
             slots_[pending_slot_].mem->busy = false;
         pending_slot_ = -1;
         free_slots();
+        if (vk_)
+            zwp_virtual_keyboard_v1_destroy(vk_);
+        if (vk_mgr_)
+            zwp_virtual_keyboard_manager_v1_destroy(vk_mgr_);
+        if (seat_)
+            wl_seat_destroy(seat_);
+        vk_ = nullptr;
+        vk_mgr_ = nullptr;
+        seat_ = nullptr;
         if (mgr_)
             zwlr_screencopy_manager_v1_destroy(mgr_);
         if (output_)
@@ -315,6 +353,58 @@ private:
         return true;
     }
 
+    // A virtual keyboard on the compositor's seat, with a US keymap, so Kodi
+    // gets the remote's keys as key presses.
+    void make_keyboard()
+    {
+        if (!seat_ || !vk_mgr_) {
+            if (!keys_warned_)
+                KLOGW("kodi", "the compositor has no virtual keyboard: remote keys will not reach Kodi");
+            keys_warned_ = true;
+            return;
+        }
+        xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        xkb_rule_names names{"evdev", "pc105", "us", "", ""};
+        xkb_keymap *km = ctx ? xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : nullptr;
+        char *text = km ? xkb_keymap_get_as_string(km, XKB_KEYMAP_FORMAT_TEXT_V1) : nullptr;
+        if (text) {
+            const size_t size = std::strlen(text) + 1;
+            int fd = memfd_create("kestrel-keymap", MFD_CLOEXEC);
+            if (fd >= 0 && ::write(fd, text, size) == ssize_t(size)) {
+                vk_ = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vk_mgr_, seat_);
+                zwp_virtual_keyboard_v1_keymap(vk_, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, uint32_t(size));
+            }
+            if (fd >= 0)
+                ::close(fd);
+            free(text);
+        } else {
+            KLOGW("kodi", "cannot build a keymap (xkeyboard-config missing?): remote keys will not reach Kodi");
+        }
+        if (km)
+            xkb_keymap_unref(km);
+        if (ctx)
+            xkb_context_unref(ctx);
+    }
+
+    void send_keys()
+    {
+        uint64_t n;
+        if (wake_ >= 0 && ::read(wake_, &n, sizeof n) < 0) {
+        }
+        std::vector<std::pair<int, bool>> keys;
+        {
+            std::lock_guard<std::mutex> lk(keys_m_);
+            keys.swap(keys_);
+        }
+        if (!vk_)
+            return;
+        for (auto &[code, down] : keys) {
+            const uint32_t ms = uint32_t(int64_t(mono_now() * 1000.0));
+            zwp_virtual_keyboard_v1_key(vk_, ms, uint32_t(code),
+                                        down ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
+        }
+    }
+
     // One round of the event loop: ask for a picture on every tick, deliver
     // finished ones. False when the connection is gone.
     bool pump()
@@ -335,18 +425,21 @@ private:
         }
         now = mono_now();
         const int wait_ms = frame_ ? 50 : std::clamp(int((next_tick_ - now) * 1000.0) + 1, 0, 50);
-        pollfd p{wl_display_get_fd(dpy_), POLLIN, 0};
-        const int r = poll(&p, 1, wait_ms);
-        if (r > 0 && (p.revents & POLLIN)) {
+        pollfd p[2] = {{wl_display_get_fd(dpy_), POLLIN, 0}, {wake_, POLLIN, 0}};
+        const int r = poll(p, wake_ >= 0 ? 2 : 1, wait_ms);
+        if (r > 0 && (p[0].revents & POLLIN)) {
             if (wl_display_read_events(dpy_) < 0)
                 return false;
         } else {
             wl_display_cancel_read(dpy_);
-            if (r > 0 && (p.revents & (POLLERR | POLLHUP)))
+            if (r > 0 && (p[0].revents & (POLLERR | POLLHUP)))
                 return false;
         }
         if (wl_display_dispatch_pending(dpy_) < 0)
             return false;
+        send_keys(); // sent with the next flush (top of the next round)
+        if (wake_ >= 0 && (p[1].revents & POLLIN))
+            wl_display_flush(dpy_);
         // A copy the compositor never answers (output switched off) is given up.
         if (frame_ && mono_now() - frame_started_ > 1.0) {
             zwlr_screencopy_frame_v1_destroy(frame_);
@@ -481,6 +574,11 @@ private:
     wl_output *output_ = nullptr;
     zwlr_screencopy_manager_v1 *mgr_ = nullptr;
     uint32_t mgr_ver_ = 0;
+    wl_seat *seat_ = nullptr;
+    zwp_virtual_keyboard_manager_v1 *vk_mgr_ = nullptr;
+    zwp_virtual_keyboard_v1 *vk_ = nullptr;
+    bool keys_warned_ = false;
+    int wake_ = -1; // eventfd: a key is waiting
     zwlr_screencopy_frame_v1 *frame_ = nullptr;
     double frame_started_ = 0, next_tick_ = 0;
     bool have_shm_ = false, y_invert_ = false, format_warned_ = false, failed_logged_ = false;
@@ -489,6 +587,8 @@ private:
     std::vector<Slot> slots_;
     int pending_slot_ = -1;
     // Shared with the engine.
+    std::mutex keys_m_;
+    std::vector<std::pair<int, bool>> keys_;
     mutable std::mutex m_;
     std::condition_variable cv_;
     std::deque<std::unique_ptr<KodiFrame>> q_;

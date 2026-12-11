@@ -2,6 +2,7 @@
 // Kodi input: settings, shared-memory pixel layouts, socket choice.
 #include "core/settings.hpp"
 #include "io/kodi_input.hpp"
+#include "io/remote_keys.hpp"
 #include "io/source.hpp"
 #include "test.hpp"
 
@@ -50,4 +51,54 @@ TEST(kodi_picks_lowest_wayland_socket)
     CHECK(pick_wayland_socket({"wayland-10", "wayland-2", "wayland-2.lock"}) == "wayland-2");
     CHECK(pick_wayland_socket({"wayland-", "wayland-x", "pipewire-0"}).empty());
     CHECK(pick_wayland_socket({}).empty());
+}
+
+TEST(remote_keys_for_kestrel)
+{
+    CHECK(kestrel_action_for_key(KEY_UP) == "key:up");
+    CHECK(kestrel_action_for_key(KEY_OK) == "key:ok");      // MCE remote
+    CHECK(kestrel_action_for_key(KEY_ENTER) == "key:ok");   // keyboard, FLIRC
+    CHECK(kestrel_action_for_key(KEY_BACK) == "key:back");
+    CHECK(kestrel_action_for_key(KEY_ESC) == "key:back");
+    CHECK(kestrel_action_for_key(KEY_CONTEXT_MENU) == "key:menu");
+    CHECK(kestrel_action_for_key(KEY_PLAYPAUSE) == "pause");
+    CHECK(kestrel_action_for_key(KEY_STOP) == "stop");
+    CHECK(kestrel_action_for_key(KEY_FASTFORWARD) == "seek:+10");
+    CHECK(kestrel_action_for_key(KEY_A).empty());
+    CHECK(kestrel_key_repeats(KEY_LEFT) && !kestrel_key_repeats(KEY_ENTER));
+}
+
+TEST(remote_keys_for_kodi)
+{
+    // Remote-only keys become the keyboard keys Kodi's default keymap knows.
+    CHECK(kodi_key_for(KEY_OK) == KEY_ENTER);
+    CHECK(kodi_key_for(KEY_BACK) == KEY_BACKSPACE);
+    CHECK(kodi_key_for(KEY_EXIT) == KEY_BACKSPACE);
+    CHECK(kodi_key_for(KEY_CONTEXT_MENU) == KEY_C);
+    CHECK(kodi_key_for(KEY_INFO) == KEY_I);
+    // Everything else as it is (letters for searching, media keys).
+    CHECK(kodi_key_for(KEY_A) == KEY_A);
+    CHECK(kodi_key_for(KEY_PLAYPAUSE) == KEY_PLAYPAUSE);
+    CHECK(kodi_key_for(KEY_UP) == KEY_UP);
+    // Web remote names.
+    CHECK(kodi_key_for_name("ok") == KEY_ENTER);
+    CHECK(kodi_key_for_name("back") == KEY_BACKSPACE);
+    CHECK(kodi_key_for_name("menu") == KEY_C);
+    CHECK(kodi_key_for_name("nonsense") == 0);
+}
+
+TEST(remote_device_choice)
+{
+    auto keyboard = [](int c) { return c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT || c == KEY_ENTER; };
+    auto mce = [](int c) { return c == KEY_UP || c == KEY_DOWN || c == KEY_LEFT || c == KEY_RIGHT || c == KEY_OK; };
+    auto power_button = [](int c) { return c == KEY_POWER; };
+    auto volume_knob = [](int c) { return c == KEY_VOLUMEUP || c == KEY_VOLUMEDOWN || c == KEY_ENTER; };
+    CHECK(looks_like_remote(keyboard));
+    CHECK(looks_like_remote(mce));
+    CHECK(!looks_like_remote(power_button));
+    CHECK(!looks_like_remote(volume_knob));
+    Settings s;
+    CHECK(s.input.remote == "auto");
+    CHECK(merge_settings(s, {{"input", {{"remote", "bogus"}}}}).input.remote == "auto");
+    CHECK(merge_settings(s, {{"input", {{"remote", "off"}}}}).input.remote == "off");
 }

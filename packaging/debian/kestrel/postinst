@@ -7,8 +7,8 @@ if [ "$1" = configure ]; then
         useradd --system --user-group --home-dir /var/lib/kestrel --no-create-home \
             --shell /usr/sbin/nologin --comment "Kestrel video processor" kestrel
     fi
-    # GPU, display and audio devices.
-    for g in video render audio; do
+    # GPU, display, audio and input (remote control) devices.
+    for g in video render audio input; do
         if getent group "$g" >/dev/null; then usermod -a -G "$g" kestrel; fi
     done
 

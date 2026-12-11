@@ -37,7 +37,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
-                                                capture_signal, signal_grace_s, port_names, kodi_display, home, loop, hwdec,
+                                                capture_signal, signal_grace_s, port_names, kodi_display, home, remote, loop, hwdec,
                                                 game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
@@ -370,6 +370,7 @@ const std::vector<Choice> &choices()
         {"input.pattern_signal", {"sdr", "hdr10"}, [](Settings &s) { return &s.input.pattern_signal; }},
         {"input.capture_signal", {"auto", "sdr", "hdr10", "hlg"}, [](Settings &s) { return &s.input.capture_signal; }},
         {"input.home", {"idle", "kodi"}, [](Settings &s) { return &s.input.home; }},
+        {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
     };
     return c;
 }

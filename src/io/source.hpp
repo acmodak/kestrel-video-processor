@@ -67,6 +67,9 @@ public:
     virtual bool select_subtitle(int) { return false; }
     // Subtitles at source time t. Returns true when *out changed since last call.
     virtual bool subtitles(double, const SubLayout &, SubImage *) { return false; }
+    // Inputs with their own user interface (Kodi): pass a key on (Linux input
+    // key code, pressed or released). False when the source takes no keys.
+    virtual bool send_key(int, bool) { return false; }
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);

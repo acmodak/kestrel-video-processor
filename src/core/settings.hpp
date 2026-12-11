@@ -177,6 +177,10 @@ struct InputSettings {
     // What the screen goes back to when a film stops (remote's Stop, the end of
     // kestrel-play): idle (black) or kodi (Kodi's menus).
     std::string home = "idle";
+    // The remote control read straight from /dev/input (USB IR receivers,
+    // MCE remotes, keyboards): auto = with the direct display output (no
+    // desktop to deliver keys), on, off.
+    std::string remote = "auto";
     bool loop = false;
     std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.

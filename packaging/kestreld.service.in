@@ -10,7 +10,8 @@ After=systemd-udev-settle.service network.target sound.target
 Type=simple
 User=kestrel
 Group=kestrel
-SupplementaryGroups=video render audio
+# input: the remote read from /dev/input (input.remote).
+SupplementaryGroups=video render audio input
 RuntimeDirectory=kestrel
 RuntimeDirectoryMode=0750
 ExecStart=@KESTREL_BIN_DIR@/kestreld -c /etc/kestrel/kestrel.json --socket /run/kestrel/kestreld.sock
