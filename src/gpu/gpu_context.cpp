@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gpu/gpu_context.hpp"
 
+#include "core/cpu_work.hpp"
 #include "core/log.hpp"
 
 namespace kestrel {
 
 static void pl_log_cb(void *, enum pl_log_level lvl, const char *msg)
 {
+    // CPU work libplacebo did on this thread (LUTs, shader builds): counted
+    // so the render step can say where its time went.
+    if (lvl == PL_LOG_DEBUG || lvl == PL_LOG_INFO)
+        note_cpu_work(msg);
     switch (lvl) {
     case PL_LOG_FATAL:
     case PL_LOG_ERR: KLOGE("placebo", "%s", msg); break;
@@ -33,7 +38,9 @@ bool GpuContext::create_instance(const std::vector<const char *> &extensions, bo
 {
     pl_log_params lp{};
     lp.log_cb = pl_log_cb;
-    lp.log_level = debug ? PL_LOG_DEBUG : PL_LOG_WARN;
+    // Debug level always: libplacebo reports its CPU work ("Spent X ms ...")
+    // there. Debug lines themselves are not printed (see pl_log_cb).
+    lp.log_level = PL_LOG_DEBUG;
     log_ = pl_log_create(PL_API_VER, &lp);
     pl_vk_inst_params ip{};
     ip.debug = debug;
@@ -135,6 +142,13 @@ static void count_pass(void *priv, const pl_render_info *info)
     // fine for averages.
     if (info && info->pass)
         *static_cast<uint64_t *>(priv) += info->pass->last;
+}
+
+void GpuContext::end_frame()
+{
+    // Lets the dispatch free passes that have not been used for a while.
+    if (dp_)
+        pl_dispatch_reset_frame(dp_);
 }
 
 void GpuContext::time_render(pl_render_params &params, GpuStage s)

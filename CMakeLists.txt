@@ -45,6 +45,7 @@ add_library(kestrel_core STATIC
   src/core/settings.cpp
   src/core/color.cpp
   src/core/realtime.cpp
+  src/core/cpu_work.cpp
   src/analysis/frame_stats.cpp
   src/analysis/peak_tracker.cpp
   src/analysis/tone_curve.cpp
@@ -260,6 +261,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_settings.cpp
     tests/test_clock.cpp
     tests/test_realtime.cpp
+    tests/test_cpu_work.cpp
     tests/test_v4l2.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)

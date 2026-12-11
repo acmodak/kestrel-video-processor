@@ -17,6 +17,7 @@
 #include "control/projector.hpp"
 #include "osd/menu.hpp"
 #include "osd/osd_render.hpp"
+#include "core/cpu_work.hpp"
 #include "core/realtime.hpp"
 #include "core/settings.hpp"
 #include "geometry/placement.hpp"
@@ -83,6 +84,11 @@ struct StageTimes {
     // CPU wall time of each step on its thread (the GPU work it queues is not in it).
     // wait: the screen handing over a buffer (pacing, not work).
     double ingest = 0, analysis = 0, flow = 0, synth = 0, wait = 0, render = 0, present = 0, frame = 0;
+    // Parts of `render`: libplacebo building LUTs and shaders (compile,
+    // pipeline, re-specialise) on this thread, and the warp/overlay pass. The
+    // rest is the main render call itself (recording, submitting, any wait
+    // inside the driver).
+    double render_lut = 0, render_shader = 0, render_post = 0;
     // GPU time per stage: upload and measure per source frame, the rest per
     // output frame.
     double gpu[int(GpuStage::Count)] = {};
@@ -281,6 +287,10 @@ private:
     void apply_transport();
     void handle_actions();
     void fit_target_color(pl_frame &target);
+    // Warns (at most every 10 s) when the render step takes over half a refresh,
+    // with what libplacebo built during it.
+    void note_slow_render(double render_ms, const CpuWorkTally &work, double post_ms);
+    int64_t slow_render_logged_ms_ = 0;
     void show_black();
     // Alignment pattern with no picture (idle or stopped). Redrawn when the
     // settings change; returns false when no pattern is selected.
