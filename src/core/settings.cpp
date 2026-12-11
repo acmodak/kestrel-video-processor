@@ -21,6 +21,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve,
                                                 scene_low, scene_high, scene_window_frames, lookahead_frames, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness, knee, steepness,
                                                 scene_target, bright_area_limit, target_speed)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LookSettings, shadows, contrast, saturation, highlight_desat,
+                                                gamut_compress)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
                                                 nls_strength, nls_center, nls_squeeze, nls_crop, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
@@ -197,7 +199,7 @@ static void from_json(const json &j, GeometrySettings &g)
 
 void to_json(json &j, const Settings &s)
 {
-    j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"aspect", s.aspect},
+    j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"look", s.look},  {"aspect", s.aspect},
              {"geometry", s.geometry}, {"scaling", s.scaling},         {"interp", s.interp},
              {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
              {"subtitles", s.subtitles},       {"projector", s.projector},
@@ -211,6 +213,7 @@ void from_json(const json &j, Settings &s)
     Settings d;
     s.display = j.value("display", d.display);
     s.tonemap = j.value("tonemap", d.tonemap);
+    s.look = j.value("look", d.look);
     s.aspect = j.value("aspect", d.aspect);
     if (j.contains("geometry"))
         from_json(j.at("geometry"), s.geometry);
@@ -266,6 +269,11 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.target_speed", 0.05f, 4, [](Settings &s) { return &s.tonemap.target_speed; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
         {"tonemap.scene_memory_s", 0, 120, [](Settings &s) { return &s.tonemap.scene_memory_s; }},
+        {"look.shadows", -1, 1, [](Settings &s) { return &s.look.shadows; }},
+        {"look.contrast", -1, 1, [](Settings &s) { return &s.look.contrast; }},
+        {"look.saturation", -1, 1, [](Settings &s) { return &s.look.saturation; }},
+        {"look.highlight_desat", 0, 1, [](Settings &s) { return &s.look.highlight_desat; }},
+        {"look.gamut_compress", 0, 1, [](Settings &s) { return &s.look.gamut_compress; }},
         {"aspect.screen_aspect", 1.0f, 3.0f, [](Settings &s) { return &s.aspect.screen_aspect; }},
         {"aspect.nls_strength", 0, 1, [](Settings &s) { return &s.aspect.nls_strength; }},
         {"aspect.nls_center", 0, 1, [](Settings &s) { return &s.aspect.nls_center; }},

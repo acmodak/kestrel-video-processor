@@ -129,6 +129,13 @@
  },
  "log_debug_hours": 24.0,
  "log_level": "info",
+ "look": {
+  "contrast": 0.0,
+  "gamut_compress": 0.800000011920929,
+  "highlight_desat": 0.0,
+  "saturation": 0.0,
+  "shadows": 0.0
+ },
  "output": {
   "display_index": 0,
   "max_frames": 0,

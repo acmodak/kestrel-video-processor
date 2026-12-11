@@ -113,6 +113,13 @@
     "enabled": true,
     "port": 8080
   },
+  "look": {
+    "contrast": 0.0,
+    "gamut_compress": 0.8,
+    "highlight_desat": 0.0,
+    "saturation": 0.0,
+    "shadows": 0.0
+  },
   "tonemap": {
     "brightness": 0.0,
     "bright_area_limit": 1.5,

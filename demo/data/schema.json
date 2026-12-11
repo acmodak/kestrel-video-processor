@@ -449,6 +449,31 @@
   ],
   "type": "choice"
  },
+ "look.contrast": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
+ },
+ "look.gamut_compress": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "look.highlight_desat": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "look.saturation": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
+ },
+ "look.shadows": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
+ },
  "output.max_frames": {
   "max": 1073741824,
   "min": 0,

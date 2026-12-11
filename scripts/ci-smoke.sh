@@ -197,6 +197,36 @@ print("grey steps rise 0..100 %; black clipping bars <= 64 vanish, 72 shows")
 PYEOF
     then pass "set-up patterns"; else fail "set-up patterns"; fi
 fi
+
+say "Look controls"
+# All at zero must be bit-identical to not setting them; contrast and shadow
+# detail keep black and white; saturation scales colour around grey.
+ZERO='"look":{"shadows":0,"contrast":0,"saturation":0,"highlight_desat":0,"gamut_compress":0.8}'
+if run look_zero -i patterns:grey_steps -o "y4m:$WORK/look_zero.y4m" -n 2 -s "{$PB,$ZERO}" >/dev/null &&
+   run look_con -i patterns:grey_steps -o "y4m:$WORK/look_con.y4m" -n 2 -s "{$PB,\"look\":{\"contrast\":0.5}}" >/dev/null &&
+   run look_sh -i patterns:grey_steps -o "y4m:$WORK/look_sh.y4m" -n 2 -s "{$PB,\"look\":{\"shadows\":0.5}}" >/dev/null &&
+   run look_bars -i patterns:colour_bars -o "y4m:$WORK/look_bars.y4m" -n 2 -s "{$PB}" >/dev/null &&
+   run look_sat -i patterns:colour_bars -o "y4m:$WORK/look_sat.y4m" -n 2 -s "{$PB,\"look\":{\"saturation\":-1}}" >/dev/null; then
+    if cmp -s "$WORK/steps.y4m" "$WORK/look_zero.y4m" && python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+col = lambda f, i: f.rgb(int(640 * (i + 0.5) / 21), 100)[1]
+d, c, s = (Frame(sys.argv[1] + n) for n in ("/steps.y4m", "/look_con.y4m", "/look_sh.y4m"))
+for f in (c, s):
+    v = [col(f, i) for i in range(21)]
+    assert all(b > a for a, b in zip(v, v[1:])), ("steps must keep rising", v)
+    assert abs(v[0] - col(d, 0)) < 0.003 and abs(v[-1] - col(d, 20)) < 0.003, ("black/white moved", v)
+assert col(c, 2) < col(d, 2) - 0.02 and col(c, 18) > col(d, 18) + 0.02, "contrast: darks down, brights up"
+assert col(s, 2) > col(d, 2) + 0.02 and abs(col(s, 18) - col(d, 18)) < 0.003, "shadow detail lifts darks only"
+b, g = Frame(sys.argv[1] + "/look_bars.y4m"), Frame(sys.argv[1] + "/look_sat.y4m")
+spread = lambda p: max(p) - min(p)
+x = int(640 * 6.5 / 8)  # red bar
+assert spread(g.rgb(x, 100)) < 0.7 * spread(b.rgb(x, 100)), ("saturation -1 must reduce colour", b.rgb(x, 100), g.rgb(x, 100))
+print("zero = bit-identical; contrast / shadow detail keep black and white; saturation reduces colour")
+PYEOF
+    then pass "look controls"; else fail "look controls"; fi
+fi
+
 # Red moved 2 px right at the centre zone point only: the centre line splits
 # there, and the edge of the screen (another zone point) stays converged.
 CONV='"geometry":{"enabled":true,"conv_cols":3,"conv_rows":3,"conv":[[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[[0,0,0,0],[2,0,0,0],[0,0,0,0]],[[0,0,0,0],[0,0,0,0],[0,0,0,0]]]}'

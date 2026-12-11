@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gpu/pipeline.hpp"
 
+#include "analysis/look.hpp"
 #include "analysis/tone_curve.hpp"
 #include "core/log.hpp"
 #include "io/cube_lut.hpp"
@@ -16,7 +17,57 @@
 
 namespace kestrel {
 
-Pipeline::Pipeline(GpuContext &ctx) : ctx_(ctx), warp_(std::make_unique<WarpPass>(ctx)) {}
+Pipeline::Pipeline(GpuContext &ctx) : ctx_(ctx), warp_(std::make_unique<WarpPass>(ctx))
+{
+    look_hook_.stages = PL_HOOK_PRE_OUTPUT; // after tone/gamut mapping, before the calibration LUT and dither
+    look_hook_.input = PL_HOOK_SIG_COLOR;
+    look_hook_.priv = this;
+    look_hook_.hook = &Pipeline::look_hook;
+    look_hook_.signature = 0x6b65737472656c31ull; // "kestrel1": stable id (libplacebo disables hooks by it on error)
+}
+
+// Runs on the render thread inside pl_render_image: adds the look controls to
+// the shader being built. `color` there is in the output colour space.
+pl_hook_res Pipeline::look_hook(void *priv, const pl_hook_params *params)
+{
+    auto *self = static_cast<Pipeline *>(priv);
+    const LookSettings &l = self->s_.look;
+    pl_hook_res res{};
+    res.output = PL_HOOK_SIG_COLOR;
+    res.sh = params->sh;
+    res.repr = params->repr;
+    res.color = params->color;
+    res.components = params->components;
+    res.rect = params->rect;
+
+    const pl_color_space &cs = params->color;
+    pl_matrix3x3 xyz = pl_get_rgb2xyz_matrix(pl_raw_primaries_get(cs.primaries ? cs.primaries : PL_COLOR_PRIM_BT_709));
+    float luma[3] = {xyz.m[1][0], xyz.m[1][1], xyz.m[1][2]};
+    const LookDomain d = look_domain(self->s_.display.black_nits, self->s_.display.peak_nits);
+    float dom[3] = {d.black_pq, d.white_pq, d.mid};
+    float k[4] = {l.shadows, l.contrast, l.saturation, l.highlight_desat};
+    pl_shader_var vars[] = {
+        {.var = pl_var_vec3("look_luma"), .data = luma, .dynamic = true},
+        {.var = pl_var_vec3("look_dom"), .data = dom, .dynamic = true},
+        {.var = pl_var_vec4("look_k"), .data = k, .dynamic = true},
+    };
+    pl_custom_shader c{};
+    c.description = "kestrel look";
+    c.header = look_glsl_header().c_str();
+    c.body = look_glsl_body().c_str();
+    c.input = PL_SHADER_SIG_COLOR;
+    c.output = PL_SHADER_SIG_COLOR;
+    c.variables = vars;
+    c.num_variables = 3;
+
+    pl_shader_linearize(params->sh, &cs);
+    if (!pl_shader_custom(params->sh, &c)) {
+        res.failed = true;
+        return res;
+    }
+    pl_shader_delinearize(params->sh, &cs);
+    return res;
+}
 
 Pipeline::~Pipeline()
 {
@@ -167,8 +218,9 @@ std::vector<float> Pipeline::sample_curve(const Settings &s, float target, float
     p.output_max = s.display.peak_nits;
     std::vector<float> out;
     out.reserve(x.size());
+    const LookDomain dom = look_domain(s.display.black_nits, s.display.peak_nits);
     for (float v : x)
-        out.push_back(pl_tone_map_sample(std::min(v, p.input_max), &p));
+        out.push_back(look_tone_nits(pl_tone_map_sample(std::min(v, p.input_max), &p), s.look, dom));
     return out;
 }
 
@@ -193,6 +245,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     cmap.contrast_recovery = s_.tonemap.contrast_recovery;
     cmap.tone_constants.knee_offset = s_.tonemap.knee_offset;
     cmap.metadata = PL_HDR_METADATA_HDR10; // use our max_luma, not the stream's
+    cmap.gamut_constants.perceptual_strength = s_.look.gamut_compress;
     if (source_is_hdr && s_.tonemap.enabled) {
         image.color.hdr.max_luma = d.target_peak_nits;
         image.color.hdr.min_luma = 0.0f;
@@ -220,6 +273,10 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.color_map_params = &cmap;
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
     params.dither_params = &pl_dither_default_params;
+    if (s_.look.any_adjust()) {
+        params.hooks = look_hooks_;
+        params.num_hooks = 1;
+    }
     ctx_.time_render(params, GpuStage::Render);
 
     const bool post = needs_post(p);

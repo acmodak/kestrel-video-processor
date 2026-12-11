@@ -42,6 +42,18 @@ struct ToneMapSettings {
     float brightness = 0.0f;           // exposure offset in stops applied to the target peak
 };
 
+// Taste controls on the display-referred picture (analysis/look.hpp).
+// Every one at 0 is an exact no-op.
+struct LookSettings {
+    float shadows = 0.0f;          // -1..1: shadow detail; + spreads dark steps apart, black stays black
+    float contrast = 0.0f;         // -1..1: around mid grey; black, mid grey and white stay put
+    float saturation = 0.0f;       // -1..1: colour x0.5 .. x1.5, hue kept
+    float highlight_desat = 0.0f;  // 0..1: the brightest highlights fade toward white
+    float gamut_compress = 0.8f;   // 0..1: how strongly colours outside the display's gamut are pulled in
+                                   // (libplacebo perceptual strength; 0.8 is its default)
+    bool any_adjust() const { return shadows != 0 || contrast != 0 || saturation != 0 || highlight_desat != 0; }
+};
+
 struct AspectSettings {
     bool auto_detect = true;
     float screen_aspect = 16.0f / 9.0f;  // physical screen shape (2.35, 2.40 for scope)
@@ -219,6 +231,7 @@ struct ServerSettings {
 struct Settings {
     DisplaySettings display;
     ToneMapSettings tonemap;
+    LookSettings look;
     AspectSettings aspect;
     GeometrySettings geometry;
     ScalingSettings scaling;

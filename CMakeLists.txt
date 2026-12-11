@@ -49,6 +49,7 @@ add_library(kestrel_core STATIC
   src/analysis/frame_stats.cpp
   src/analysis/peak_tracker.cpp
   src/analysis/tone_curve.cpp
+  src/analysis/look.cpp
   src/analysis/bars.cpp
   src/analysis/waveform.cpp
   src/geometry/placement.cpp
@@ -246,6 +247,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_log.cpp
     tests/test_peak_tracker.cpp
   tests/test_tone_curve.cpp
+    tests/test_look.cpp
     tests/test_bars.cpp
     tests/test_cadence.cpp
     tests/test_placement.cpp
