@@ -36,8 +36,15 @@ public:
             for (size_t p = 0; p < px; p++) {
                 out.mid0[p * 2] = -1.f, out.mid0[p * 2 + 1] = 0.5f; // midpoint -> A: half the motion back
                 out.mid1[p * 2] = 1.f, out.mid1[p * 2 + 1] = -0.5f; // midpoint -> B: half forward
-                const int x = int(p % size_t(a.width));
+                const int x = int(p % size_t(a.width)), y = int(p / size_t(a.width));
                 out.mask[p] = x < a.width / 2 ? 1.f : (x < a.width * 3 / 4 ? 0.f : 0.3f);
+                // The bottom quarter: motion that flips every few columns, like
+                // RIFE on a blurred whip pan (the per-pixel fallback's case).
+                if (y >= a.height * 3 / 4) {
+                    const float s = (x / 3) % 2 ? 1.f : -1.f;
+                    out.mid0[p * 2] = -4.f * s, out.mid0[p * 2 + 1] = 0.f;
+                    out.mid1[p * 2] = 4.f * s, out.mid1[p * 2 + 1] = 0.f;
+                }
             }
         }
         return true;

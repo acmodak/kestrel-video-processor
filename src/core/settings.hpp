@@ -125,7 +125,7 @@ struct InterpSettings {
     int flow_width = 480;                // resolution motion is estimated at
     float target_hz = 120.0f;            // output rate when interpolating (0: display refresh)
     float strength = 1.0f;               // 1: full motion; lower keeps frames nearer the originals
-    float confidence = 0.5f;             // below this, pixels fall back to the nearest frame
+    float confidence = 0.5f;             // below this, pixels fall back to the nearest frame (RIFE too; there 0 = off)
     float scene_cut = 6.0f;              // % PQ average jump treated as a cut (no blending)
     // Still areas (titles, logos, a locked-off background) keep the real frame:
     // where motion around a pixel is below this many source pixels per frame,

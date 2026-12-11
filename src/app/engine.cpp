@@ -1199,8 +1199,9 @@ bool Engine::present_one()
                      flow_pfm(m2, base + ".mask.pfm");
             }
             if (FILE *j = std::fopen((base + ".json").c_str(), "w")) {
-                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"flow_linear\": %s, \"still\": %.9g, \"mid\": %s}\n",
+                std::fprintf(j, "{\"t\": %.9g, \"confidence\": %.9g, \"mid_confidence\": %.9g, \"flow_linear\": %s, \"still\": %.9g, \"mid\": %s}\n",
                              step.t, std::max(settings_.interp.confidence, 1e-3f),
+                             std::clamp(settings_.interp.confidence, 0.0f, 1.0f),
                              ctx_->flow_linear() ? "true" : "false", still_used, mid ? "true" : "false");
                 std::fclose(j);
             }

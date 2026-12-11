@@ -57,7 +57,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "interp.model_path": ["TensorRT engine", "RIFE .engine built for this GPU (docs/install.md)"],
   "interp.ncnn_model_path": ["ncnn model", "RIFE .ncnn.param from tools/export_rife_ncnn.py (.bin next to it)"],
   "interp.flow_width": ["Estimation width", "Motion is measured at this width"],
-  "interp.confidence": ["Confidence", "Below this, fall back to the real frame (CPU estimator; RIFE uses its occlusion mask)"],
+  "interp.confidence": ["Confidence", "Where the motion is less consistent than this, show the real frame there instead (tears on blurred fast motion). RIFE: 0 off"],
   "interp.occlusion_mask": ["Occlusion mask", "RIFE: take each made pixel from the frame where it is visible, so things being covered don't show twice. Off: the older blend, for comparison"],
   "interp.scene_cut": ["Scene cut", "Never blend across a cut this large"],
   "interp.still_px": ["Keep still areas", "Below this motion (source pixels per frame) the real frame is shown, so titles, logos and grain stay as filmed. 0 off"],

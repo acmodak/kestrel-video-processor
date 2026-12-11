@@ -90,6 +90,22 @@ static const char *kSynthBody = R"(
         float wa = (1.0 - t_val) * mk * float(inside(xa));
         float wb = t_val * (1.0 - mk) * float(inside(xb));
         color = wa + wb > 1e-4 ? (texture(tex_a, xa) * wa + texture(tex_b, xb) * wb) / (wa + wb) : near_c;
+        if (mid_conf > 0.0) {
+            // Where the motion can't be trusted, fall back to the nearer real
+            // frame here only (the CPU path's check, in RIFE's terms): the
+            // motion A -> B should be the same at both ends of this pixel's
+            // path. Blurred, fast motion that RIFE can't follow fails it and
+            // would otherwise tear. Fast motion gets a little more slack, and
+            // where the mask already chose one side (an occlusion RIFE saw)
+            // the difference is expected, so it counts much less.
+            vec2 v = texture(flow_mid1, uv).xy - texture(flow_mid0, uv).xy;
+            vec2 pa = uv + m0, pb = uv + m1;
+            vec2 va = texture(flow_mid1, pa).xy - texture(flow_mid0, pa).xy;
+            vec2 vb = texture(flow_mid1, pb).xy - texture(flow_mid0, pb).xy;
+            float e = length(va - vb) / (1.0 + 0.1 * length(v));
+            e *= mix(0.3, 1.0, 1.0 - abs(2.0 * mk - 1.0));
+            color = mix(near_c, color, smoothstep(0.5 * mid_conf, mid_conf, exp(-e * e)));
+        }
         if (still_px > 0.0) {
             float m = length(texture(flow_mid1, uv).xy - texture(flow_mid0, uv).xy);
             color = mix(near_c, color, smoothstep(still_px, 2.0 * still_px, m));
@@ -214,7 +230,9 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     descs[6].desc = {.name = "flow_mask", .type = PL_DESC_SAMPLED_TEX};
     descs[6].binding = {.object = fmk, .address_mode = PL_TEX_ADDRESS_CLAMP, .sample_mode = flow_sample};
 
-    pl_shader_var vars[7] = {
+    // The midpoint path's fallback is off at 0 (the vector path never is).
+    float mid_conf = use_mid ? std::clamp(p.confidence, 0.0f, 1.0f) : 0.0f;
+    pl_shader_var vars[8] = {
         {.var = pl_var_vec2("flow_inv"), .data = flow_inv},
         {.var = pl_var_vec2("out_size"), .data = out_size},
         {.var = pl_var_float("t_val"), .data = &t, .dynamic = true},
@@ -222,6 +240,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
         {.var = pl_var_float("use_flow"), .data = &uf},
         {.var = pl_var_float("still_px"), .data = &still},
         {.var = pl_var_float("use_mid"), .data = &um},
+        {.var = pl_var_float("mid_conf"), .data = &mid_conf},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -234,7 +253,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     cs.descriptors = descs;
     cs.num_descriptors = 7;
     cs.variables = vars;
-    cs.num_variables = 7;
+    cs.num_variables = 8;
     cs.compute = true;
     cs.output_w = a.width;
     cs.output_h = a.height;

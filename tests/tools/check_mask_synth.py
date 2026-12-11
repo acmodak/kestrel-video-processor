@@ -44,6 +44,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("base", help="path given to --tap synthset:")
     ap.add_argument("--tolerance", type=float, default=2e-3, help="largest allowed mean difference")
+    ap.add_argument("--expect-fallback", action="store_true",
+                    help="fail unless the per-pixel fallback changed some of the picture")
     a = ap.parse_args()
     meta = json.load(open(a.base + ".json"))
     if not meta.get("mid"):
@@ -55,10 +57,12 @@ def main():
     fh, fw = m0.shape[:2]
     ys, xs = np.meshgrid((np.arange(h) + 0.5) / h, (np.arange(w) + 0.5) / w, indexing="ij")
 
-    def flow_at(img):
+    def flow_at(img, x=None, y=None):
+        x = xs if x is None else x
+        y = ys if y is None else y
         if meta.get("flow_linear", True):
-            return sample(img, xs, ys)
-        return img[np.clip((ys * fh).astype(int), 0, fh - 1), np.clip((xs * fw).astype(int), 0, fw - 1)]
+            return sample(img, x, y)
+        return img[np.clip((y * fh).astype(int), 0, fh - 1), np.clip((x * fw).astype(int), 0, fw - 1)]
 
     M0, M1, K = flow_at(m0), flow_at(m1), flow_at(mk)[..., 0]
     xa, ya = xs + 2 * t * M0[..., 0] / fw, ys + 2 * t * M0[..., 1] / fh
@@ -73,13 +77,36 @@ def main():
     near = A if t < 0.5 else B
     ours = (sample(A, xa, ya) * wa[..., None] + sample(B, xb, yb) * wb[..., None]) / np.maximum(s, 1e-4)[..., None]
     ours = np.where((s > 1e-4)[..., None], ours, near)
+
+    def smoothstep(e0, e1, x):
+        u = np.clip((x - e0) / (e1 - e0), 0, 1)
+        return u * u * (3 - 2 * u)
+
+    conf = meta.get("mid_confidence", 0.0)
+    if conf > 0:
+        # Per-pixel fallback: the motion A -> B at both ends of the pixel's path.
+        v = (M1 - M0)[..., :2]
+        pax, pay = xs + M0[..., 0] / fw, ys + M0[..., 1] / fh
+        pbx, pby = xs + M1[..., 0] / fw, ys + M1[..., 1] / fh
+        va = (flow_at(m1, pax, pay) - flow_at(m0, pax, pay))[..., :2]
+        vb = (flow_at(m1, pbx, pby) - flow_at(m0, pbx, pby))[..., :2]
+        e = np.linalg.norm(va - vb, axis=-1) / (1 + 0.1 * np.linalg.norm(v, axis=-1))
+        e *= 0.3 + 0.7 * (1 - np.abs(2 * K - 1))
+        trust = smoothstep(0.5 * conf, conf, np.exp(-e * e))
+        ours = near + (ours - near) * trust[..., None]
+        fell = float((trust < 0.99).mean())
+    else:
+        fell = 0.0
     still = meta.get("still", 0.0)
     if still > 0:
         m = np.linalg.norm((M1 - M0)[..., :2], axis=-1)
         e = np.clip((m - still) / still, 0, 1)
         ours = near + (ours - near) * (e * e * (3 - 2 * e))[..., None]
     d = np.abs(ours - out)
-    print(f"t={t:.3f}: |numpy - engine| mean {d.mean():.2e}, 99th pct {np.quantile(d, 0.99):.2e}, max {d.max():.2e}")
+    print(f"t={t:.3f}: |numpy - engine| mean {d.mean():.2e}, 99th pct {np.quantile(d, 0.99):.2e}, "
+          f"max {d.max():.2e}; fallback on {100 * fell:.1f}% of the picture")
+    if a.expect_fallback and fell == 0:
+        sys.exit("the per-pixel fallback never acted")
     if d.mean() > a.tolerance:
         sys.exit("the engine's masked synthesis does not match")
     print("match")
