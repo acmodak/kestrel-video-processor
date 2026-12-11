@@ -815,6 +815,38 @@ void Engine::drop_before(int64_t idx)
         it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
 }
 
+double Engine::upload_ahead(int64_t from, bool wanted)
+{
+    if (!wanted)
+        return 0;
+    // Pairs from the one on screen up to a few ahead: their motion is usually
+    // ready long before (look-ahead), so one texture per refresh keeps up at
+    // 24 -> 60 (2-3 refreshes per pair, 3 textures) without any one refresh
+    // carrying a whole pair's worth (about 10 MB at 960x540).
+    constexpr int kAhead = 3;
+    const bool want_mid = settings_.interp.occlusion_mask;
+    for (int64_t i = from; i <= from + kAhead; i++) {
+        FrameRecord *r = find(i);
+        if (!r)
+            continue;
+        if (!r->flow) {
+            std::lock_guard<std::mutex> lk(flow_m_);
+            auto it = flow_done_.find(i);
+            if (it == flow_done_.end())
+                break; // in order: later pairs aren't ready either
+            r->flow = it->second;
+        }
+        if (!r->flow || !r->flow->valid())
+            continue;
+        auto t0 = clk::now();
+        int sent = 0;
+        upload_flow(*ctx_, *r->flow, r->gpu_flow, want_mid, 1, &sent);
+        if (sent)
+            return ms_since(t0);
+    }
+    return 0;
+}
+
 bool Engine::honours_cut(const PairMotion *motion) const
 {
     const float need = settings_.interp.cut_match;
@@ -1036,6 +1068,7 @@ bool Engine::present_one()
     }
     bool cut_ignored = false;
     bool flow_used = false;
+    double t_upload_now = 0; // motion uploaded on the spot because it wasn't ahead
     if (synth && cp.mode == InterpMode::Flow) {
         if (!A->flow) {
             std::unique_lock<std::mutex> lk(flow_m_);
@@ -1046,9 +1079,12 @@ bool Engine::present_one()
                 A->flow = flow_done_[A->index];
         }
         if (A->flow && A->flow->valid()) {
-            if (!A->gpu_flow.fwd)
-                upload_flow(*ctx_, *A->flow, A->gpu_flow);
-            flow_used = A->gpu_flow.fwd != nullptr;
+            // Usually uploaded ahead (upload_ahead); whatever is left goes now.
+            auto t_up = clk::now();
+            int sent = 0;
+            flow_used = upload_flow(*ctx_, *A->flow, A->gpu_flow, settings_.interp.occlusion_mask, 0, &sent);
+            if (sent)
+                t_upload_now = ms_since(t_up);
         }
         if (!flow_used) {
             synth = false;
@@ -1235,6 +1271,8 @@ bool Engine::present_one()
     }
     if (!frozen_)
         clock_.advance_frame();
+    // The next pairs' motion, a texture at a time, while this refresh is on screen.
+    const double t_upload_ahead = upload_ahead(step.a, cp.mode == InterpMode::Flow && settings_.interp.enabled);
     if (!step.synthesize() || !synth)
         last_shown_ = nearest->index;
     else
@@ -1255,6 +1293,9 @@ bool Engine::present_one()
         avg(times_.render_shader, work.shader_ms);
         avg(times_.render_post, t_post);
         avg(times_.present, t_present);
+        avg(times_.upload, t_upload_now + t_upload_ahead);
+        if (t_upload_now > 0)
+            counters_.uploads_late++;
         avg(times_.frame, ms_since(t_frame));
         for (GpuStage g : {GpuStage::Synth, GpuStage::Render, GpuStage::Warp})
             avg(times_.gpu[int(g)], ctx_->take_gpu_ns(g) / 1e6);
@@ -1822,10 +1863,10 @@ int Engine::run()
         }
     }
     pl_gpu_finish(ctx_->gpu());
-    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped, %lld cuts ignored",
+    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped, %lld cuts ignored, %lld uploads late",
           (long long)counters_.presented, (long long)counters_.synthesized,
           (long long)counters_.flow_late, (long long)counters_.flow_failed, (long long)counters_.dropped,
-          (long long)counters_.cuts_ignored);
+          (long long)counters_.cuts_ignored, (long long)counters_.uploads_late);
     return counters_.render_errors > 0 ? 2 : 0;
 }
 
@@ -1990,7 +2031,7 @@ json Engine::status_json()
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
-                      {"flow_failed", counters_.flow_failed}, {"cuts_ignored", counters_.cuts_ignored}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
+                      {"flow_failed", counters_.flow_failed}, {"cuts_ignored", counters_.cuts_ignored}, {"uploads_late", counters_.uploads_late}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
                       {"render_errors", counters_.render_errors}, {"flow_skipped", flow_skipped_.load()}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
                   {"target_peak_nits", last_tone_.target_peak_nits},
@@ -2005,7 +2046,7 @@ json Engine::status_json()
         {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
         {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
                         {"synth", times_.synth}, {"wait", times_.wait}, {"render", times_.render}, {"present", times_.present},
-                        {"frame", times_.frame}, {"gpu", gpu_timings()},
+                        {"upload", times_.upload}, {"frame", times_.frame}, {"gpu", gpu_timings()},
                         {"render_parts", {{"lut", times_.render_lut}, {"shader", times_.render_shader},
                                           {"post", times_.render_post}}}}},
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},

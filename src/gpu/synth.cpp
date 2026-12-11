@@ -9,28 +9,58 @@
 
 namespace kestrel {
 
-bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out)
+bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out, bool want_mid, int max_parts, int *uploaded)
 {
-    pl_gpu gpu = ctx.gpu();
-    auto mk = [&](pl_tex *t) {
-        return tex_ensure(gpu, t, tex_desc(f.width, f.height, ctx.fmt_flow(), false, false, true));
-    };
-    if (!mk(&out.fwd) || !mk(&out.bwd))
+    if (uploaded)
+        *uploaded = 0;
+    if (!f.valid())
         return false;
-    out.width = f.width;
-    out.height = f.height;
-    bool ok = tex_upload(gpu, out.fwd, f.fwd.data());
-    ok = ok && tex_upload(gpu, out.bwd, f.bwd.data());
-    out.has_mid = false;
-    if (ok && f.has_mid() && mk(&out.mid0) && mk(&out.mid1) && mk(&out.mask)) {
-        // The mask goes into a two-channel texture like the motion (second channel unused).
-        std::vector<float> m2(f.mask.size() * 2, 0.0f);
-        for (size_t i = 0; i < f.mask.size(); i++)
-            m2[i * 2] = f.mask[i];
-        out.has_mid = tex_upload(gpu, out.mid0, f.mid0.data()) && tex_upload(gpu, out.mid1, f.mid1.data()) &&
-                      tex_upload(gpu, out.mask, m2.data());
+    const bool mid = want_mid && f.has_mid();
+    if (out.mid_set != mid || out.width != f.width || out.height != f.height) {
+        out.mid_set = mid;
+        out.parts_done = 0;
+        out.complete = false;
+        out.has_mid = false;
+        out.width = f.width;
+        out.height = f.height;
     }
-    return ok;
+    if (out.complete)
+        return true;
+    pl_gpu gpu = ctx.gpu();
+    auto mk = [&](pl_tex *t, pl_fmt fmt) {
+        return tex_ensure(gpu, t, tex_desc(f.width, f.height, fmt, false, false, true));
+    };
+    const int parts = mid ? 3 : 2;
+    int sent = 0;
+    while (out.parts_done < parts && (max_parts <= 0 || sent < max_parts)) {
+        bool ok;
+        if (!mid) {
+            pl_tex *t = out.parts_done == 0 ? &out.fwd : &out.bwd;
+            const std::vector<float> &d = out.parts_done == 0 ? f.fwd : f.bwd;
+            ok = mk(t, ctx.fmt_flow()) && tex_upload(gpu, *t, d.data());
+        } else if (out.parts_done < 2) {
+            pl_tex *t = out.parts_done == 0 ? &out.mid0 : &out.mid1;
+            const std::vector<float> &d = out.parts_done == 0 ? f.mid0 : f.mid1;
+            ok = mk(t, ctx.fmt_flow()) && tex_upload(gpu, *t, d.data());
+        } else if (ctx.fmt_mask()->num_components == 1) {
+            ok = mk(&out.mask, ctx.fmt_mask()) && tex_upload(gpu, out.mask, f.mask.data());
+        } else {
+            // No one-channel float format: a two-channel one, second channel unused.
+            std::vector<float> m2(f.mask.size() * 2, 0.0f);
+            for (size_t i = 0; i < f.mask.size(); i++)
+                m2[i * 2] = f.mask[i];
+            ok = mk(&out.mask, ctx.fmt_mask()) && tex_upload(gpu, out.mask, m2.data());
+        }
+        if (!ok)
+            return false;
+        out.parts_done++;
+        sent++;
+    }
+    if (uploaded)
+        *uploaded = sent;
+    out.complete = out.parts_done == parts;
+    out.has_mid = out.complete && mid;
+    return out.complete;
 }
 
 // Backward-warp both frames to time t under a locally-linear motion model,
@@ -134,10 +164,14 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     out.width = a.width;
     out.height = a.height;
 
-    const bool use_flow = p.use_flow && flow && flow->fwd && flow->bwd;
-    const bool use_mid = use_flow && flow->has_mid && p.use_mask;
+    // Either set of motion textures will do, whichever was uploaded.
+    const bool have = flow && flow->complete;
+    const bool use_mid = p.use_flow && have && flow->has_mid && p.use_mask;
+    const bool use_flow = use_mid || (p.use_flow && have && flow->fwd && flow->bwd && !flow->has_mid);
     // Unused samplers get their own stand-ins: never one texture twice.
-    pl_tex ff = use_flow ? flow->fwd : spare(0), fb = use_flow ? flow->bwd : spare(1);
+    // In the midpoint path fwd and bwd are not read (nor uploaded): stand-ins.
+    const bool use_vec = use_flow && !use_mid;
+    pl_tex ff = use_vec ? flow->fwd : spare(0), fb = use_vec ? flow->bwd : spare(1);
     pl_tex fm0 = use_mid ? flow->mid0 : spare(2), fm1 = use_mid ? flow->mid1 : spare(3),
            fmk = use_mid ? flow->mask : spare(4);
     {

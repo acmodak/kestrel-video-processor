@@ -45,6 +45,7 @@ public:
     pl_fmt fmt_working() const { return fmt_working_; } // rgba16f: storable + sampleable
     pl_fmt fmt_readback() const { return fmt_readback_; } // rgba32f host-readable
     pl_fmt fmt_flow() const { return fmt_flow_; }         // rg32f sampleable, host-writable
+    pl_fmt fmt_mask() const { return fmt_mask_; }         // r32f (else rg32f), sampleable, host-writable
     bool flow_linear() const { return flow_linear_; }
 
     pl_tex create_tex(int w, int h, pl_fmt fmt, bool storable, bool host_readable = false,
@@ -68,7 +69,7 @@ private:
     pl_vulkan vk_ = nullptr;
     pl_dispatch dp_ = nullptr;
     pl_renderer rr_ = nullptr;
-    pl_fmt fmt_working_ = nullptr, fmt_readback_ = nullptr, fmt_flow_ = nullptr;
+    pl_fmt fmt_working_ = nullptr, fmt_readback_ = nullptr, fmt_flow_ = nullptr, fmt_mask_ = nullptr;
     bool flow_linear_ = false;
     std::string device_name_;
     static constexpr int kTimerSlots = 4;

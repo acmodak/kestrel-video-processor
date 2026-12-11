@@ -68,6 +68,10 @@ if run interp -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true}}"
     else
         fail "interp counters: presented=$pres synthesised=$syn dropped=$drop late=$late"
     fi
+    # Motion goes to the GPU ahead of time, a texture per refresh: only the
+    # first pair (nothing to be ahead of yet) is uploaded on the spot.
+    ul=$(counter interp "uploads late")
+    (( ul <= 2 )) && pass "motion uploaded ahead ($ul late)" || fail "motion uploaded late $ul times"
     # The clip's cut (colour bars to a fractal) is a real one: never ignored.
     ign=$(counter interp "cuts ignored")
     [[ "$ign" == 0 ]] && pass "the real cut is kept" || fail "real cut ignored ($ign refreshes)"
@@ -393,6 +397,9 @@ if [[ -f "$BUILD/libkestrel-fake-flow.so" ]]; then
         else
             fail "occlusion mask synthesis"; cat "$WORK/mask_ss.txt"
         fi
+        # Midpoint motion and mask (3 textures, fwd/bwd not sent) also go ahead.
+        ul=$(counter plugin_mask "uploads late")
+        (( ul <= 2 )) && pass "midpoint motion uploaded ahead ($ul late)" || fail "midpoint motion uploaded late $ul times"
     fi
 else
     echo "skipped (built without tests)"

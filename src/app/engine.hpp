@@ -86,6 +86,9 @@ struct StageTimes {
     // CPU wall time of each step on its thread (the GPU work it queues is not in it).
     // wait: the screen handing over a buffer (pacing, not work).
     double ingest = 0, analysis = 0, flow = 0, synth = 0, wait = 0, render = 0, present = 0, frame = 0;
+    // Putting motion on the GPU (ahead, after presenting, or on the spot when
+    // it wasn't ready ahead), per refresh.
+    double upload = 0;
     // Parts of `render`: libplacebo building LUTs and shaders (compile,
     // pipeline, re-specialise) on this thread, and the warp/overlay pass. The
     // rest is the main render call itself (recording, submitting, any wait
@@ -146,6 +149,9 @@ private:
     // its motion is applied (interp.cut_match). Caller holds flow_m_ when
     // passing `motion` from flow_stats_.
     bool honours_cut(const PairMotion *motion) const;
+    // Uploads at most one motion texture for the pairs from `from` a few
+    // ahead (present lane, after presenting). Returns the time it took (ms).
+    double upload_ahead(int64_t from, bool wanted);
     // Smoothness for the pair starting at frame `a` (motion-adaptive mode).
     float adaptive_strength(int64_t a, double fps);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
@@ -225,7 +231,7 @@ private:
     Bypass bypass_;
     StageTimes times_;
     struct Counters {
-        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0, cuts_ignored = 0,
+        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0, cuts_ignored = 0, uploads_late = 0,
                 dropped = 0, scene_cuts = 0, render_errors = 0;
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
