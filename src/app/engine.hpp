@@ -220,6 +220,7 @@ private:
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
     ToneDecision last_tone_;
+    pl_hdr_metadata src_meta_{}; // the source's own HDR10 metadata, last seen (under status_m_)
     ActiveArea last_area_;
     FrameStats last_stats_;
     AnalysisImage last_img_;
