@@ -388,7 +388,9 @@ if [[ -f "$BUILD/libkestrel-fake-flow.so" ]]; then
     elif KESTREL_PLUGIN_DIR="$WORK/plugins" run plugin_mask -i "file:$CLIP" -o null -n 40 \
             --tap "synthset:$WORK/mask_ss@21" \
             -s "{$BASE,\"interp\":{\"enabled\":true,\"target_hz\":120,\"flow_backend\":\"tensorrt\",\"model_path\":\"mask.model\"}}" >/dev/null; then
-        if python3 "$ROOT/tests/tools/check_mask_synth.py" "$WORK/mask_ss" > "$WORK/mask_ss.txt" 2>&1; then
+        # The fake motion's bottom quarter flips direction every few columns:
+        # the per-pixel fallback must act there, and match NumPy too.
+        if python3 "$ROOT/tests/tools/check_mask_synth.py" --expect-fallback "$WORK/mask_ss" > "$WORK/mask_ss.txt" 2>&1; then
             pass "occlusion mask: $(head -1 "$WORK/mask_ss.txt")"
         else
             fail "occlusion mask synthesis"; cat "$WORK/mask_ss.txt"

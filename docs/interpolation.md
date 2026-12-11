@@ -72,6 +72,15 @@ sets how readily it falls back.
   The tone curve still treats every brightness cut as a scene change. 1 turns
   it off (the earlier behaviour).
 
+- **Unreliable areas show the real frame** (`interp.confidence`, default
+  0.5). Each made pixel checks that the motion from A to B is the same at both
+  ends of its path; where it isn't (RIFE on a blurred whip pan, which tears
+  and cross-hatches edges), that area shows the nearer real frame instead while
+  the rest of the picture stays smooth. With RIFE the difference counts much
+  less where its occlusion mask has already picked one side, so covered and
+  uncovered edges keep the mask's result. This makes whole-pair `flow_fail`
+  needed only when most of the picture fails. With RIFE, 0 turns it off.
+
 ## Smoothing only fast motion
 
 `interp.adapt_seconds` (0 = off, the default) makes smoothness follow the
