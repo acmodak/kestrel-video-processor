@@ -94,6 +94,10 @@ Open `http://<box>:8080/`. To get the desktop back:
 
 ### With Kodi: Kodi and Kestrel share the desktop
 
+(Or, with the direct display output and no desktop at all: Kodi runs headless
+and Kestrel shows its menus as an input. Experimental; `docs/kodi.md`, "Kodi
+inside Kestrel".)
+
 Kodi stays the menu; Kestrel opens a fullscreen window while a film plays
 (`docs/kodi.md`). Not yet tried on a real Kodi box; please report what you find.
 

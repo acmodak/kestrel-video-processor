@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Kodi inside Kestrel: Kodi runs in a headless compositor (sway) and Kestrel
+# shows its menus through the picture chain, with input.source = kodi and
+# input.home = kodi (docs/kodi.md, "Kodi inside Kestrel"). Not enabled by
+# default: sudo systemctl enable --now kestrel-kodi
+[Unit]
+Description=Kodi for Kestrel (headless; its menus are shown through Kestrel)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kestrel
+Group=kestrel
+# render: the GPU for sway and Kodi; audio: Kodi's own sounds, if wanted.
+SupplementaryGroups=video render audio
+# The compositor's socket appears here; kestreld (same user) connects to it.
+RuntimeDirectory=kestrel-kodi
+RuntimeDirectoryMode=0750
+# Kodi's settings and library: /var/lib/kestrel/kodi/.kodi
+StateDirectory=kestrel/kodi
+Environment=HOME=/var/lib/kestrel/kodi
+Environment=XDG_RUNTIME_DIR=/run/kestrel-kodi
+Environment=WLR_BACKENDS=headless
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+# First start: films play through Kestrel (kestrel-play).
+# ($$ leaves the variable to the shell rather than systemd.)
+ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/userdata" && { [ -e "$$HOME/.kodi/userdata/playercorefactory.xml" ] || cp @KESTREL_DATA_DIR@/kodi/playercorefactory.xml "$$HOME/.kodi/userdata/"; }'
+# --unsupported-gpu: sway refuses NVIDIA's driver without it (it works headless).
+ExecStart=/usr/bin/sway --unsupported-gpu -c @KESTREL_DATA_DIR@/kodi/sway.conf
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

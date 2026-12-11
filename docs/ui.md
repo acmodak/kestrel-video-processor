@@ -688,9 +688,11 @@ menu. Turning it off carries on with the film. It is never saved as on.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Source | testpattern, file, decklink, v4l2, idle, patterns | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **v4l2**: any Video4Linux2 capture device, such as the HDMI input of RK3588 boards (see `docs/capture.md`). **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
+| Source | testpattern, file, decklink, v4l2, kodi, idle, patterns | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **v4l2**: any Video4Linux2 capture device, such as the HDMI input of RK3588 boards (see `docs/capture.md`). **kodi**: Kodi's menus, from Kodi running headless (`docs/kodi.md`, "Kodi inside Kestrel"). **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
 | File | path | (empty) | The file to play, as a path on the box. |
 | Loop file | on / off | off | Start the file again at its end. |
+| After a film | idle, kodi | idle | What the screen goes back to when a film stops (the remote's Back/Stop, or the end of a film started from Kodi): **idle** (black; a Kodi window on the desktop shows again) or **kodi** (Kodi's menus through Kestrel). |
+| Kodi compositor | path | /run/kestrel-kodi | For source kodi: the folder of the headless sway Kodi runs in (`kestrel-kodi.service`), or its Wayland socket. |
 | Hardware decoding | auto, cuda, vaapi, vulkan, v4l2request, no | auto | **auto** tries the Nvidia decoder, then VA-API, Vulkan and V4L2 request (ARM boards; needs an FFmpeg built with it, see `docs/build.md`), and falls back to the CPU. |
 | DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
 | V4L2 device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |

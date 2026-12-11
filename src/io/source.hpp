@@ -112,10 +112,19 @@ std::unique_ptr<VideoSource> make_v4l2_source(const std::string &device, const s
 std::vector<CapturePort> list_v4l2_ports();
 #endif
 
-// Capture inputs: frames arrive in real time from a device.
+#ifdef KESTREL_WITH_WAYLAND
+// Kodi's menus from a headless wlroots compositor (sway), copied with
+// wlr-screencopy. `display` = the compositor's Wayland socket (absolute path or
+// a name in $XDG_RUNTIME_DIR), or its runtime directory (the lowest wayland-N
+// socket in it is used).
+std::unique_ptr<VideoSource> make_kodi_source(const std::string &display);
+#endif
+
+// Live inputs: frames arrive in real time (capture devices, and Kodi's menus),
+// so the clock follows their arrival and game mode can apply.
 inline bool is_capture_source(const std::string &source)
 {
-    return source == "decklink" || source == "v4l2" || source == "testcapture";
+    return source == "decklink" || source == "v4l2" || source == "kodi" || source == "testcapture";
 }
 
 } // namespace kestrel

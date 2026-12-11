@@ -7,7 +7,9 @@ Made for Kodi's external-player hook (see docs/kodi.md): Kodi starts
 - Resumes where the film was stopped last time (unless --resume no).
 - Saves the position when stopped (Ctrl-C / SIGTERM / the remote's stop key,
   which the engine reports as the input going idle).
-- Puts the engine back to idle (black screen) on exit, so Kodi's screen returns.
+- Puts the engine back to its home input on exit (input.home): idle (black
+  screen, so a Kodi window on the desktop shows again) or kodi (Kodi's menus
+  shown through Kestrel, docs/kodi.md "Kodi inside Kestrel").
 """
 
 import argparse
@@ -50,9 +52,19 @@ class ResumeStore:
         os.replace(tmp, self.path)
 
 
+def home_input(engine):
+    """What the screen goes back to after the film: 'idle' or 'kodi'."""
+    try:
+        home = engine.call("get_settings")["settings"]["input"].get("home", "idle")
+    except (EngineError, KeyError, TypeError):
+        return "idle"
+    return home if home in ("idle", "kodi") else "idle"
+
+
 def play(engine, path, store, resume="auto", poll=0.25, timeout=15.0, out=sys.stderr):
     """Returns the final state: 'ended', 'stopped' or 'error'."""
     path = os.path.abspath(path)
+    home = home_input(engine)
     engine.call("set_settings", patch={"input": {"source": "file", "path": path, "loop": False}})
 
     # Wait for the engine to open it.
@@ -89,7 +101,7 @@ def play(engine, path, store, resume="auto", poll=0.25, timeout=15.0, out=sys.st
         except EngineError:
             state = "error"
             break
-        if pb.get("path") != path or pb.get("state") == "idle":
+        if pb.get("path") != path or pb.get("state") in ("idle", "menu"):
             break  # stopped from the remote / UI, or another film started
         position = pb.get("position", position)
         if pb.get("state") == "ended":
@@ -99,7 +111,7 @@ def play(engine, path, store, resume="auto", poll=0.25, timeout=15.0, out=sys.st
     store.put(path, None if state == "ended" else position)
     try:
         if engine.call("status")["status"]["playback"].get("path") in (path, ""):
-            engine.call("set_settings", patch={"input": {"source": "idle"}})
+            engine.call("set_settings", patch={"input": {"source": home}})
     except EngineError:
         pass
     return state

@@ -7,7 +7,8 @@
 #   scripts/ci-smoke.sh build --update-refs  # rewrite tests/data/ref_*.png after an intended change
 #
 # Needs: ffmpeg (with libx265 not required: the clip is in tests/data), python3.
-# Optional: xvfb-run for the window test (skipped if missing).
+# Optional: xvfb-run for the window test, sway + swaybg for the Kodi input test
+# (each skipped if missing).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -591,6 +592,53 @@ if command -v xvfb-run >/dev/null; then
     fi
 else
     echo "skipped (no xvfb-run)"
+fi
+
+# ---------------------------------------------------------------------------
+say "Kodi input: a headless sway's output through the chain"
+# Kodi itself is not needed: sway paints a solid colour, which must come out of
+# Kestrel as the same colour as a BT.709 video of that colour (Kodi's menus are
+# treated as video), and the run must not drop frames.
+if command -v sway >/dev/null && command -v swaybg >/dev/null && grep -q 'kodi' <("$K" --help 2>&1); then
+    SWAY_RT="$WORK/sway-run"; install -d -m 700 "$SWAY_RT"
+    printf 'output HEADLESS-1 mode 640x360@60Hz\noutput * bg #203050 solid_color\nxwayland disable\n' >"$WORK/sway.conf"
+    XDG_RUNTIME_DIR="$SWAY_RT" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+        sway --unsupported-gpu -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
+    SWAY_PID=$!
+    for _ in $(seq 50); do ls "$SWAY_RT"/wayland-* >/dev/null 2>&1 && break; sleep 0.1; done
+    sleep 1 # swaybg draws the colour
+    ffmpeg -loglevel error -y -f lavfi -i color=c=0x203050:s=640x360:r=60 -t 0.1 -c:v ffv1 -pix_fmt bgr0 \
+        -color_primaries bt709 -color_trc bt709 -colorspace rgb "$WORK/kodi_ref.mkv"
+    KBASE='"display":{"width":640,"height":360,"output":"sdr_bt709","gamma":"bt1886"},"calibration":{"enabled":false}'
+    if run kodi -i "kodi:$SWAY_RT" -o "y4m:$WORK/kodi.y4m" -n 6 -s "{$KBASE}" &&
+       run kodi_ref -i "file:$WORK/kodi_ref.mkv" -o "y4m:$WORK/kodi_ref.y4m" -n 3 -s "{$KBASE}"; then
+        grep -q 'connected to' "$WORK/kodi.log" || fail "kodi: never connected to sway"
+        if python3 - "$WORK/kodi.y4m" "$WORK/kodi_ref.y4m" <<'PY'
+import sys
+def centre_rgb(path):
+    with open(path, "rb") as f:
+        hdr = f.readline().split()
+        w, h = int(hdr[1][1:]), int(hdr[2][1:])
+        n, last = w * h * 2, None
+        while f.readline():
+            last = f.read(n * 3)
+    i = (h // 2 * w + w // 2) * 2
+    y, cb, cr = ((int.from_bytes(last[p * n + i:p * n + i + 2], "little") - o) / s
+                 for p, o, s in ((0, 64, 876), (1, 512, 896), (2, 512, 896)))
+    kr, kb = 0.2126, 0.0722
+    r, b = y + 2 * (1 - kr) * cr, y + 2 * (1 - kb) * cb
+    g = (y - kr * r - kb * b) / (1 - kr - kb)
+    return [round(v * 255, 1) for v in (r, g, b)]
+k, ref = centre_rgb(sys.argv[1]), centre_rgb(sys.argv[2])
+print("kodi", k, "reference", ref)
+sys.exit(0 if all(abs(a - b) <= 4 for a, b in zip(k, ref)) else 1)
+PY
+        then pass "Kodi input matches the same colour played as video"; else fail "kodi: colour differs from the video reference"; fi
+        [[ "$(counter kodi presented)" == 6 ]] && pass "kodi: 6 presented" || fail "kodi: counters wrong"
+    fi
+    kill "$SWAY_PID" 2>/dev/null; wait "$SWAY_PID" 2>/dev/null || true
+else
+    echo "sway / swaybg not installed, or kestreld built without Wayland: skipped"
 fi
 
 # ---------------------------------------------------------------------------

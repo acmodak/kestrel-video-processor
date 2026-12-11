@@ -150,6 +150,13 @@ bool Engine::open_source()
         double a = 1e9, b = 1e9;
         std::sscanf(in.path.c_str(), "%lf-%lf", &a, &b);
         source_ = make_testcapture_source(a, b);
+    } else if (in.source == "kodi") {
+#ifdef KESTREL_WITH_WAYLAND
+        source_ = make_kodi_source(in.kodi_display);
+#else
+        KLOGE("engine", "built without Wayland: no Kodi input");
+        return false;
+#endif
     } else if (in.source == "patterns") {
         source_ = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
                                             in.pattern_signal == "hdr10", in.pattern_level);
@@ -362,6 +369,17 @@ void Engine::apply_settings_if_changed()
             settings_.aspect.auto_detect = false;
             settings_.tonemap.contrast_recovery = 0.0f;
         }
+        // Kodi's menus: shown whole and as they are drawn. No bar detection
+        // (dark menus are not letterboxes), no stretching to the screen shape,
+        // no motion, no look-ahead (menus must answer the remote at once).
+        if (settings_.input.source == "kodi") {
+            settings_.aspect.auto_detect = false;
+            settings_.aspect.mode = "fit";
+            settings_.tonemap.contrast_recovery = 0.0f;
+            settings_.tonemap.lookahead_frames = 0;
+            settings_.interp.enabled = false;
+            interp_wanted = false;
+        }
         // A new film: its tracks are chosen afresh.
         if (pending_.input.path != open_input_.path || pending_.input.source != open_input_.source) {
             pending_.audio.track = settings_.audio.track = -1;
@@ -420,7 +438,8 @@ void Engine::apply_settings_if_changed()
     {
         const auto &a = settings_.input, &b = open_input_;
         if (source_ && (a.source != b.source || a.path != b.path || a.decklink_device != b.decklink_device ||
-                        a.v4l2_device != b.v4l2_device || a.capture_signal != b.capture_signal))
+                        a.v4l2_device != b.v4l2_device || a.capture_signal != b.capture_signal ||
+                        a.kodi_display != b.kodi_display))
             reopen_ = true;
         // Set-up patterns are drawn at the output size for one signal.
         if (source_ && a.source == "patterns" &&
@@ -1327,6 +1346,12 @@ void Engine::pick_output_rate(bool interp_on)
     rate_for_interp_ = interp_on;
     if (!sink_ || !sink_->realtime() || !source_)
         return;
+    // Kodi's menus have no rate of their own: keep the display's current mode,
+    // so going back to the menus after a film does not switch the display.
+    if (open_input_.source == "kodi") {
+        out_hz_ = sink_->mode().refresh;
+        return;
+    }
     const double fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
     const double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
                           : interp_on                       ? settings_.interp.target_hz
@@ -1458,7 +1483,7 @@ void Engine::do_action(const std::string &a)
             pending_.geometry.pattern = "off";
             pending_.geometry.pattern_focus = -1;
         } else {
-            pending_.input.source = "idle";
+            pending_.input.source = pending_.input.home == "kodi" ? "kodi" : "idle";
         }
         settings_version_++;
     }
@@ -1900,7 +1925,11 @@ json Engine::status_json()
         {"projector", {{"memory", projector_.last_sent()}, {"picture_mode", projector_.last_mode()},
                        {"error", projector_.last_error()}}},
         {"tracks", tracks_json_},
-        {"playback", {{"state", !source_ ? "idle" : ended_ ? "ended" : paused_ ? "paused" : "playing"},
+        {"playback", {{"state", !source_                       ? "idle"
+                                : open_input_.source == "kodi" ? "menu"
+                                : ended_                       ? "ended"
+                                : paused_                      ? "paused"
+                                                               : "playing"},
                       {"position", position_.load()},
                       {"duration", source_ ? source_->duration() : 0.0},
                       {"can_seek", source_ && source_->can_seek()},

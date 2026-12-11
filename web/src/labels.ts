@@ -83,6 +83,8 @@ export const LABELS: Record<string, [string, string?]> = {
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
   "input.v4l2_device": ["V4L2 device", "For source v4l2: /dev/video0 is usually the HDMI input on RK3588 boards (v4l2-ctl --list-devices)"],
   "input.capture_signal": ["Capture signal", "auto: as the device reports it. Set hdr10 or hlg if HDR shows washed out (some HDMI receivers do not report HDR)"],
+  "input.kodi_display": ["Kodi compositor", "For source kodi: the folder (or Wayland socket) of the headless sway Kodi runs in; /run/kestrel-kodi with kestrel-kodi.service"],
+  "input.home": ["After a film", "What the screen goes back to when a film stops: idle (black) or kodi (Kodi's menus through Kestrel)"],
   "input.loop": ["Loop file"],
   "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then VA-API, Vulkan and V4L2 request (ARM boards), then the CPU"],
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],

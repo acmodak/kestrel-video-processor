@@ -157,7 +157,7 @@ struct CalibrationSettings {
 };
 
 struct InputSettings {
-    std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | patterns
+    std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | kodi | patterns
     std::string path;                    // file to play
     int decklink_device = 0;
     std::string v4l2_device = "/dev/video0"; // V4L2 capture device (e.g. the RK3588 HDMI input)
@@ -171,6 +171,12 @@ struct InputSettings {
     // The user's names for capture inputs, keyed by CapturePort::id
     // ("decklink:0", "v4l2:/dev/video0"), e.g. "Apple TV".
     std::map<std::string, std::string> port_names;
+    // Kodi input: the Wayland socket of the headless compositor Kodi runs in,
+    // or its runtime directory (packaging/kestrel-kodi.service).
+    std::string kodi_display = "/run/kestrel-kodi";
+    // What the screen goes back to when a film stops (remote's Stop, the end of
+    // kestrel-play): idle (black) or kodi (Kodi's menus).
+    std::string home = "idle";
     bool loop = false;
     std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.

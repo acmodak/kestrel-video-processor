@@ -306,6 +306,13 @@
   ],
   "type": "choice"
  },
+ "input.home": {
+  "options": [
+   "idle",
+   "kodi"
+  ],
+  "type": "choice"
+ },
  "input.hwdec": {
   "options": [
    "auto",
@@ -316,6 +323,9 @@
    "no"
   ],
   "type": "choice"
+ },
+ "input.kodi_display": {
+  "type": "string"
  },
  "input.loop": {
   "type": "bool"
@@ -366,6 +376,7 @@
    "file",
    "decklink",
    "v4l2",
+   "kodi",
    "idle",
    "patterns"
   ],

@@ -60,6 +60,7 @@ flowchart LR
     end
     dl["DeckLink callback<br/>FIFO 35"]
     v4l2["V4L2 capture thread<br/>FIFO 35"]
+    kodi["Kodi screen-copy thread<br/>FIFO 35"]
 
     main["Main thread<br/>ingest + present<br/>FIFO 40"]
     flow["Motion worker<br/>normal"]
@@ -68,6 +69,7 @@ flowchart LR
     vdec -- "frames (bounded queue)" --> main
     dl -- "frames (queue)" --> main
     v4l2 -- "frames (queue)" --> main
+    kodi -- "frames (queue)" --> main
     demux -. "subtitle events (renderer, locked)" .-> main
     adec -. "audio clock" .-> main
     adec -- "sound" --> avr["AVR"]

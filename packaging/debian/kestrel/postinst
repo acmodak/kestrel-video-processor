@@ -37,7 +37,7 @@ if [ "$1" = configure ]; then
         systemctl daemon-reload || true
         # Upgrades: restart whatever was running; a first install starts nothing,
         # because direct display output needs the desktop stopped first.
-        systemctl try-restart kestreld.service kestrel-ui.service || true
+        systemctl try-restart kestreld.service kestrel-ui.service kestrel-kodi.service || true
     fi
 
     if [ -z "$2" ]; then

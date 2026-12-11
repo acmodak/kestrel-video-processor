@@ -29,6 +29,7 @@ for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rif
          /usr/share/kestrel/tools/export_rife_ncnn.py \
          /usr/lib/systemd/system/kestreld.service /usr/lib/systemd/system/kestrel-ui.service \
          /usr/share/kestrel/ui/kestrel_ui/web/index.html /usr/share/kestrel/kodi/playercorefactory.xml \
+         /usr/lib/systemd/system/kestrel-kodi.service /usr/share/kestrel/kodi/sway.conf \
          /usr/share/kestrel/tools/export_rife_onnx.py /etc/kestrel/kestrel.json /usr/share/doc/kestrel/copyright; do
     [[ -e "$f" ]] || fail "missing $f"
 done
