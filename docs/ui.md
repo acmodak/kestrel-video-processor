@@ -216,7 +216,7 @@ non-linear stretch and masks.
 |---|---|---|---|
 | Screen shape | 1.0 to 3.0 | 1.78 | The physical screen's aspect ratio: 1.78 for 16:9, 2.35 or 2.40 for a scope screen. |
 | Anamorphic lens | 1.0 to 2.0 | 1.0 | 1.0 without a lens. With an anamorphic lens, its stretch factor (commonly 1.25, 1.33 or 1.5). Kestrel then squeezes the picture so the lens stretches it back. |
-| Fit | fit, fill_height, fill_width, nls, crop_fill | fit | **fit**: whole picture, bars where shapes differ. **fill_height**: fill the screen's height (scope films on a scope screen). **fill_width**: fill the width. **nls**: fill the screen without cropping by stretching the sides more than the centre (see below). **crop_fill**: fill the screen, cropping whatever doesn't fit. |
+| Fit | fit, fill_height, fill_width, nls, crop_fill | fit | **fit**: whole picture, bars where shapes differ. **fill_height**: fill the screen's height (scope films on a scope screen). **fill_width**: fill the width. **nls**: fill the screen without black bars by stretching the edges more than the centre, horizontally or vertically, and optionally squeezing the other axis a little (see below). **crop_fill**: fill the screen, cropping whatever doesn't fit. |
 | Vertical position | center, top, bottom | center | For a scope picture on a 16:9 screen (constant image width): move it to the top or bottom of the screen. |
 
 ### Detection
@@ -231,13 +231,24 @@ non-linear stretch and masks.
 
 ### Non-linear stretch
 
-Used with Fit = nls. A 16:9 picture on a scope screen is stretched to the full
-width, with most of the stretch pushed to the sides where it is less noticed.
+Used with Fit = nls. It works in both directions:
+
+- **Picture narrower than the screen** (16:9 on a scope screen): the sides are
+  stretched outwards, most of it near the edges where it is least noticed.
+- **Picture wider than the screen** (a 2.40 film on a 16:9 TV or projector
+  screen): the top and bottom are stretched outwards instead.
+
+The change of shape can be shared between the two axes: widening one and
+squeezing the other a little each looks more natural than doing it all on one
+axis. A crop (zoom) can take part of it first, at the cost of losing a little
+picture.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| NLS strength | 0 to 1 | 0.5 | 0: even stretch across the picture. 1: the centre is not stretched at all and the sides take everything. |
-| Protected centre | 0 to 1 | 0.6 | Width of the centre kept (almost) unstretched, as a fraction of the picture. |
+| NLS strength | 0 to 1 | 0.5 | 0: even stretch across the picture. 1: the centre keeps its true shape and the edges take everything. |
+| Protected centre | 0 to 1 | 0.6 | Part of the picture (across its width and height) kept (almost) unstretched. |
+| Squeeze share | 0 to 1 | 0.3 | 0: only the stretched axis changes. Higher: that share of the change of shape (in stops) is done by squeezing the other axis — the top and bottom for 16:9 on scope, the sides for scope on 16:9 — again mostly at its edges. |
+| Crop first | 0 to 0.25 | 0 | Share of the picture cut off before stretching: top and bottom for a narrower picture, the sides for a wider one. Less is then left to stretch. Never cuts more than a plain zoom to fill would. |
 
 ### Masks
 
@@ -856,7 +867,7 @@ when you press Save there.
 | Page | What is on it |
 |---|---|
 | Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off |
-| Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength |
+| Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength, NLS squeeze, NLS crop |
 | Motion | Interpolation on/off, method, smoothness, game mode |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
 | Geometry | Correction on/off, alignment pattern |

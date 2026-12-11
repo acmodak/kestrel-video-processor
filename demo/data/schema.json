@@ -60,6 +60,16 @@
   "min": 0.0,
   "type": "float"
  },
+ "aspect.nls_crop": {
+  "max": 0.25,
+  "min": 0.0,
+  "type": "float"
+ },
+ "aspect.nls_squeeze": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
  "aspect.nls_strength": {
   "max": 1.0,
   "min": 0.0,

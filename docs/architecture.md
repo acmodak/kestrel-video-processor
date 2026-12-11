@@ -262,7 +262,10 @@ user correction is expressed as a forward displacement ("this point of the
 picture moves here"): the 8-point keystone (serendipity shape functions), the
 fine grid (Catmull-Rom surface through the points) and the curved-screen terms
 are summed and the sum is inverted by fixed-point iteration. Lens distortion
-(k1, k2 around a movable centre) and NLS are then applied as inverse maps. The
+(k1, k2 around a movable centre) and NLS are then applied as inverse maps; NLS is
+one curve per axis (`NlsCurve`, `src/geometry/placement.cpp`): the axis that is
+widened has a centre slope below 1, the axis that is squeezed (two-axis NLS) a
+centre slope above 1 with its edge slope floored so the map stays monotonic. The
 shader samples bicubically, averages 2 × 2 or 3 × 3 taps where the warp shrinks
 the picture, anti-aliases the picture's edges from the map's local scale, and
 for panel convergence samples red and blue at shifted positions. Alignment

@@ -14,17 +14,21 @@ static float smoothstep01(float t)
 
 // ---- NLS ------------------------------------------------------------------------
 //
-// The picture arrives stretched uniformly by `expansion` to fill the screen
-// width. NLS redistributes that stretch: the centre gets slope kc (< 1 means
-// less stretched, i.e. closer to the true shape), the edges more, so the total
-// width is unchanged. kc = 1 - strength * (1 - 1/expansion): at strength 1 the
-// centre shows the original aspect ratio.
+// Along one axis the picture arrives stretched uniformly by `expansion`
+// (relative to its true shape). NLS redistributes that: the centre gets slope
+// kc and the edges ke (both relative to the uniform stretch) so the total
+// length is unchanged. kc = 1 - strength * (1 - 1/expansion): at strength 1 the
+// centre shows the true shape. expansion > 1 (the widened axis): kc < 1 and
+// the edges take more. expansion < 1 (the squeezed axis of a two-axis NLS):
+// kc > 1 and the edges are squeezed harder; ke is kept at or above kMinEdge.
+
+static constexpr float kMinEdge = 0.3f;
 
 NlsCurve::NlsCurve(const NlsParams &p, int n)
 {
     n = std::max(n, 16);
     fwd_.assign(n, 0.0f);
-    if (!p.enabled || p.expansion <= 1.0f + 1e-4f) {
+    if (!p.enabled || std::fabs(p.expansion - 1.0f) <= 1e-4f || p.expansion <= 0.0f) {
         for (int i = 0; i < n; i++)
             fwd_[i] = float(i) / float(n - 1);
         return;
@@ -45,7 +49,18 @@ NlsCurve::NlsCurve(const NlsParams &p, int n)
     const int m = 4096;
     for (int i = 0; i < m; i++)
         iw += w((i + 0.5f) / m) / m;
-    ke_ = iw > 1e-6 ? float(kc_ + (1.0 - kc_) / iw) : 1.0f;
+    if (iw <= 1e-6) {
+        kc_ = ke_ = 1.0f; // no edge region to take the stretch
+    } else {
+        ke_ = float(kc_ + (1.0 - kc_) / iw);
+        if (ke_ < kMinEdge) {
+            // Squeezed axis with a wide centre: the edges can't absorb it all.
+            // Give the centre less than its true shape instead.
+            double a = 1.0 / iw;
+            kc_ = float((a - kMinEdge) / (a - 1.0));
+            ke_ = kMinEdge;
+        }
+    }
 
     double acc = 0;
     fwd_[0] = 0;
@@ -160,17 +175,53 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
             dst = {S.x0, S.y0 + (S.h() - h) / 2, S.x1, S.y0 + (S.h() + h) / 2};
         }
     } else if (mode == "nls") {
-        // Fill the screen without cropping: height-fit, then stretch the width
-        // to the screen; the stretch is distributed non-linearly.
+        // Fill the screen without black bars. Like a pro processor's two-axis
+        // NLS: an optional crop (zoom) first, then the remaining change of shape
+        // is shared between widening one axis and squeezing the other, each done
+        // non-linearly so the centre stays closest to its true shape.
+        //   content narrower than the screen (16:9 on scope): wider sides,
+        //     shorter top and bottom; crop cuts the top and bottom.
+        //   content wider than the screen (scope on a 16:9 panel): taller top and
+        //     bottom, narrower sides; crop cuts the sides.
         float sa = S.w() / S.h();
-        if (content_raster_aspect < sa) {
+        float ca = content_raster_aspect;
+        bool narrower = ca < sa * (1.0f - 1e-3f);
+        bool wider = ca > sa * (1.0f + 1e-3f);
+        if (narrower || wider) {
             dst = S;
-            p.nls.enabled = true;
-            p.nls.expansion = sa / content_raster_aspect;
-            p.nls.center = a.nls_center;
-            p.nls.strength = a.nls_strength;
+            // Crop: fraction of the overflowing dimension, never more than
+            // what would fill the screen by zoom alone.
+            float max_crop = narrower ? 1.0f - ca / sa : 1.0f - sa / ca;
+            float crop = std::clamp(a.nls_crop, 0.0f, std::max(max_crop, 0.0f));
+            p.nls_crop = crop;
+            if (narrower) {
+                float cut = content.h() * crop;
+                content.y0 += cut / 2;
+                content.y1 -= cut / 2;
+                ca = ca / (1.0f - crop);
+            } else {
+                float cut = content.w() * crop;
+                content.x0 += cut / 2;
+                content.x1 -= cut / 2;
+                ca = ca * (1.0f - crop);
+            }
+            float ratio = narrower ? sa / ca : ca / sa; // >= 1, what's left to stretch
+            if (ratio > 1.0f + 1e-4f) {
+                float share = std::clamp(a.nls_squeeze, 0.0f, 1.0f);
+                float widen = std::pow(ratio, 1.0f - share);
+                float squeeze = std::pow(ratio, share);
+                NlsParams grow, shrink;
+                grow.enabled = shrink.enabled = true;
+                grow.center = shrink.center = a.nls_center;
+                grow.strength = shrink.strength = a.nls_strength;
+                grow.expansion = widen;
+                shrink.expansion = 1.0f / squeeze;
+                shrink.enabled = share > 0.0f;
+                p.nls_h = narrower ? grow : shrink;
+                p.nls_v = narrower ? shrink : grow;
+            }
         } else {
-            dst = fit_rect(content_raster_aspect, S);
+            dst = fit_rect(ca, S);
         }
     } else { // fit
         dst = fit_rect(content_raster_aspect, S);
@@ -206,7 +257,7 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     add_mask({ow - a.mask_right * ow, 0, ow, oh});
 
     // The alignment pattern is drawn by the warp pass, so it needs one too.
-    p.needs_warp = p.nls.enabled || g.any_correction() || g.pattern != "off";
+    p.needs_warp = p.nls_h.enabled || p.nls_v.enabled || g.any_correction() || g.pattern != "off";
     return p;
 }
 

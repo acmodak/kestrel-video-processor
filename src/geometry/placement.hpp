@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Where the picture goes on the screen: aspect modes, zoom, NLS, CIW shift,
+// Where the picture goes on the screen: aspect modes, zoom, NLS (horizontal,
+// vertical or both), CIW shift,
 // masking and subtitle fitting.
 //
 // The work is split in two so scaling quality is never lost:
@@ -23,10 +24,14 @@ struct RectF {
     bool empty() const { return w() <= 0 || h() <= 0; }
 };
 
+// One axis of the non-linear stretch. `expansion` is how much the picture is
+// stretched along this axis relative to its true shape: > 1 for the axis that
+// is widened to fill the screen, < 1 for the axis that is squeezed (NLS on both
+// axes: e.g. 16:9 on a scope screen = wider sides plus shorter top and bottom).
 struct NlsParams {
     bool enabled = false;
-    float expansion = 1.0f; // total horizontal expansion the NLS distributes
-    float center = 0.6f;    // protected centre width (fraction of the picture)
+    float expansion = 1.0f; // stretch along this axis that the NLS distributes
+    float center = 0.6f;    // protected centre (fraction of the picture)
     float strength = 0.5f;  // 0: uniform stretch, 1: centre undistorted
 };
 
@@ -34,7 +39,9 @@ struct Placement {
     RectF src;               // crop of the source frame, in source pixels
     RectF dst;               // where src lands, in output pixels (inside the output)
     RectF screen;            // the screen's area in output pixels
-    NlsParams nls;           // applied horizontally across dst
+    NlsParams nls_h;         // applied horizontally across dst
+    NlsParams nls_v;         // applied vertically across dst
+    float nls_crop = 0;      // share of the content cut off before stretching
     RectF masks[4];          // black areas in output pixels (top, bottom, left, right)
     int num_masks = 0;
     bool needs_warp = false; // NLS or geometry correction active
@@ -51,7 +58,10 @@ struct PlacementInput {
 Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
                             const GeometrySettings &g);
 
-// NLS mapping on [0,1]: output position -> source position (monotonic).
+// NLS mapping on [0,1] along one axis (monotonic, symmetric about 0.5).
+// expansion > 1: the centre is less stretched than average and the edges more;
+// expansion < 1: the centre is taller (or wider) than average and the edges are
+// squeezed. Edge slopes are kept above a floor so the map stays monotonic.
 class NlsCurve {
 public:
     explicit NlsCurve(const NlsParams &p, int table = 1024);
