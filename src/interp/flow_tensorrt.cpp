@@ -91,7 +91,11 @@ public:
 
     bool estimate(const FlowImage &a, const FlowImage &b, FlowField &out) override
     {
-        if (a.width != w_ || a.height != h_ || a.channels != 3 || b.channels != 3)
+        // Both pictures, not only the first: the copies below read w x h x 3 floats
+        // from each, and a smaller b (the pair across a flow_width change) was
+        // once read past its end, which fed garbage, then NaN motion, onwards.
+        if (a.width != w_ || a.height != h_ || a.channels != 3 || b.width != w_ || b.height != h_ ||
+            b.channels != 3 || a.data.size() < size_t(w_) * h_ * 3 || b.data.size() < size_t(w_) * h_ * 3)
             return false;
         const size_t px = size_t(w_) * h_;
         cudaMemcpyAsync(d_img0_, a.data.data(), px * 3 * sizeof(float), cudaMemcpyHostToDevice, stream_);

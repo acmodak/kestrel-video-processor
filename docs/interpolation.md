@@ -72,12 +72,16 @@ sets how readily it falls back.
   The tone curve still treats every brightness cut as a scene change. 1 turns
   it off (the earlier behaviour).
 
-- **Unreliable areas show the real frame** (`interp.confidence`, default
-  0.5). Each made pixel checks that the motion from A to B is the same at both
-  ends of its path; where it isn't (RIFE on a blurred whip pan, which tears
-  and cross-hatches edges), that area shows the nearer real frame instead while
-  the rest of the picture stays smooth. With RIFE the difference counts much
-  less where its occlusion mask has already picked one side, so covered and
+- **Unreliable areas follow their neighbourhood's motion**
+  (`interp.confidence`, default 0.5). Each made pixel checks that the motion
+  from A to B is the same at both ends of its path; where it isn't (RIFE on a
+  blurred whip pan, which tears and cross-hatches edges), the CPU path shows
+  the nearer real frame there. With RIFE the pixel instead follows the
+  average motion around it (8 flow pixels each way): softer, but still at the
+  made frame's moment. Showing the real frame there put patches from another
+  moment beside made pixels, so a fast-moving object appeared in two places
+  at once (a see-through double). With RIFE the difference counts much less
+  where its occlusion mask has already picked one side, so covered and
   uncovered edges keep the mask's result. This makes whole-pair `flow_fail`
   needed only when most of the picture fails. With RIFE, 0 turns it off.
 
@@ -106,9 +110,11 @@ the `fallback` reason when a frame was not made (`scene-cut`, `flow-late`,
 `cut_ignored` on refreshes made across a brightness cut that was only light.
 The status counters include `flow_failed` and `cuts_ignored`.
 
-Each pair's motion goes to the GPU ahead of time, one texture per refresh
-while the previous refresh is on screen, for the pair on screen and up to three
-after it. Only what the synthesis reads is sent: with RIFE's occlusion mask, the
+Each pair's motion goes to the GPU ahead of time, while the previous refresh
+is on screen, for the pair on screen and up to three after it: at the rate the
+source needs plus a quarter, one or two textures per refresh (at 24 -> 60 with
+the mask a pair needs 3 textures in 2.5 refreshes, so one per refresh would
+fall behind). Only what the synthesis reads is sent: with RIFE's occlusion mask, the
 two midpoint motion fields and the one-channel mask (about 10 MB a pair at
 960x540, half of what all five textures took); otherwise the forward and
 backward motion. `timings_ms.upload` is the upload time per refresh, and the
@@ -137,6 +143,13 @@ writes lossless files plus a side-by-side `compare.mkv` (HDR10 tags kept).
 `--selftest` checks the code without a model or video.
 
 ## Known limits
+
+- RIFE on TensorRT runs in its own CUDA context, which the GPU time-slices
+  with Kestrel's Vulkan context. With NVIDIA's default slices a long
+  inference made refreshes late (about 1.5 a second at 960x540 on an RTX
+  5070). The service sets short slices at start (`nvidia-smi compute-policy
+  --set-timeslice=1`, in `kestreld.service`); `nvidia-smi compute-policy -l`
+  shows the current one.
 
 - The CPU estimator struggles with areas that have no detail along the
   direction of motion (aperture problem), visible as small tears at edges.

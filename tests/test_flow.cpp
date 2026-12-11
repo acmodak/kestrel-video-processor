@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 using namespace kestrel;
 
@@ -150,6 +151,34 @@ TEST(measure_flow_does_not_count_pixels_leaving_the_picture)
     CHECK(!measure_flow(FlowField{}).inconsistent);
 }
 
+// A broken estimator (a model run at the wrong size, uninitialised GPU memory)
+// can hand back NaN motion. NaN fails every comparison, so it once slipped past
+// the "left the picture" test and was turned into an index: a crash on the
+// flow thread (kestreld SIGSEGV on the box, 2026-12-11). NaN pixels count as
+// disagreeing, so a field full of them fails interp.flow_fail.
+TEST(measure_flow_survives_nan_motion)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    FlowField f = uniform_field(160, 90, 2.0f, 0.0f);
+    for (float &v : f.fwd)
+        v = nan;
+    CHECK_NEAR(measure_flow(f).inconsistent, 1.0, 1e-6);
+
+    // NaN only in the backward field: those pixels disagree too.
+    FlowField g = uniform_field(160, 90, 2.0f, 0.0f);
+    for (float &v : g.bwd)
+        v = nan;
+    CHECK_NEAR(measure_flow(g).inconsistent, 1.0, 1e-6);
+
+    // A few NaN pixels in good motion: counted against it, nothing more.
+    FlowField h = uniform_field(160, 90, 2.0f, 0.0f);
+    for (size_t i = 0; i < h.fwd.size(); i += 2 * 97)
+        h.fwd[i] = nan;
+    FlowStats st = measure_flow(h);
+    CHECK(st.inconsistent > 0.0f && st.inconsistent < 0.05f);
+    CHECK_NEAR(st.speed, 2.0, 1e-4);
+}
+
 TEST(cpu_flow_on_a_real_shift_is_consistent)
 {
     auto est = make_cpu_flow();
@@ -248,6 +277,23 @@ TEST(motion_match_follows_the_motion)
     CHECK(right > InterpSettings{}.cut_match + 0.2f);
     // ...and better than if the motion were ignored.
     CHECK(right > motion_match(a, b, constant_field(480, 270, 0, 0)));
+}
+
+TEST(motion_match_survives_nan_motion)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    FlowImage a = pattern(160, 90, 0, 0);
+    FlowField f = constant_field(160, 90, 0, 0);
+    for (float &v : f.fwd)
+        v = nan;
+    CHECK(!(motion_match(a, a, f) > InterpSettings{}.cut_match)); // NaN or low: no motion to trust
+    // The midpoint path too.
+    FlowField g = constant_field(160, 90, 0, 0);
+    g.mid0.assign(g.fwd.size(), nan);
+    g.mid1.assign(g.fwd.size(), nan);
+    g.mask.assign(g.fwd.size() / 2, 0.5f);
+    CHECK(g.has_mid());
+    CHECK(!(motion_match(a, a, g) > InterpSettings{}.cut_match));
 }
 
 TEST(motion_match_does_not_trust_a_whip_pan)

@@ -14,6 +14,11 @@ Group=kestrel
 SupplementaryGroups=video render audio input
 RuntimeDirectory=kestrel
 RuntimeDirectoryMode=0750
+# NVIDIA: short GPU time slices between processes' contexts. RIFE on TensorRT
+# runs in its own CUDA context; with the default slices a long inference held
+# the GPU past the present lane's refresh (about 1.5 late refreshes a second at
+# 960x540, 0.06 with short slices). As root (+); skipped (-) without NVIDIA.
+ExecStartPre=-+/usr/bin/nvidia-smi compute-policy --set-timeslice=1
 ExecStart=@KESTREL_BIN_DIR@/kestreld -c /etc/kestrel/kestrel.json --socket /run/kestrel/kestreld.sock
 # Kestrel limits its own logging (50 lines a second per module); this is the
 # journal's backstop for this service, so it can never crowd out the others.

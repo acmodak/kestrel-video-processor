@@ -694,8 +694,17 @@ void Engine::analyse(FrameRecord &r)
                     prev = q.get();
             if (prev && prev->flow_img && !prev->flow_requested) {
                 std::lock_guard<std::mutex> lk(flow_m_);
-                flow_jobs_.push_back({prev->index, prev->flow_img, fi});
-                flow_pending_++;
+                if (prev->flow_img->width == fi->width && prev->flow_img->height == fi->height) {
+                    flow_jobs_.push_back({prev->index, prev->flow_img, fi});
+                    flow_pending_++;
+                } else {
+                    // Across a flow_width change (or a new film shape) the previous
+                    // copy is the old size, and estimators read both pictures at the
+                    // size of the first. That pair gets no motion, as if its estimate
+                    // had failed, so nothing waits for it: it shows real frames.
+                    flow_done_[prev->index] = nullptr;
+                    flow_cv_.notify_all();
+                }
                 prev->flow_requested = true;
                 prev->flow_img.reset();
                 flow_cv_.notify_one();
@@ -817,15 +826,28 @@ void Engine::drop_before(int64_t idx)
 
 double Engine::upload_ahead(int64_t from, bool wanted)
 {
-    if (!wanted)
+    if (!wanted) {
+        upload_credit_ = 0;
         return 0;
+    }
     // Pairs from the one on screen up to a few ahead: their motion is usually
-    // ready long before (look-ahead), so one texture per refresh keeps up at
-    // 24 -> 60 (2-3 refreshes per pair, 3 textures) without any one refresh
-    // carrying a whole pair's worth (about 10 MB at 960x540).
+    // ready long before (look-ahead), so a texture or so per refresh keeps up
+    // without any one refresh carrying a whole pair's worth (about 10 MB at
+    // 960x540). The rate has to cover the source: at 24 -> 60 a pair lasts
+    // 2.5 refreshes and needs 3 textures with RIFE's mask, so one a refresh
+    // falls half a texture behind every pair. Send what the source needs plus
+    // a quarter (at least one when any is waiting), never more than two in
+    // one refresh.
     constexpr int kAhead = 3;
     const bool want_mid = settings_.interp.occlusion_mask;
-    for (int64_t i = from; i <= from + kAhead; i++) {
+    const double fps = src_info_.fps > 0 ? src_info_.fps : 24.0;
+    const double per_refresh = out_hz_ > 0 ? 1.25 * (want_mid ? 3 : 2) * fps / out_hz_ : 1.0;
+    upload_credit_ = std::min(upload_credit_ + per_refresh, std::max(2.0, std::ceil(per_refresh)));
+    // At least one a refresh whenever something is waiting (the motion may
+    // only just have arrived); the rate decides when a second one goes too.
+    int budget = std::max(1, int(upload_credit_));
+    double ms = 0;
+    for (int64_t i = from; i <= from + kAhead && budget > 0; i++) {
         FrameRecord *r = find(i);
         if (!r)
             continue;
@@ -840,11 +862,14 @@ double Engine::upload_ahead(int64_t from, bool wanted)
             continue;
         auto t0 = clk::now();
         int sent = 0;
-        upload_flow(*ctx_, *r->flow, r->gpu_flow, want_mid, 1, &sent);
-        if (sent)
-            return ms_since(t0);
+        upload_flow(*ctx_, *r->flow, r->gpu_flow, want_mid, budget, &sent);
+        if (sent) {
+            ms += ms_since(t0);
+            budget -= sent;
+            upload_credit_ = std::max(0.0, upload_credit_ - sent);
+        }
     }
-    return 0;
+    return ms;
 }
 
 bool Engine::honours_cut(const PairMotion *motion) const
