@@ -773,6 +773,19 @@ void Engine::flow_worker()
                 std::lock_guard<std::mutex> sl(settings_m_);
                 is = pending_.interp;
             }
+            // A pair copied before a flow_width change is the old size. Building
+            // for it would pair the new model with the old size (a fixed-size
+            // engine refuses it and falls back to the CPU estimator), then build
+            // again for the next pair. Give it no motion and build once, for the
+            // first pair at the new width.
+            if (job.a->width != (is.flow_width & ~1)) {
+                std::lock_guard<std::mutex> lk(flow_m_);
+                flow_done_[job.index] = nullptr;
+                flow_rebuild_ = flow_rebuild_ || rebuild;
+                flow_pending_--;
+                flow_cv_.notify_all();
+                continue;
+            }
             // Built without holding flow_m_: loading a model can take seconds and
             // the ingest lane must keep queueing pairs meanwhile.
             flow_est_.reset();
