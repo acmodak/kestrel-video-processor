@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools", "train"))
-from make_dataset import nits_to_pq, pq_to_nits, shutter_weights, windows  # noqa: E402
+from make_dataset import film_gap, nits_to_pq, pq_to_nits, shutter_weights, windows  # noqa: E402
 
 try:
     import torch
@@ -41,9 +41,39 @@ class Timing(unittest.TestCase):
         w = next(windows(counting(40), 120000 / 1001, film_fps=24000 / 1001))
         self.assertEqual(len(w["exposures"]), 6)
 
-    def test_not_a_multiple_of_24(self):
+    def test_whole_multiples_are_unchanged(self):
+        self.assertEqual(film_gap(120.0), (5, 1.0))
+        self.assertEqual(film_gap(240.0), (10, 1.0))
+        self.assertEqual(film_gap(120000 / 1001), (5, 1.0))
+
+    def test_59_94_and_60fps(self):
+        for fps in (60.0, 60000 / 1001):
+            k, scale = film_gap(fps)
+            self.assertEqual(k, 3)  # 1/20 s: 2 would be 25 % short of 1/24 s
+            self.assertAlmostEqual(scale, fps / 24 / 3, places=6)
+            w = next(windows(counting(30), fps))
+            # Only frames 1 and 2 lie between A and B: each used twice, at their true t.
+            self.assertEqual([round(float(e[0, 0, 0]) - w["start"], 4) for e in w["exposures"]],
+                             [0, 1, 1, 2, 2, 3])
+            self.assertEqual([round(t, 4) for t in w["ts"]], [0.3333, 0.3333, 0.6667, 0.6667])
+
+    def test_1000fps(self):
+        k, scale = film_gap(1000.0)
+        self.assertEqual(k, 42)
+        self.assertAlmostEqual(scale, 1000 / 24 / 42, places=6)
+        w = next(windows(counting(120), 1000.0, shutter=0.1))  # shutter ~1 frame: exposures are plain frames
+        self.assertEqual([round(float(e[0, 0, 0])) - w["start"] for e in w["exposures"]], [0, 8, 17, 25, 34, 42])
+        self.assertEqual([round(t, 3) for t in w["ts"]], [0.19, 0.405, 0.595, 0.81])
+
+    def test_50_and_100fps_stay_near_film_timing(self):
+        self.assertEqual(film_gap(50.0)[0], 2)   # 4 % short: kept, picture enlarged 4 %
+        self.assertEqual(film_gap(100.0)[0], 4)
+
+    def test_too_slow(self):
         with self.assertRaises(ValueError):
-            next(windows(counting(10), 60.0))
+            film_gap(30.0)
+        with self.assertRaises(ValueError):
+            next(windows(counting(10), 25.0))
 
     def test_pq_round_trip(self):
         n = np.array([0.01, 1, 100, 1000, 10000], np.float32)

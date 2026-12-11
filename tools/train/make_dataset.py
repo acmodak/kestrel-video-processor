@@ -4,7 +4,15 @@
 
 From footage shot at a whole multiple of 24 fps (120, 240, 119.88...), each
 example holds two "film" frames A and B, 1/24 s apart, and the real frames in
-between at t = 1/5, 2/5, 3/5, 4/5 (what Kestrel shows at 120 Hz):
+between at t = 1/5, 2/5, 3/5, 4/5 (what Kestrel shows at 120 Hz).
+
+Other rates work too (59.94, 60, 1000...): B is the whole frame nearest 1/24 s
+after A, at least 2 frames on (60 fps: 3 frames, 1/20 s; see film_gap()); the
+targets are the real frames nearest those positions, with their true t; and
+the frames are scaled down by the gap's excess over 1/24 s, so motion per
+example still matches a film's. When there are fewer real frames in between
+than --targets (60 fps: 2), they are repeated to keep every example the same
+shape.
 
     input  A  (t = 0)   B  (t = 1)
     target T1..T4       the frames the network's motion must let Kestrel rebuild
@@ -108,21 +116,41 @@ def shutter_weights(centre, width):
     return [(j, w / s) for j, w in out]
 
 
+def film_gap(fps, film_fps=24.0):
+    """Source frames between A and B, and how much to scale the picture.
+
+    The gap is the whole number of frames nearest one film frame (at least 2),
+    or the next one up when the nearest is more than 5 % short of it (so the
+    picture is never enlarged by more than that). A gap longer than 1/film_fps
+    carries more motion than a film frame does, so the picture is scaled by
+    1/excess to keep motion per example the same (1 for whole multiples).
+    """
+    k_exact = fps / film_fps
+    k = max(2, int(np.floor(k_exact + 0.5)))
+    if k_exact / k > 1.05:
+        k += 1
+    if k_exact < 1.5:
+        raise ValueError(f"{fps:.3f} fps is too slow: needs at least {1.5 * film_fps:.0f} fps")
+    scale = 1.0 if abs(k_exact / k - 1) <= 0.002 else k_exact / k  # 119.88 counts as 120
+    return k, scale
+
+
 def windows(frame_iter, fps, *, film_fps=24.0, targets=4, shutter=180.0, stride_s=0.25):
     """Yield (frames_needed -> exposure) plans and the exposed frames for each example.
 
     Yields dicts {"start": index of A, "ts": [...], "exposures": [linear frames...]}
     where exposures[0] is A, exposures[-1] is B and the rest are the targets.
-    `frame_iter` yields linear frames (H,W,3) in display order.
+    `frame_iter` yields linear frames (H,W,3) in display order. See film_gap()
+    for rates that are not whole multiples of film_fps.
     """
-    k = fps / film_fps
-    if abs(k - round(k)) > 0.01 or round(k) < 2:
-        raise ValueError(f"{fps:.3f} fps is not a whole multiple (2 or more) of {film_fps} fps")
-    k = int(round(k))
+    k, _ = film_gap(fps, film_fps)
     width = max(fps * (shutter / 360.0) / film_fps, 1.0)  # exposure, in source frames
     stride = max(1, int(round(stride_s * fps)))
-    ts = [(i + 1) / (targets + 1) for i in range(targets)]
-    positions = [0.0] + [t * k for t in ts] + [float(k)]
+    # Each target is the real frame nearest its ideal position; its t is where it really is.
+    ideal = [(i + 1) / (targets + 1) for i in range(targets)]
+    picks = [min(max(int(round(t * k)), 1), k - 1) for t in ideal]
+    ts = [j / k for j in picks]
+    positions = [0.0] + [float(j) for j in picks] + [float(k)]
     plans = [shutter_weights(p, width) for p in positions]
     lo = min(j for pl in plans for j, _ in pl)
     hi = max(j for pl in plans for j, _ in pl)
@@ -137,7 +165,6 @@ def windows(frame_iter, fps, *, film_fps=24.0, targets=4, shutter=180.0, stride_
                 for j, w in pl:
                     acc = buf[start + j] * w if acc is None else acc + buf[start + j] * w
                 exps.append(acc)
-            # Positions that do not land on a source frame are reported as their real t.
             yield {"start": start, "ts": ts, "exposures": exps}
             start += stride
         for old in [i for i in buf if i < start + lo]:
@@ -187,9 +214,15 @@ def main():
     counts = {"train": 0, "val": 0}
     for path in a.videos:
         info = probe(path)
+        try:
+            gap, gap_scale = film_gap(info["fps"])
+        except ValueError as e:
+            print(f"{path}: skipped: {e}", file=sys.stderr)
+            continue
         # Footage scaled so its motion in pixels matches a film of --source-width
         # seen at --flow-width: the same field of view spans flow-width pixels.
-        width = int(round(a.flow_width * info["w"] / max(a.source_width, info["w"]) / 2)) * 2
+        # gap_scale < 1 when A and B are further apart than one film frame.
+        width = int(round(a.flow_width * gap_scale * info["w"] / max(a.source_width, info["w"]) / 2)) * 2
         width = min(max(width, a.crop), info["w"])
         white = rng.uniform(*a.white)
         n_frames = None
@@ -218,7 +251,7 @@ def main():
             print(f"{path}: skipped: {e}", file=sys.stderr)
             continue
         print(f"{path}: {info['w']}x{info['h']} @ {info['fps']:.3f} fps {'HDR' if info['hdr'] else 'SDR'} "
-              f"-> {width} px wide, {made} examples")
+              f"-> {width} px wide, A to B {gap} frames ({gap / info['fps'] * 1000:.1f} ms), {made} examples")
     json.dump({"flow_width": a.flow_width, "source_width": a.source_width, "shutter": a.shutter,
                "targets": a.targets, "crop": a.crop, "counts": counts},
               open(os.path.join(a.out, "dataset.json"), "w"), indent=2)
