@@ -520,6 +520,19 @@ bool Engine::ingest_one(bool block)
         counters_.dropped++;
         return true;
     }
+    if (rec->hdr) {
+        // What the stream says about itself (shown in the status; the curve
+        // uses Kestrel's own measurement, not these).
+        const pl_hdr_metadata &h = pf.color.hdr;
+        if (h.max_luma != src_meta_.max_luma || h.max_cll != src_meta_.max_cll || h.max_fall != src_meta_.max_fall) {
+            {
+                std::lock_guard<std::mutex> lk(status_m_);
+                src_meta_ = h;
+            }
+            KLOGI("engine", "HDR metadata: mastering %.0f nits, MaxCLL %.0f, MaxFALL %.0f (for information: "
+                            "tone mapping measures each frame)", h.max_luma, h.max_cll, h.max_fall);
+        }
+    }
     rec->working = take_working();
     bool ok = pipeline_->make_working(pf, rec->working);
     frame->unmap(ctx_->gpu(), &pf);
@@ -1191,6 +1204,10 @@ void Engine::restart_source()
     first_present_ = true;
     last_shown_ = -1;
     reopen_ = false;
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        src_meta_ = {};
+    }
     if (!open_source()) {
         // A file that will not open is not tried again until the input changes
         // (a capture card that is not there yet is retried every 2 s).
@@ -1767,7 +1784,11 @@ json Engine::status_json()
     return {
         {"source", {{"description", src_info_.description}, {"width", src_info_.width},
                     {"height", src_info_.height}, {"fps", src_info_.fps}, {"hdr", src_info_.hdr},
-                    {"audio", src_info_.has_audio}, {"live", src_info_.live}}},
+                    {"audio", src_info_.has_audio}, {"live", src_info_.live},
+                    // HDR10 static metadata as the stream gives it (0: not given).
+                    {"mastering_nits", src_info_.hdr ? src_meta_.max_luma : 0.0f},
+                    {"max_cll", src_info_.hdr ? src_meta_.max_cll : 0.0f},
+                    {"max_fall", src_info_.hdr ? src_meta_.max_fall : 0.0f}}},
         {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
                     {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
