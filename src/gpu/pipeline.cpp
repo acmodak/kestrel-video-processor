@@ -11,6 +11,7 @@
 #include <libplacebo/shaders/sampling.h>
 #include <libplacebo/tone_mapping.h>
 
+#include <chrono>
 #include <cstring>
 
 namespace kestrel {
@@ -222,6 +223,7 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     ctx_.time_render(params, GpuStage::Render);
 
     const bool post = needs_post(p);
+    last_post_ms_ = 0;
     pl_frame target = target_in;
     target.crop = {p.dst.x0, p.dst.y0, p.dst.x1, p.dst.y1};
     if (lut_) {
@@ -243,7 +245,10 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.dither_params = nullptr; // dither once, at the end
     if (!pl_render_image(ctx_.renderer(), &image, &inter, &params))
         return false;
-    return warp_to_target(target_in, p);
+    const auto t_post = std::chrono::steady_clock::now();
+    const bool ok = warp_to_target(target_in, p);
+    last_post_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_post).count();
+    return ok;
 }
 
 bool Pipeline::render_patch(const pl_frame &target_in, const float fg[3], const float bg[3], const float rect[4],

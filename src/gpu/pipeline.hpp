@@ -34,6 +34,8 @@ public:
     // Final render into `target`. `target.color` must already describe the output.
     bool render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
                 const Placement &p, const pl_frame &target);
+    // CPU ms the last render() spent on the warp/overlay pass (0 when it had none).
+    double last_post_ms() const { return last_post_ms_; }
 
     // The output colour space the settings ask for.
     pl_color_space output_color() const { return out_color_; }
@@ -73,6 +75,7 @@ private:
     std::string lut_path_;
     std::unique_ptr<WarpPass> warp_;
     pl_tex inter_ = nullptr, final_ = nullptr, patch_tex_ = nullptr;
+    double last_post_ms_ = 0;
 };
 
 } // namespace kestrel

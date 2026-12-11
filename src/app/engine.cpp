@@ -2,6 +2,7 @@
 #include "app/engine.hpp"
 
 #include "core/color.hpp"
+#include "core/cpu_work.hpp"
 #include "core/log.hpp"
 
 #include <algorithm>
@@ -1104,13 +1105,18 @@ bool Engine::present_one()
     auto t_r = clk::now();
     if (ok && sink_->realtime())
         fit_target_color(target);
+    take_cpu_work(); // count only what the render call does
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
     double t_render = ms_since(t_r);
+    const CpuWorkTally work = take_cpu_work();
+    const double t_post = pipeline_->last_post_ms();
+    note_slow_render(t_render, work, t_post);
     if (ok && tap_pending_ && tap_stage_ == "final")
         tap_final(target);
     auto t_p = clk::now();
     ok = ok && sink_->present();
     double t_present = ms_since(t_p);
+    ctx_->end_frame();
     if (!ok)
         counters_.render_errors++;
 
@@ -1136,6 +1142,9 @@ bool Engine::present_one()
         avg(times_.synth, t_synth);
         avg(times_.wait, t_wait);
         avg(times_.render, t_render);
+        avg(times_.render_lut, work.lut_ms);
+        avg(times_.render_shader, work.shader_ms);
+        avg(times_.render_post, t_post);
         avg(times_.present, t_present);
         avg(times_.frame, ms_since(t_frame));
         for (GpuStage g : {GpuStage::Synth, GpuStage::Render, GpuStage::Warp})
@@ -1238,6 +1247,22 @@ void Engine::pick_output_rate(bool interp_on)
 // A screen's swapchain reports a generic colour space (usually sRGB). What goes
 // down the cable must follow the user's display settings instead: gamma,
 // primaries and the measured peak. HDR10 needs an HDR-capable swapchain.
+void Engine::note_slow_render(double render_ms, const CpuWorkTally &work, double post_ms)
+{
+    const double budget = 1000.0 / std::max(out_hz_, 1.0);
+    if (render_ms <= 0.5 * budget || !sink_->realtime())
+        return;
+    const int64_t now_ms = steady_ms();
+    if (slow_render_logged_ms_ && now_ms - slow_render_logged_ms_ < 10000)
+        return;
+    slow_render_logged_ms_ = now_ms;
+    const double rest = std::max(render_ms - work.lut_ms - work.shader_ms - post_ms, 0.0);
+    KLOGW("engine",
+          "slow render step %.1f ms (refresh %.1f ms): LUTs %.1f ms (%d), shader builds %.1f ms (%d), "
+          "overlay pass %.1f ms, main render call %.1f ms",
+          render_ms, budget, work.lut_ms, work.luts, work.shader_ms, work.shaders, post_ms, rest);
+}
+
 void Engine::fit_target_color(pl_frame &target)
 {
     const pl_color_space want = pipeline_->output_color();
@@ -1763,7 +1788,9 @@ json Engine::status_json()
         {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
         {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
                         {"synth", times_.synth}, {"wait", times_.wait}, {"render", times_.render}, {"present", times_.present},
-                        {"frame", times_.frame}, {"gpu", gpu_timings()}}},
+                        {"frame", times_.frame}, {"gpu", gpu_timings()},
+                        {"render_parts", {{"lut", times_.render_lut}, {"shader", times_.render_shader},
+                                          {"post", times_.render_post}}}}},
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
                     {"lut", bypass_.lut}}},
         {"frozen", frozen_.load()},

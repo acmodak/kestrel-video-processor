@@ -50,6 +50,9 @@ public:
     pl_tex create_tex(int w, int h, pl_fmt fmt, bool storable, bool host_readable = false,
                       bool host_writable = false) const;
 
+    // Once per presented frame, after Kestrel's own dispatches for it.
+    void end_frame();
+
     // GPU timing. Renderer passes are counted through `params` (sets its info
     // callback); Kestrel's own compute passes take a timer from `timer()`.
     // Main thread only.
