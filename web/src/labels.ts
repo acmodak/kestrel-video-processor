@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Names and one-line help for every setting the pages show.
 export const LABELS: Record<string, [string, string?]> = {
+  "look.shadows": ["Shadow detail", "Spreads the darkest steps apart (or deepens them); black stays black, mid grey stays put"],
+  "look.contrast": ["Contrast", "Around mid grey: darks down and brights up (or the reverse); black and white stay put"],
+  "look.saturation": ["Saturation", "Colour strength, x0.5 to x1.5; hue is kept"],
+  "look.highlight_desat": ["Highlight desaturation", "The brightest highlights fade toward white instead of staying saturated (0 off)"],
+  "look.gamut_compress": ["Gamut compression", "How strongly colours the display can't show are pulled inside its gamut (0.8 default)"],
+  "input.signal_grace_s": ["No-signal wait", "Seconds a capture input may send nothing before the screen goes black; shorter gaps keep the last picture"],
   "tonemap.enabled": ["Tone mapping", "Fit HDR to the display's real brightness"],
   "tonemap.curve": ["Curve shape", "Kestrel is the default: picture untouched below the knee, highlights rolled off evenly"],
   "tonemap.brightness": ["Brightness", "Stops; positive treats content as dimmer, so the picture gets brighter"],
@@ -77,6 +83,9 @@ export const LABELS: Record<string, [string, string?]> = {
   "input.source": ["Source"], "input.path": ["File"], "input.decklink_device": ["DeckLink device"],
   "input.v4l2_device": ["V4L2 device", "For source v4l2: /dev/video0 is usually the HDMI input on RK3588 boards (v4l2-ctl --list-devices)"],
   "input.capture_signal": ["Capture signal", "auto: as the device reports it. Set hdr10 or hlg if HDR shows washed out (some HDMI receivers do not report HDR)"],
+  "input.kodi_display": ["Kodi compositor", "For source kodi: the folder (or Wayland socket) of the headless sway Kodi runs in; /run/kestrel-kodi with kestrel-kodi.service"],
+  "input.remote": ["Remote control", "Read the remote (USB IR receiver, MCE remote, keyboard) straight from the box. auto: with the direct display output. While Kodi's menus are shown, keys go to Kodi"],
+  "input.home": ["After a film", "What the screen goes back to when a film stops: idle (black) or kodi (Kodi's menus through Kestrel)"],
   "input.loop": ["Loop file"],
   "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then VA-API, Vulkan and V4L2 request (ARM boards), then the CPU"],
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],

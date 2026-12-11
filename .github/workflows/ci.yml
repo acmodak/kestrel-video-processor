@@ -25,7 +25,7 @@ env:
     build-essential cmake ninja-build pkg-config
     libplacebo-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers
     libavformat-dev libavcodec-dev libavutil-dev libswresample-dev ffmpeg
-    libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev xvfb
+    libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev libxkbcommon-dev xvfb
     libass-dev fonts-dejavu-core
     python3 python3-numpy
 
@@ -39,7 +39,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          scripts/ci-apt.sh $APT_PACKAGES
+          # sway + swaybg + foot: the Kodi input and key smoke tests (a headless compositor).
+          scripts/ci-apt.sh $APT_PACKAGES sway swaybg foot
 
       # ncnn (BSD 3-Clause) for the RIFE/ncnn Vulkan plugin, built from source
       # (Ubuntu has no package) and cached by version.

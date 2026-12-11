@@ -11,7 +11,8 @@ purge)
     # (Debian practice: files elsewhere may still belong to it).
     rm -rf /etc/kestrel /var/lib/kestrel
     rm -f /etc/systemd/system/multi-user.target.wants/kestreld.service \
-          /etc/systemd/system/multi-user.target.wants/kestrel-ui.service
+          /etc/systemd/system/multi-user.target.wants/kestrel-ui.service \
+          /etc/systemd/system/multi-user.target.wants/kestrel-kodi.service
     if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
     ;;
 esac

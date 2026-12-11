@@ -27,10 +27,113 @@ add-ons) stay in Kodi's own player.
 
 ## Screen sharing
 
-Kodi and Kestrel take turns on the same screen. Run Kestrel's windowed output
+There are two ways for Kodi and Kestrel to share one screen.
+
+**Kodi inside Kestrel (direct display output, no desktop).** Kestrel keeps the
+screen all the time and Kodi's menus are one of its inputs, so menus go through
+the same geometry correction, 3D LUT and HDR output as films, and the display
+does not switch modes between the menus and a film. Experimental; see
+"Kodi inside Kestrel" below.
+
+**Kodi on a desktop, Kestrel as a window.** Run Kestrel's windowed output
 (`"output": {"sink": "window"}`) under the same X11 session as Kodi: Kestrel's
-window goes fullscreen while a film plays and away when it is idle. (The direct
-display output owns the screen exclusively and cannot share it with Kodi.)
+window goes fullscreen while a film plays and away when it is idle. The desktop
+stands between Kestrel and the display, so refresh-rate and HDR control are
+weaker than with the direct output.
+
+## Kodi inside Kestrel
+
+Kodi runs in a headless compositor (sway, with one 1920x1080 output and Kodi
+full screen on it); nothing of it reaches a real screen. Kestrel's input source
+`kodi` copies that output 60 times a second and shows it like any other
+picture. When you play a film, Kodi starts `kestrel-play` as before; the input
+switches to the film, and back to Kodi's menus when it ends or you stop it.
+
+What Kestrel does with the menus:
+- keys from the remote go to Kodi (see "Remote control" below);
+- shown whole (aspect `fit`, even when films use NLS), no bar detection, no
+  motion, no look-ahead (game mode), so the menus answer the remote at once;
+- the display keeps its current mode: after a 23.976 Hz film the menus stay at
+  23.976 Hz rather than switching to 60;
+- in HDR10 output, white in the menus sits at 203 nits (SDR reference white);
+- the room event `playback` is `menu` (not `playing`), and `input` is `kodi`,
+  so lights and masking can tell menus from films.
+
+### Set up
+
+1. Install sway and Kodi: `sudo apt install sway kodi`.
+2. Start Kodi for Kestrel (it runs as the `kestrel` user, with its own settings
+   in `/var/lib/kestrel/kodi/.kodi`, and installs the player file there on first
+   start):
+   ```sh
+   sudo systemctl enable --now kestrel-kodi
+   ls /run/kestrel-kodi        # a wayland-N socket appears
+   ```
+3. In the web UI, Input: **Source** `kodi`, **After a film** `kodi`, then Save.
+   (`input.kodi_display` is already `/run/kestrel-kodi`.) Or from the shell:
+   `kestreld -i kodi:/run/kestrel-kodi ...` for a quick try.
+4. Kodi settings worth changing (Settings → System):
+   - **Audio:** set the output device away from the HDMI device Kestrel uses
+     (`audio.device`), or Kodi and Kestrel will fight over it; turn GUI sounds
+     off.
+   - **Services → Control:** if you enable Kodi's web server, use port 8081
+     (Kestrel's web UI has 8080).
+
+### Remote control
+
+Kestrel reads the remote itself and passes the keys on: **while Kodi's menus
+are shown, every key goes to Kodi; during a film, keys go to Kestrel** (seek,
+pause, Back to stop, Menu for Kestrel's own menu). Kodi needs no set-up: it
+gets ordinary key presses through a virtual keyboard on its compositor.
+
+- **What works as a remote:** anything the kernel sees as an input device
+  with arrow keys and a select key: a USB IR receiver such as FLIRC (program
+  it as a keyboard: arrows, Enter, Backspace, C, I, Space, X), an MCE remote
+  with its USB receiver, a keyboard. Plugged-in devices are found within 2
+  seconds and grabbed, so the console does not also see the keys.
+- **Setting:** Input → Remote → **Remote control** (`input.remote`): `auto`
+  (with the direct display output), `on`, `off`. The `kestrel` user needs
+  group `input`; the package adds it (`sudo usermod -aG input kestrel` after a
+  source install, then restart kestreld).
+- **Keys Kodi gets:** remote-only keys become the keyboard keys Kodi's default
+  keymap knows: OK → Enter (select), Back/Exit → Backspace (back), Menu →
+  C (context menu), Info → I. Everything else goes as it is, so letters and
+  numbers work for searching and media keys for play/pause.
+- **Kestrel's keys during a film:** arrows seek ±10 s / ±60 s, OK or
+  Play/Pause pauses, Back/Esc or Stop stops (back to Kodi), Menu opens
+  Kestrel's menu, Info its information page, Fast forward / Rewind ±10 s.
+- **The web UI's remote** (phone) and `/api/key` follow the same rule: Kodi's
+  menus while they are shown, Kestrel during a film.
+- A key held when a film starts is released in Kodi, never left stuck.
+- A **CEC adapter** (Pulse-Eight USB) still talks to Kodi directly; its keys
+  reach Kodi only, not Kestrel during a film.
+
+### What to check on the box (first run)
+
+- `journalctl -u kestrel-kodi`: sway and Kodi start on the NVIDIA card (sway
+  needs `--unsupported-gpu`, which the service passes).
+- `journalctl -u kestreld | grep kodi`: `connected to /run/kestrel-kodi/wayland-1`
+  and `picture 1920x1080`.
+- The menus on the screen: sharp, right colours, and in HDR output a comfortable
+  brightness.
+- Cost: `kestrel-diag` / Debug → Load with the menus shown (GPU ms per refresh)
+  and `top` for sway and kestreld CPU. In this version every picture is read
+  back from the GPU by sway and uploaded again by Kestrel (8 MB at 1080p, 60
+  times a second); the next step removes that copy.
+- Play a film from Kodi and stop it: the menus come back without the display
+  switching modes (unless the film needed another rate).
+
+### How it works, and what comes next
+
+This version uses sway's screen-copy protocol (wlr-screencopy) through shared
+memory: simple, and works on any GPU. Ubuntu 24.04's cage (0.1.5) would be the
+lighter compositor, but it cannot size a headless output (it stays at 1280x720
+and crashes when changed), so sway is used.
+
+The second step replaces sway: Kestrel itself becomes a small Wayland server
+that Kodi connects to, takes Kodi's GPU buffers directly (no copy), tells Kodi
+when to draw (60 fps while the menus are shown, paused during a film) and
+passes the remote's keys on.
 
 ## While playing
 

@@ -25,6 +25,36 @@ The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
 luminance) is read per frame.
 
+## Choosing and naming inputs
+
+The Input page lists every capture input the box has: each DeckLink input
+(a multi-input card shows each one on its own) and each V4L2 capture device
+(decoders and other memory-to-memory devices are left out). Each line shows
+the driver's name, whether a signal is there and its format, a name field
+("Apple TV", "Game console") and a **Use** button that switches to it. Names
+are kept in `input.port_names`, keyed `decklink:N` or `v4l2:/dev/videoN`.
+The list is also at `GET /api/inputs`. For an input not in use, the signal is
+read from the card or device without capturing (DeckLink's status interface,
+V4L2's DV timings); where the driver can't tell, it says "signal not known".
+
+## No signal
+
+A capture input that sends nothing keeps the last picture for
+`input.signal_grace_s` seconds (default 2): a source switching between SDR
+and HDR or changing resolution usually drops the signal for a moment, and
+the picture should not flash black. After that the screen goes black, the
+status reports `source.signal = "none"` (the web UI's chain shows "No
+signal") and the log says so once. When frames come back, the picture
+returns at once and the log names the new format. While waiting, the engine
+keeps answering: another input can be chosen at any time, including at
+start-up with nothing connected.
+
+When the incoming format changes (resolution, frame rate, HDR), the status
+follows, and a new frame rate re-picks game mode and the display rate.
+
+For tests without a card: `kestreld -i testcapture:START-END` is the test
+pattern as a live input with no frames from START to END seconds.
+
 ## Source settings
 
 - **Match the frame rate:** turn on the player's frame-rate / dynamic-range

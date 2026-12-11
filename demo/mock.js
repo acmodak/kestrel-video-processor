@@ -328,6 +328,18 @@
     const parts = path.split("/").slice(2).map(decodeURIComponent); // "", "api", ...
     const head = parts[0];
     if (head === "status") return status();
+    if (head === "inputs") {
+      // A made-up box: one card with two inputs and an HDMI capture stick.
+      const names = (settings.input && settings.input.port_names) || {};
+      const ports = [
+        { id: "decklink:0", kind: "decklink", device: 0, hw_name: "DeckLink 8K Pro (1)", signal: "locked", format: "3840x2160 23.976" },
+        { id: "decklink:1", kind: "decklink", device: 1, hw_name: "DeckLink 8K Pro (2)", signal: "none", format: "" },
+        { id: "v4l2:/dev/video0", kind: "v4l2", device: "/dev/video0", hw_name: "USB3 HDMI capture", signal: "unknown", format: "" },
+      ].map((p) => ({ ...p, name: names[p.id] || "",
+        active: settings.input && ((settings.input.source === "decklink" && p.id === "decklink:" + settings.input.decklink_device) ||
+          (settings.input.source === "v4l2" && p.id === "v4l2:" + settings.input.v4l2_device)) }));
+      return { kinds: ["decklink", "v4l2"], ports };
+    }
     if (head === "logs" && parts[1] === "files") {
       const info = () => ({ config: logFiles, today_bytes: 184320, waiting: [], dir: "/var/lib/kestrel/logs",
         last_move: logFiles.folder ? { at: "2026-12-07 00:00", file: "kestrel-2026-12-06.log.gz", error: "" } : { at: "", file: "", error: "" } });

@@ -60,6 +60,7 @@ flowchart LR
     end
     dl["DeckLink callback<br/>FIFO 35"]
     v4l2["V4L2 capture thread<br/>FIFO 35"]
+    kodi["Kodi screen-copy thread<br/>FIFO 35"]
 
     main["Main thread<br/>ingest + present<br/>FIFO 40"]
     flow["Motion worker<br/>normal"]
@@ -68,6 +69,7 @@ flowchart LR
     vdec -- "frames (bounded queue)" --> main
     dl -- "frames (queue)" --> main
     v4l2 -- "frames (queue)" --> main
+    kodi -- "frames (queue)" --> main
     demux -. "subtitle events (renderer, locked)" .-> main
     adec -. "audio clock" .-> main
     adec -- "sound" --> avr["AVR"]
@@ -248,6 +250,35 @@ tone constants it does not otherwise use (libplacebo keys its cached curve on
 the constants). The other curves ignore `scene_target`, `knee` and
 `steepness`. Contrast recovery is off by default: it changes the graded
 contrast and is not repeatable on lavapipe (see `docs/debugging.md`).
+
+### Look controls
+
+Taste controls on the finished, display-referred picture (`look.*`,
+`src/analysis/look.cpp`). They run as one libplacebo colour hook at the
+`PRE_OUTPUT` stage: after tone and gamut mapping, before the calibration 3D LUT
+and dither, merged into the same shader (no extra pass). The hook is only
+handed to the renderer while a control is off zero, so with all at 0 the output
+is bit-identical to having no such controls (checked in `scripts/ci-smoke.sh`).
+
+Brightness is shaped on luminance, in PQ, on `t` = the share of the range from
+the display's black (`display.black_nits`) to its peak, and the colour is
+scaled with it, so hue is kept:
+
+- **Shadow detail** (`look.shadows`, −1..1): `t + s·a·t·(1 − t/mid)²` below
+  mid grey (a = 2 lifting, 0.9 deepening). Slope at black 1 + s·a, so +1
+  spreads the darkest steps three times apart; black and mid grey stay.
+- **Contrast** (`look.contrast`, −1..1): two power curves meeting at mid grey
+  with slope 2^contrast there; black, mid grey and white stay.
+- **Saturation** (`look.saturation`, −1..1): colour around the pixel's own
+  luminance × 0.5..1.5.
+- **Highlight desaturation** (`look.highlight_desat`, 0..1): colour fades
+  toward white from 80 % of the black..white range up to the peak.
+
+Mid grey is 18 % of diffuse white, diffuse white being the display peak or
+203 nits, whichever is lower. The curve graph in the UI includes the
+brightness controls. **Gamut compression** (`look.gamut_compress`, 0..1) is
+libplacebo's perceptual gamut-mapping strength; its default 0.8 is
+libplacebo's own, so the untouched pipeline is unchanged.
 
 ## Picture shape
 

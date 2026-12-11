@@ -21,6 +21,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve,
                                                 scene_low, scene_high, scene_window_frames, lookahead_frames, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness, knee, steepness,
                                                 scene_target, bright_area_limit, target_speed)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LookSettings, shadows, contrast, saturation, highlight_desat,
+                                                gamut_compress)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
                                                 nls_strength, nls_center, nls_squeeze, nls_crop, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
@@ -35,7 +37,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
-                                                capture_signal, loop, hwdec,
+                                                capture_signal, signal_grace_s, port_names, kodi_display, home, remote, loop, hwdec,
                                                 game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
@@ -197,7 +199,7 @@ static void from_json(const json &j, GeometrySettings &g)
 
 void to_json(json &j, const Settings &s)
 {
-    j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"aspect", s.aspect},
+    j = json{{"display", s.display},   {"tonemap", s.tonemap},         {"look", s.look},  {"aspect", s.aspect},
              {"geometry", s.geometry}, {"scaling", s.scaling},         {"interp", s.interp},
              {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
              {"subtitles", s.subtitles},       {"projector", s.projector},
@@ -211,6 +213,7 @@ void from_json(const json &j, Settings &s)
     Settings d;
     s.display = j.value("display", d.display);
     s.tonemap = j.value("tonemap", d.tonemap);
+    s.look = j.value("look", d.look);
     s.aspect = j.value("aspect", d.aspect);
     if (j.contains("geometry"))
         from_json(j.at("geometry"), s.geometry);
@@ -266,6 +269,12 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.target_speed", 0.05f, 4, [](Settings &s) { return &s.tonemap.target_speed; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
         {"tonemap.scene_memory_s", 0, 120, [](Settings &s) { return &s.tonemap.scene_memory_s; }},
+        {"look.shadows", -1, 1, [](Settings &s) { return &s.look.shadows; }},
+        {"look.contrast", -1, 1, [](Settings &s) { return &s.look.contrast; }},
+        {"look.saturation", -1, 1, [](Settings &s) { return &s.look.saturation; }},
+        {"look.highlight_desat", 0, 1, [](Settings &s) { return &s.look.highlight_desat; }},
+        {"look.gamut_compress", 0, 1, [](Settings &s) { return &s.look.gamut_compress; }},
+        {"input.signal_grace_s", 0.2f, 10, [](Settings &s) { return &s.input.signal_grace_s; }},
         {"aspect.screen_aspect", 1.0f, 3.0f, [](Settings &s) { return &s.aspect.screen_aspect; }},
         {"aspect.nls_strength", 0, 1, [](Settings &s) { return &s.aspect.nls_strength; }},
         {"aspect.nls_center", 0, 1, [](Settings &s) { return &s.aspect.nls_center; }},
@@ -346,7 +355,7 @@ const std::vector<Choice> &choices()
          [](Settings &s) { return &s.scaling.downscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"auto", "cpu", "tensorrt", "ncnn", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
-        {"input.source", {"testpattern", "file", "decklink", "v4l2", "idle", "patterns"}, [](Settings &s) { return &s.input.source; }},
+        {"input.source", {"testpattern", "file", "decklink", "v4l2", "kodi", "idle", "patterns", "testcapture"}, [](Settings &s) { return &s.input.source; }},
         {"input.hwdec", {"auto", "cuda", "vaapi", "vulkan", "v4l2request", "no"}, [](Settings &s) { return &s.input.hwdec; }},
         {"output.sink", {"display", "window", "y4m", "null", "null-paced"}, [](Settings &s) { return &s.output.sink; }},
         {"log_level", {"debug", "info", "warn", "error"}, [](Settings &s) { return &s.log_level; }},
@@ -360,6 +369,8 @@ const std::vector<Choice> &choices()
         {"input.pattern", setup_pattern_names(), [](Settings &s) { return &s.input.pattern; }},
         {"input.pattern_signal", {"sdr", "hdr10"}, [](Settings &s) { return &s.input.pattern_signal; }},
         {"input.capture_signal", {"auto", "sdr", "hdr10", "hlg"}, [](Settings &s) { return &s.input.capture_signal; }},
+        {"input.home", {"idle", "kodi"}, [](Settings &s) { return &s.input.home; }},
+        {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
     };
     return c;
 }
@@ -384,6 +395,24 @@ std::vector<std::string> Settings::sanitize()
         if (std::find(c.options.begin(), c.options.end(), *v) == c.options.end()) {
             *v = c.options.front();
             changed.emplace_back(c.path);
+        }
+    }
+    {
+        // Port names: only for capture input ids, short, not empty.
+        std::map<std::string, std::string> keep;
+        for (auto &[k, v] : input.port_names) {
+            if (keep.size() >= 32 || v.empty() || k.size() > 128 ||
+                (k.rfind("decklink:", 0) != 0 && k.rfind("v4l2:", 0) != 0))
+                continue;
+            std::string n = v.substr(0, 40);
+            for (char &ch : n)
+                if (static_cast<unsigned char>(ch) < 0x20)
+                    ch = ' ';
+            keep[k] = n;
+        }
+        if (keep != input.port_names) {
+            input.port_names = std::move(keep);
+            changed.emplace_back("input.port_names");
         }
     }
     for (auto &p : geometry.points)
@@ -508,17 +537,22 @@ json settings_schema()
         out[r.path] = {{"type", "float"}, {"min", r.min}, {"max", r.max}};
     for (auto &r : int_ranges())
         out[r.path] = {{"type", "int"}, {"min", r.min}, {"max", r.max}};
-    for (auto &c : choices())
-        out[c.path] = {{"type", "choice"}, {"options", c.options}};
+    for (auto &c : choices()) {
+        auto opts = c.options;
+        // testcapture is for tests (kestreld -i testcapture), not offered in the UI.
+        opts.erase(std::remove(opts.begin(), opts.end(), "testcapture"), opts.end());
+        out[c.path] = {{"type", "choice"}, {"options", opts}};
+    }
     for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
                           "geometry.enabled", "scaling.deband", "interp.enabled", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "input.v4l2_device", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
+    for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
                           "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})
         out[s] = {{"type", "string"}};
+    out["input.port_names"] = {{"type", "names"}, {"note", "capture input id -> name, max 40 characters"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
     out["geometry.grid_rows"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};

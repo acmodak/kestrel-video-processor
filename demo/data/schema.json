@@ -306,6 +306,13 @@
   ],
   "type": "choice"
  },
+ "input.home": {
+  "options": [
+   "idle",
+   "kodi"
+  ],
+  "type": "choice"
+ },
  "input.hwdec": {
   "options": [
    "auto",
@@ -316,6 +323,9 @@
    "no"
   ],
   "type": "choice"
+ },
+ "input.kodi_display": {
+  "type": "string"
  },
  "input.loop": {
   "type": "bool"
@@ -351,12 +361,30 @@
   ],
   "type": "choice"
  },
+ "input.port_names": {
+  "note": "capture input id -> name, max 40 characters",
+  "type": "names"
+ },
+ "input.remote": {
+  "options": [
+   "auto",
+   "on",
+   "off"
+  ],
+  "type": "choice"
+ },
+ "input.signal_grace_s": {
+  "max": 10.0,
+  "min": 0.20000000298023224,
+  "type": "float"
+ },
  "input.source": {
   "options": [
    "testpattern",
    "file",
    "decklink",
    "v4l2",
+   "kodi",
    "idle",
    "patterns"
   ],
@@ -448,6 +476,31 @@
    "error"
   ],
   "type": "choice"
+ },
+ "look.contrast": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
+ },
+ "look.gamut_compress": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "look.highlight_desat": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "look.saturation": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
+ },
+ "look.shadows": {
+  "max": 1.0,
+  "min": -1.0,
+  "type": "float"
  },
  "output.max_frames": {
   "max": 1073741824,

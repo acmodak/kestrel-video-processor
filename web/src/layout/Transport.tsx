@@ -8,7 +8,7 @@ import { useStore } from "../store";
 import { errMsg } from "../util";
 
 interface Playback {
-  state: "idle" | "playing" | "paused" | "ended";
+  state: "idle" | "menu" | "playing" | "paused" | "ended";
   position: number;
   duration: number;
   can_seek: boolean;

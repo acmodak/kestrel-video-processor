@@ -6,8 +6,8 @@ Events come from the engine's state (polled a few times a second):
     hdr       hdr | sdr                  the content (source), not the output signal
     aspect    narrow | medium | wide     the film's shape: below 1.9, 1.9 to 2.2,
                                          2.2 and wider (held 2 s before it counts)
-    playback  playing | paused | ended | idle
-    input     file | decklink | v4l2 | patterns | testpattern | idle
+    playback  playing | paused | ended | menu | idle   (menu: Kodi's menus shown)
+    input     file | decklink | v4l2 | kodi | patterns | testpattern | idle
     game      on | off                   game mode in effect
 
 Triggers send something to another device when an event takes a value:
@@ -38,8 +38,8 @@ alog = logs.get("automation")
 EVENTS = {
     "hdr": ["hdr", "sdr"],
     "aspect": ["narrow", "medium", "wide"],
-    "playback": ["playing", "paused", "ended", "idle"],
-    "input": ["file", "decklink", "v4l2", "patterns", "testpattern", "idle"],
+    "playback": ["playing", "paused", "ended", "menu", "idle"],
+    "input": ["file", "decklink", "v4l2", "kodi", "patterns", "testpattern", "idle"],
     "game": ["on", "off"],
 }
 ACTIONS = ("tcp", "udp", "http")

@@ -28,6 +28,7 @@
 #include "interp/cadence.hpp"
 #include "interp/clock_sync.hpp"
 #include "interp/flow.hpp"
+#include "io/remote_input.hpp"
 #include "io/sink.hpp"
 #include "io/source.hpp"
 
@@ -171,6 +172,7 @@ private:
     double phase_off_ = 0; // phase lock: seconds added to the clock for the cadence
     // What the output rate was last picked for: refresh_hz, interp on, target_hz.
     float rate_for_refresh_ = -1, rate_for_target_ = -1;
+    double rate_for_fps_ = -1;
     int rate_for_interp_ = -1;
 
     std::deque<std::unique_ptr<FrameRecord>> recs_;
@@ -242,6 +244,13 @@ private:
 
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
+    // Capture signal: when the last frame arrived (or the input opened), and
+    // whether the grace time (input.signal_grace_s) has run out since.
+    std::chrono::steady_clock::time_point last_arrival_{};
+    std::atomic<bool> signal_lost_{false};
+    bool no_signal_shown_ = false;
+    void flush_frames();             // drop every queued frame and motion job
+    bool wait_for_signal();          // capture start / loss: false = still nothing
     bool reopen_ = false;          // input settings changed: switch source
     double resume_at_ = -1;
     ProjectorClient projector_;    // lens memories
@@ -260,6 +269,13 @@ private:
     bool osd_shown_ = false;
     std::mutex keys_m_;
     std::vector<std::string> injected_keys_; // from the control socket
+    // The remote read from /dev/input (input.remote), and the keys pressed
+    // while Kodi's menus were shown: their release goes to Kodi too.
+    std::unique_ptr<RemoteInput> remote_;
+    std::map<int, int> kodi_down_; // key code read -> key code sent to Kodi
+    void update_remote();
+    bool keys_to_kodi() const;
+    void route_remote_key(const RemoteKey &k);
     void update_osd();
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
     void tap_final(const pl_frame &target);

@@ -62,6 +62,8 @@ public:
     void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);
 
 private:
+    static pl_hook_res look_hook(void *priv, const pl_hook_params *params);
+
     pl_frame inter_frame(const pl_frame &target_in) const;
     bool warp_to_target(const pl_frame &target_in, const Placement &p);
 
@@ -76,6 +78,10 @@ private:
     std::unique_ptr<WarpPass> warp_;
     pl_tex inter_ = nullptr, final_ = nullptr, patch_tex_ = nullptr;
     double last_post_ms_ = 0;
+    // Look controls as a colour hook after tone and gamut mapping; only handed
+    // to the renderer while a control is off zero (else bit-identical output).
+    pl_hook look_hook_{};
+    const pl_hook *look_hooks_[1] = {&look_hook_};
 };
 
 } // namespace kestrel

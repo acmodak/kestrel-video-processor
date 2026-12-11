@@ -102,12 +102,17 @@
   "capture_signal": "auto",
   "decklink_device": 0,
   "game_mode": "auto",
+  "home": "idle",
   "hwdec": "auto",
+  "kodi_display": "/run/kestrel-kodi",
   "loop": false,
   "path": "",
   "pattern": "black_clipping",
   "pattern_level": 50.0,
   "pattern_signal": "sdr",
+  "port_names": {},
+  "remote": "auto",
+  "signal_grace_s": 2.0,
   "source": "testpattern",
   "v4l2_device": "/dev/video0"
  },
@@ -129,6 +134,13 @@
  },
  "log_debug_hours": 24.0,
  "log_level": "info",
+ "look": {
+  "contrast": 0.0,
+  "gamut_compress": 0.800000011920929,
+  "highlight_desat": 0.0,
+  "saturation": 0.0,
+  "shadows": 0.0
+ },
  "output": {
   "display_index": 0,
   "max_frames": 0,

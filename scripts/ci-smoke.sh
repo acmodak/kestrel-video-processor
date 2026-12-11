@@ -7,7 +7,8 @@
 #   scripts/ci-smoke.sh build --update-refs  # rewrite tests/data/ref_*.png after an intended change
 #
 # Needs: ffmpeg (with libx265 not required: the clip is in tests/data), python3.
-# Optional: xvfb-run for the window test (skipped if missing).
+# Optional: xvfb-run for the window test, sway + swaybg (+ foot) for the Kodi
+# input and key tests (each skipped if missing).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -197,6 +198,36 @@ print("grey steps rise 0..100 %; black clipping bars <= 64 vanish, 72 shows")
 PYEOF
     then pass "set-up patterns"; else fail "set-up patterns"; fi
 fi
+
+say "Look controls"
+# All at zero must be bit-identical to not setting them; contrast and shadow
+# detail keep black and white; saturation scales colour around grey.
+ZERO='"look":{"shadows":0,"contrast":0,"saturation":0,"highlight_desat":0,"gamut_compress":0.8}'
+if run look_zero -i patterns:grey_steps -o "y4m:$WORK/look_zero.y4m" -n 2 -s "{$PB,$ZERO}" >/dev/null &&
+   run look_con -i patterns:grey_steps -o "y4m:$WORK/look_con.y4m" -n 2 -s "{$PB,\"look\":{\"contrast\":0.5}}" >/dev/null &&
+   run look_sh -i patterns:grey_steps -o "y4m:$WORK/look_sh.y4m" -n 2 -s "{$PB,\"look\":{\"shadows\":0.5}}" >/dev/null &&
+   run look_bars -i patterns:colour_bars -o "y4m:$WORK/look_bars.y4m" -n 2 -s "{$PB}" >/dev/null &&
+   run look_sat -i patterns:colour_bars -o "y4m:$WORK/look_sat.y4m" -n 2 -s "{$PB,\"look\":{\"saturation\":-1}}" >/dev/null; then
+    if cmp -s "$WORK/steps.y4m" "$WORK/look_zero.y4m" && python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+col = lambda f, i: f.rgb(int(640 * (i + 0.5) / 21), 100)[1]
+d, c, s = (Frame(sys.argv[1] + n) for n in ("/steps.y4m", "/look_con.y4m", "/look_sh.y4m"))
+for f in (c, s):
+    v = [col(f, i) for i in range(21)]
+    assert all(b > a for a, b in zip(v, v[1:])), ("steps must keep rising", v)
+    assert abs(v[0] - col(d, 0)) < 0.003 and abs(v[-1] - col(d, 20)) < 0.003, ("black/white moved", v)
+assert col(c, 2) < col(d, 2) - 0.02 and col(c, 18) > col(d, 18) + 0.02, "contrast: darks down, brights up"
+assert col(s, 2) > col(d, 2) + 0.02 and abs(col(s, 18) - col(d, 18)) < 0.003, "shadow detail lifts darks only"
+b, g = Frame(sys.argv[1] + "/look_bars.y4m"), Frame(sys.argv[1] + "/look_sat.y4m")
+spread = lambda p: max(p) - min(p)
+x = int(640 * 6.5 / 8)  # red bar
+assert spread(g.rgb(x, 100)) < 0.7 * spread(b.rgb(x, 100)), ("saturation -1 must reduce colour", b.rgb(x, 100), g.rgb(x, 100))
+print("zero = bit-identical; contrast / shadow detail keep black and white; saturation reduces colour")
+PYEOF
+    then pass "look controls"; else fail "look controls"; fi
+fi
+
 # Red moved 2 px right at the centre zone point only: the centre line splits
 # there, and the edge of the screen (another zone point) stays converged.
 CONV='"geometry":{"enabled":true,"conv_cols":3,"conv_rows":3,"conv":[[[0,0,0,0],[0,0,0,0],[0,0,0,0]],[[0,0,0,0],[2,0,0,0],[0,0,0,0]],[[0,0,0,0],[0,0,0,0],[0,0,0,0]]]}'
@@ -410,6 +441,50 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "Capture signal loss (simulated live input)"
+# A live input with no frames from 1.5 to 4.5 s: black and "no signal" after
+# the grace time, then the picture again. And an input with no signal at all
+# must not block the engine: another input can be chosen while it waits.
+SMALL='"display":{"width":320,"height":180},"input":{"signal_grace_s":1}'
+if timeout 60 "$K" -c /dev/null --socket '' -i testcapture:1.5-4.5 -o null-paced -n 150 -s "{$SMALL}" \
+        >"$WORK/gap.log" 2>&1 &&
+   grep -q "no signal for" "$WORK/gap.log" && grep -q "signal back" "$WORK/gap.log"; then
+    pass "signal lost, black screen, signal back"
+else
+    fail "capture gap"; grep -v "parse error" "$WORK/gap.log" | tail -8
+fi
+GSOCK="$WORK/g.sock"
+"$K" -c /dev/null --socket "$GSOCK" -i testcapture:0-1000 -o null-paced -s "{$SMALL}" >"$WORK/nosig.log" 2>&1 &
+GPID=$!
+for _ in $(seq 50); do [[ -S "$GSOCK" ]] && break; sleep 0.1; done
+if timeout 30 python3 - "$GSOCK" <<'PYEOF'
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+    f = s.makefile("rw"); f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+for _ in range(60):
+    st = ask({"cmd": "status"})["status"]
+    if st["source"]["signal"] == "none":
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError(("no-signal not reported", st["source"]))
+assert ask({"cmd": "inputs"})["ok"]
+ask({"cmd": "set_settings", "patch": {"input": {"source": "testpattern"}}})
+for _ in range(100):
+    st = ask({"cmd": "status"})["status"]
+    if st["source"]["description"] == "test pattern" and st["counters"]["presented"] > 0:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError(("engine stuck on the input without signal", st["source"], st["counters"]))
+print("no signal reported; switched to another input while waiting")
+PYEOF
+then pass "no-signal input does not block the engine"; else fail "no-signal input"; grep -v "parse error" "$WORK/nosig.log" | tail -5; fi
+kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 say "Control socket"
 SOCK="$WORK/k.sock"
 "$K" -c /dev/null --socket "$SOCK" -i "file:$CLIP" -o null-paced -s "{$LOOP}" >"$WORK/sock.log" 2>&1 &
@@ -517,6 +592,87 @@ if command -v xvfb-run >/dev/null; then
     fi
 else
     echo "skipped (no xvfb-run)"
+fi
+
+# ---------------------------------------------------------------------------
+say "Kodi input: a headless sway's output through the chain"
+# Kodi itself is not needed: sway paints a solid colour, which must come out of
+# Kestrel as the same colour as a BT.709 video of that colour (Kodi's menus are
+# treated as video), and the run must not drop frames.
+if command -v sway >/dev/null && command -v swaybg >/dev/null && grep -q 'kodi' <("$K" --help 2>&1); then
+    SWAY_RT="$WORK/sway-run"; install -d -m 700 "$SWAY_RT"
+    printf 'output HEADLESS-1 mode 640x360@60Hz\noutput * bg #203050 solid_color\nxwayland disable\n' >"$WORK/sway.conf"
+    XDG_RUNTIME_DIR="$SWAY_RT" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+        sway --unsupported-gpu -c "$WORK/sway.conf" >"$WORK/sway.log" 2>&1 &
+    SWAY_PID=$!
+    for _ in $(seq 50); do ls "$SWAY_RT"/wayland-* >/dev/null 2>&1 && break; sleep 0.1; done
+    sleep 1 # swaybg draws the colour
+    ffmpeg -loglevel error -y -f lavfi -i color=c=0x203050:s=640x360:r=60 -t 0.1 -c:v ffv1 -pix_fmt bgr0 \
+        -color_primaries bt709 -color_trc bt709 -colorspace rgb "$WORK/kodi_ref.mkv"
+    KBASE='"display":{"width":640,"height":360,"output":"sdr_bt709","gamma":"bt1886"},"calibration":{"enabled":false}'
+    if run kodi -i "kodi:$SWAY_RT" -o "y4m:$WORK/kodi.y4m" -n 6 -s "{$KBASE}" &&
+       run kodi_ref -i "file:$WORK/kodi_ref.mkv" -o "y4m:$WORK/kodi_ref.y4m" -n 3 -s "{$KBASE}"; then
+        grep -q 'connected to' "$WORK/kodi.log" || fail "kodi: never connected to sway"
+        if python3 - "$WORK/kodi.y4m" "$WORK/kodi_ref.y4m" <<'PY'
+import sys
+def centre_rgb(path):
+    with open(path, "rb") as f:
+        hdr = f.readline().split()
+        w, h = int(hdr[1][1:]), int(hdr[2][1:])
+        n, last = w * h * 2, None
+        while f.readline():
+            last = f.read(n * 3)
+    i = (h // 2 * w + w // 2) * 2
+    y, cb, cr = ((int.from_bytes(last[p * n + i:p * n + i + 2], "little") - o) / s
+                 for p, o, s in ((0, 64, 876), (1, 512, 896), (2, 512, 896)))
+    kr, kb = 0.2126, 0.0722
+    r, b = y + 2 * (1 - kr) * cr, y + 2 * (1 - kb) * cb
+    g = (y - kr * r - kb * b) / (1 - kr - kb)
+    return [round(v * 255, 1) for v in (r, g, b)]
+k, ref = centre_rgb(sys.argv[1]), centre_rgb(sys.argv[2])
+print("kodi", k, "reference", ref)
+sys.exit(0 if all(abs(a - b) <= 4 for a, b in zip(k, ref)) else 1)
+PY
+        then pass "Kodi input matches the same colour played as video"; else fail "kodi: colour differs from the video reference"; fi
+        [[ "$(counter kodi presented)" == 6 ]] && pass "kodi: 6 presented" || fail "kodi: counters wrong"
+    fi
+    kill "$SWAY_PID" 2>/dev/null; wait "$SWAY_PID" 2>/dev/null || true
+
+    # Remote keys reach the app: a terminal in place of Kodi records the first
+    # two characters it is typed; Kestrel's "menu" and "info" keys must arrive
+    # as C and I (Kodi's context-menu and info keys).
+    if command -v foot >/dev/null; then
+        KEYS_RT="$WORK/keys-run"; install -d -m 700 "$KEYS_RT"
+        printf 'output HEADLESS-1 mode 320x180@60Hz\nxwayland disable\nexec foot bash -c "IFS= read -rn2 k; printf %%s \\"\\$k\\" > %s/keys.txt; sleep 60"\n' \
+            "$WORK" >"$WORK/sway-keys.conf"
+        XDG_RUNTIME_DIR="$KEYS_RT" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
+            sway --unsupported-gpu -c "$WORK/sway-keys.conf" >"$WORK/sway-keys.log" 2>&1 &
+        SWAY_PID=$!
+        for _ in $(seq 50); do ls "$KEYS_RT"/wayland-* >/dev/null 2>&1 && break; sleep 0.1; done
+        sleep 2 # foot starts and takes the focus
+        KSOCK="$WORK/keys.sock"
+        "$K" -c /dev/null --socket "$KSOCK" -i "kodi:$KEYS_RT" -o null-paced -s '{"display":{"width":320,"height":180}}' \
+            >"$WORK/keys.log" 2>&1 &
+        KPID=$!
+        for _ in $(seq 100); do [[ -S "$KSOCK" ]] && break; sleep 0.1; done
+        sleep 1
+        python3 - "$KSOCK" <<'PY'
+import sys, time
+import json, socket
+for k in ("menu", "info"):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+    s.sendall((json.dumps({"cmd": "key", "name": k}) + "\n").encode()); s.recv(4096); s.close()
+    time.sleep(0.5)
+PY
+        sleep 1
+        got="$(cat "$WORK/keys.txt" 2>/dev/null || true)"
+        [[ "$got" == ci ]] && pass "remote keys reach the app (menu, info -> C, I)" || fail "kodi keys: got '$got', expected 'ci'"
+        kill "$KPID" "$SWAY_PID" 2>/dev/null; wait "$KPID" "$SWAY_PID" 2>/dev/null || true
+    else
+        echo "foot not installed: key check skipped"
+    fi
+else
+    echo "sway / swaybg not installed, or kestreld built without Wayland: skipped"
 fi
 
 # ---------------------------------------------------------------------------

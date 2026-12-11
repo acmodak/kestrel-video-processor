@@ -16,8 +16,8 @@ from kestrel_ui.play import ResumeStore, play  # noqa: E402
 class SimEngine:
     """Plays a 'film' of `duration` seconds, `speed` times faster than real time."""
 
-    def __init__(self, duration=600.0, speed=200.0):
-        self.duration, self.speed = duration, speed
+    def __init__(self, duration=600.0, speed=200.0, home=None):
+        self.duration, self.speed, self.home = duration, speed, home
         self.path, self.state, self.pos = "", "idle", 0.0
         self.calls = []
         self.lock = threading.Lock()
@@ -39,12 +39,16 @@ class SimEngine:
                 inp = a["patch"]["input"]
                 if inp["source"] == "file":
                     self.path, self.state, self.pos = inp["path"], "playing", 0.0
+                elif inp["source"] == "kodi":
+                    self.path, self.state = "", "menu"
                 else:
                     self.path, self.state = "", "idle"
                 return {"ok": True}
             if cmd == "seek":
                 self.pos = a["to"]
                 return {"ok": True}
+            if cmd == "get_settings" and self.home is not None:
+                return {"ok": True, "settings": {"input": {"home": self.home}}}
             if cmd == "status":
                 return {"ok": True, "status": {"playback": {
                     "state": self.state, "path": self.path, "position": self.pos, "duration": self.duration}}}
@@ -67,6 +71,22 @@ class PlayTest(unittest.TestCase):
         self.assertIsNone(self.store.get(self.film))
         self.assertFalse(any(c == "seek" for c, _ in e.calls))
         self.assertEqual(e.calls[-1][1]["patch"]["input"]["source"], "idle")  # Kodi gets the screen back
+
+    def test_returns_to_kodi_when_kodi_is_home(self):
+        e = SimEngine(duration=60, speed=600, home="kodi")
+        self.assertEqual(play(e, self.film, self.store, poll=0.01, out=open(os.devnull, "w")), "ended")
+        self.assertEqual(e.calls[-1][1]["patch"]["input"]["source"], "kodi")  # Kodi's menus through Kestrel
+
+    def test_stop_key_back_to_kodi_ends_play(self):
+        e = SimEngine(duration=7200, speed=600, home="kodi")
+
+        def stop_later():
+            time.sleep(0.3)
+            e.call("set_settings", patch={"input": {"source": "kodi"}})  # engine's stop key with home = kodi
+
+        threading.Thread(target=stop_later).start()
+        self.assertEqual(play(e, self.film, self.store, poll=0.01, out=open(os.devnull, "w")), "stopped")
+        self.assertIsNotNone(self.store.get(self.film))
 
     def test_stop_saves_position_and_resumes_next_time(self):
         e = SimEngine(duration=7200, speed=600)

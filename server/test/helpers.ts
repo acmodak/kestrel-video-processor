@@ -68,6 +68,9 @@ export class FakeEngine {
         return { ok: true, settings: this.settings, unsaved: JSON.stringify(this.settings) !== JSON.stringify(this.saved) };
       case "get_saved":
         return { ok: true, settings: this.saved };
+      case "inputs":
+        return { ok: true, inputs: { kinds: ["v4l2"], ports: [{ id: "v4l2:/dev/video0", kind: "v4l2", device: "/dev/video0",
+          hw_name: "rk_hdmirx", name: "Apple TV", signal: "locked", format: "3840x2160 23.976", active: true }] } };
       case "schema":
         return { ok: true, schema: { tonemap: { brightness: { min: -1, max: 1 } } } };
       case "revert":

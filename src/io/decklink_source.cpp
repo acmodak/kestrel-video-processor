@@ -22,6 +22,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -309,6 +311,63 @@ private:
 };
 
 } // namespace
+
+std::vector<CapturePort> list_decklink_ports()
+{
+    std::vector<CapturePort> out;
+    IDeckLinkIterator *it = CreateDeckLinkIteratorInstance();
+    if (!it)
+        return out; // driver not installed
+    IDeckLink *d = nullptr;
+    for (int i = 0; it->Next(&d) == S_OK; i++) {
+        CapturePort p;
+        p.id = "decklink:" + std::to_string(i);
+        p.kind = "decklink";
+        p.device = std::to_string(i);
+        // Each sub-device of a multi-port card is listed on its own, with its own name.
+#if defined(__linux__)
+        const char *name = nullptr;
+        if (d->GetDisplayName(&name) == S_OK && name) {
+            p.hw_name = name;
+            free(const_cast<char *>(name));
+        }
+#endif
+        IDeckLinkInput *in = nullptr;
+        const bool has_input = d->QueryInterface(IID_IDeckLinkInput, (void **)&in) == S_OK;
+        if (in)
+            in->Release();
+        IDeckLinkStatus *st = nullptr;
+        if (has_input && d->QueryInterface(IID_IDeckLinkStatus, (void **)&st) == S_OK) {
+            bool locked = false;
+            if (st->GetFlag(bmdDeckLinkStatusVideoInputSignalLocked, &locked) == S_OK)
+                p.signal = locked ? 1 : 0;
+            int64_t mode = 0;
+            if (locked && st->GetInt(bmdDeckLinkStatusDetectedVideoInputMode, &mode) == S_OK) {
+                IDeckLinkInput *in2 = nullptr;
+                IDeckLinkDisplayMode *dm = nullptr;
+                if (d->QueryInterface(IID_IDeckLinkInput, (void **)&in2) == S_OK &&
+                    in2->GetDisplayMode(BMDDisplayMode(mode), &dm) == S_OK && dm) {
+                    BMDTimeValue dur = 0;
+                    BMDTimeScale scale = 0;
+                    dm->GetFrameRate(&dur, &scale);
+                    char f[64];
+                    std::snprintf(f, sizeof f, "%ldx%ld %.3f", long(dm->GetWidth()), long(dm->GetHeight()),
+                                  dur > 0 ? double(scale) / double(dur) : 0.0);
+                    p.format = f;
+                    dm->Release();
+                }
+                if (in2)
+                    in2->Release();
+            }
+            st->Release();
+        }
+        d->Release();
+        if (has_input)
+            out.push_back(p);
+    }
+    it->Release();
+    return out;
+}
 
 std::unique_ptr<VideoSource> make_decklink_source(int index)
 {

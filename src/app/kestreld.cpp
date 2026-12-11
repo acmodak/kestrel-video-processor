@@ -75,7 +75,8 @@ static void usage()
                  "usage: kestreld [options]\n"
                  "  -c, --config FILE      settings (JSON); default /etc/kestrel/kestrel.json\n"
                  "  -i, --input SPEC       testpattern | patterns:NAME | file:PATH | decklink[:N]\n"
-                 "                         | v4l2[:/dev/videoN]\n"
+                 "                         | v4l2[:/dev/videoN] | kodi[:SOCKET]\n"
+                 "                         | testcapture[:START-END] (test: live, no frames START..END s)\n"
                  "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"
@@ -166,6 +167,10 @@ int main(int argc, char **argv)
     // Command-line overrides.
     if (!input.empty()) {
         if (input == "testpattern") s.input.source = "testpattern";
+        else if (input.rfind("testcapture", 0) == 0) { // testcapture[:START-END]: a live input with a signal gap
+            s.input.source = "testcapture";
+            s.input.path = input.size() > 12 ? input.substr(12) : std::string();
+        }
         else if (input.rfind("patterns:", 0) == 0) { s.input.source = "patterns"; s.input.pattern = input.substr(9); }
         else if (input.rfind("file:", 0) == 0) { s.input.source = "file"; s.input.path = input.substr(5); }
         else if (input.rfind("decklink", 0) == 0) {
@@ -174,6 +179,9 @@ int main(int argc, char **argv)
         } else if (input.rfind("v4l2", 0) == 0) {
             s.input.source = "v4l2";
             if (input.size() > 5) s.input.v4l2_device = input.substr(5);
+        } else if (input.rfind("kodi", 0) == 0) {
+            s.input.source = "kodi";
+            if (input.size() > 5) s.input.kodi_display = input.substr(5);
         } else { std::fprintf(stderr, "bad --input\n"); return 1; }
     }
     if (!output.empty()) {

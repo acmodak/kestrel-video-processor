@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,18 @@ struct ToneMapSettings {
     float bright_area_limit = 1.5f;    // a flat bright area (sky) counts at most this x the average (0 off)
     float target_speed = 0.5f;         // stops per second the target may move within a scene
     float brightness = 0.0f;           // exposure offset in stops applied to the target peak
+};
+
+// Taste controls on the display-referred picture (analysis/look.hpp).
+// Every one at 0 is an exact no-op.
+struct LookSettings {
+    float shadows = 0.0f;          // -1..1: shadow detail; + spreads dark steps apart, black stays black
+    float contrast = 0.0f;         // -1..1: around mid grey; black, mid grey and white stay put
+    float saturation = 0.0f;       // -1..1: colour x0.5 .. x1.5, hue kept
+    float highlight_desat = 0.0f;  // 0..1: the brightest highlights fade toward white
+    float gamut_compress = 0.8f;   // 0..1: how strongly colours outside the display's gamut are pulled in
+                                   // (libplacebo perceptual strength; 0.8 is its default)
+    bool any_adjust() const { return shadows != 0 || contrast != 0 || saturation != 0 || highlight_desat != 0; }
 };
 
 struct AspectSettings {
@@ -144,13 +157,30 @@ struct CalibrationSettings {
 };
 
 struct InputSettings {
-    std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | patterns
+    std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | kodi | patterns
     std::string path;                    // file to play
     int decklink_device = 0;
     std::string v4l2_device = "/dev/video0"; // V4L2 capture device (e.g. the RK3588 HDMI input)
     // What a capture input carries: auto = what the device reports; sdr,
     // hdr10, hlg override it (for receivers that do not report HDR).
     std::string capture_signal = "auto";
+    // A capture input with no frames for this long shows black and reports
+    // "no signal"; shorter gaps (a source switching between SDR and HDR, a
+    // resolution change) keep the last picture.
+    float signal_grace_s = 2.0f;
+    // The user's names for capture inputs, keyed by CapturePort::id
+    // ("decklink:0", "v4l2:/dev/video0"), e.g. "Apple TV".
+    std::map<std::string, std::string> port_names;
+    // Kodi input: the Wayland socket of the headless compositor Kodi runs in,
+    // or its runtime directory (packaging/kestrel-kodi.service).
+    std::string kodi_display = "/run/kestrel-kodi";
+    // What the screen goes back to when a film stops (remote's Stop, the end of
+    // kestrel-play): idle (black) or kodi (Kodi's menus).
+    std::string home = "idle";
+    // The remote control read straight from /dev/input (USB IR receivers,
+    // MCE remotes, keyboards): auto = with the direct display output (no
+    // desktop to deliver keys), on, off.
+    std::string remote = "auto";
     bool loop = false;
     std::string hwdec = "auto";          // auto | cuda | vaapi | vulkan | v4l2request | no
     // Low latency for games: no look-ahead, no interpolation, shortest queue.
@@ -219,6 +249,7 @@ struct ServerSettings {
 struct Settings {
     DisplaySettings display;
     ToneMapSettings tonemap;
+    LookSettings look;
     AspectSettings aspect;
     GeometrySettings geometry;
     ScalingSettings scaling;

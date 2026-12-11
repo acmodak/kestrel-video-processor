@@ -164,4 +164,64 @@ std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, i
     return std::make_unique<TestPattern>(w, h, fps, frames);
 }
 
+namespace {
+
+// The test pattern as a live capture input: frames arrive in real time, and
+// none arrive between gap_start and gap_end seconds after opening (a cable
+// pulled, a source switching modes). For testing the engine's capture paths
+// without a card.
+class TestCapture final : public VideoSource {
+public:
+    TestCapture(double gap_start, double gap_end)
+        : pat_(480, 270, 24000.0 / 1001.0, 0), gap0_(gap_start), gap1_(gap_end) {}
+    bool open() override
+    {
+        t0_ = std::chrono::steady_clock::now();
+        return true;
+    }
+    SourceInfo info() const override
+    {
+        SourceInfo i = pat_.info();
+        i.live = true;
+        i.description = "test capture";
+        return i;
+    }
+    std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
+    {
+        *eof = false;
+        namespace ch = std::chrono;
+        const double fps = 24000.0 / 1001.0;
+        const auto limit = ch::steady_clock::now() + ch::milliseconds(timeout_ms);
+        for (;;) {
+            const double due = n_ / fps;
+            const auto due_at = t0_ + ch::duration_cast<ch::steady_clock::duration>(ch::duration<double>(due));
+            if (due_at > limit) {
+                std::this_thread::sleep_until(limit);
+                return nullptr;
+            }
+            std::this_thread::sleep_until(due_at);
+            n_++;
+            if (due >= gap0_ && due < gap1_)
+                continue; // no signal: this frame never arrives
+            bool e = false;
+            auto f = pat_.read(0, &e);
+            f->pts = due;
+            return f;
+        }
+    }
+
+private:
+    TestPattern pat_;
+    double gap0_, gap1_;
+    std::chrono::steady_clock::time_point t0_;
+    int64_t n_ = 0;
+};
+
+} // namespace
+
+std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end)
+{
+    return std::make_unique<TestCapture>(gap_start, gap_end);
+}
+
 } // namespace kestrel

@@ -102,3 +102,25 @@ TEST(settings_pattern_choices)
     Settings b = merge_settings(s, {{"input", {{"pattern", "nonsense"}}}});
     CHECK(b.input.pattern == "black_clipping");
 }
+
+TEST(settings_capture_port_names)
+{
+    nlohmann::json patch = {{"input", {{"port_names", {{"decklink:0", "Apple TV"},
+                                                       {"v4l2:/dev/video0", std::string(60, 'x')},
+                                                       {"bogus", "kept?"},
+                                                       {"decklink:1", ""}}},
+                                       {"signal_grace_s", 50}}}};
+    Settings s = merge_settings(Settings{}, patch);
+    CHECK(s.input.port_names.size() == 2);
+    CHECK(s.input.port_names["decklink:0"] == "Apple TV");
+    CHECK(s.input.port_names["v4l2:/dev/video0"].size() == 40);
+    CHECK(s.input.signal_grace_s == 10.0f);
+    // A null in a patch removes a name (JSON merge patch).
+    Settings t = merge_settings(s, {{"input", {{"port_names", {{"decklink:0", nullptr}}}}}});
+    CHECK(t.input.port_names.count("decklink:0") == 0);
+    CHECK(t.input.port_names.size() == 1);
+    // testcapture is accepted (kestreld -i testcapture) but not offered in the UI.
+    Settings u = merge_settings(Settings{}, {{"input", {{"source", "testcapture"}}}});
+    CHECK(u.input.source == "testcapture");
+    CHECK(settings_schema()["input.source"]["options"].dump().find("testcapture") == std::string::npos);
+}

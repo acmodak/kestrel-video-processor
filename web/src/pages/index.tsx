@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Calibration } from "./Calibration";
 import { Debug } from "./Debug";
 import { GroupsPage, Remote } from "./Generic";
+import { CaptureInputs } from "./Inputs";
 import { Logs } from "./Logs";
 import { Geometry } from "./Geometry";
 import { Patterns } from "./Patterns";
@@ -24,6 +25,7 @@ export const PAGES: Page[] = [
   { id: "tone", title: "Tone mapping", section: "Picture", render: () => (
     <GroupsPage groups={[
       ["Curve", ["tonemap.enabled", "tonemap.curve", "tonemap.brightness", "tonemap.scene_target", "tonemap.knee", "tonemap.steepness", "tonemap.contrast_recovery", "tonemap.knee_offset"]],
+      ["Look", ["look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress"]],
       ["Measuring", ["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits", "tonemap.bright_area_limit"]],
       ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.target_speed", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]],
     ]} />) },
@@ -51,10 +53,13 @@ export const PAGES: Page[] = [
   { id: "room", title: "Room", section: "Screen and room", render: () => <Room /> },
   { id: "input", title: "Input", section: "Sources", render: () => (
     <GroupsPage groups={[
-      ["Source", ["input.source", "input.path", "input.loop", "input.hwdec"]],
-      ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal"]],
+      ["Source", ["input.source", "input.path", "input.loop", "input.hwdec", "input.home"]],
+      ["Kodi", ["input.kodi_display"]],
+      ["Remote", ["input.remote"]],
+      ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal", "input.signal_grace_s"]],
       ["Latency", ["input.game_mode"]],
     ]}>
+      <CaptureInputs />
       <Remote />
     </GroupsPage>) },
   { id: "audio", title: "Audio", section: "Sources", render: () => (
