@@ -88,6 +88,12 @@ bool GpuContext::create_device(VkSurfaceKHR surface, bool allow_software, const 
     flow_linear_ = fmt_flow_ != nullptr;
     if (!fmt_flow_)
         fmt_flow_ = pl_find_fmt(gpu(), PL_FMT_FLOAT, 2, 32, 32, PL_FMT_CAP_SAMPLEABLE);
+    // The occlusion mask is one value per pixel: half the bytes of a motion
+    // texture. Filtered like the motion when it can be.
+    fmt_mask_ = pl_find_fmt(gpu(), PL_FMT_FLOAT, 1, 32, 32,
+                            pl_fmt_caps(PL_FMT_CAP_SAMPLEABLE | (flow_linear_ ? PL_FMT_CAP_LINEAR : 0)));
+    if (!fmt_mask_)
+        fmt_mask_ = fmt_flow_;
     if (!fmt_working_ || !fmt_readback_ || !fmt_flow_) {
         KLOGE("gpu", "required texture formats are missing (rgba16f storable, rgba32f, rg32f)");
         return false;

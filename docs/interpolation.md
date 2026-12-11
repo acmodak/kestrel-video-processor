@@ -97,6 +97,16 @@ the `fallback` reason when a frame was not made (`scene-cut`, `flow-late`,
 `cut_ignored` on refreshes made across a brightness cut that was only light.
 The status counters include `flow_failed` and `cuts_ignored`.
 
+Each pair's motion goes to the GPU ahead of time, one texture per refresh
+while the previous refresh is on screen, for the pair on screen and up to three
+after it. Only what the synthesis reads is sent: with RIFE's occlusion mask, the
+two midpoint motion fields and the one-channel mask (about 10 MB a pair at
+960x540, half of what all five textures took); otherwise the forward and
+backward motion. `timings_ms.upload` is the upload time per refresh, and the
+`uploads_late` counter counts refreshes that had to upload a pair on the spot
+because it wasn't ready ahead (sending a whole pair at once used to push a
+refresh past its slot about once a second at 960x540).
+
 ## Try it offline first
 
 `tools/interp_prototype.py` runs RIFE on your own clips and compares:

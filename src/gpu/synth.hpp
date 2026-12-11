@@ -15,6 +15,11 @@ struct GpuFlow {
     pl_tex mid0 = nullptr, mid1 = nullptr, mask = nullptr;
     bool has_mid = false;
     int width = 0, height = 0;
+    // Upload progress (upload_flow): which set is wanted, how many of its
+    // textures are on the GPU, and whether all of them are.
+    bool mid_set = false;
+    int parts_done = 0;
+    bool complete = false;
     void destroy(pl_gpu gpu)
     {
         pl_tex_destroy(gpu, &fwd);
@@ -23,10 +28,19 @@ struct GpuFlow {
         pl_tex_destroy(gpu, &mid1);
         pl_tex_destroy(gpu, &mask);
         has_mid = false;
+        parts_done = 0;
+        complete = false;
     }
 };
 
-bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out);
+// Puts a pair's motion on the GPU, only what the synthesis will read: with
+// `want_mid` and a field that has them, the midpoint motion and occlusion mask
+// (mid0, mid1, mask; fwd and bwd are not needed); otherwise fwd and bwd. At
+// most `max_parts` textures per call (0: all that are left), so the work can be
+// spread over several refreshes; `uploaded` gets how many this call sent.
+// Asking for the other set starts over. Returns true once complete.
+bool upload_flow(GpuContext &ctx, const FlowField &f, GpuFlow &out, bool want_mid, int max_parts = 0,
+                 int *uploaded = nullptr);
 
 struct SynthParams {
     float t = 0.5f;
