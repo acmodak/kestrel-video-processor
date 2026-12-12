@@ -58,14 +58,27 @@ float adapt_factor(float widths_per_s, float adapt_seconds);
 // the largest factor, each reduced by its distance: 1 - d / (radius + 1).
 float ramp_factor(const std::vector<float> &f, int radius);
 
-// How far one pair's motion can be trusted, from the share of the picture
-// whose motion fails the forward/backward check: 1 up to `fail` - 0.15, 0 at
-// `fail` and above, smooth in between. `fail` >= 1 (off): always 1.
-float trust_factor(float inconsistent, float fail);
+// Whether pairs are shown as film (real frames) or smooth, decided for a shot
+// as a whole rather than pair by pair. Where RIFE can't follow the motion (a
+// car whipping past the camera) its made frames break up; fading strength per
+// pair there gave uneven motion (frames held and skipped at random) on top of
+// the broken frames. So a shot turns to film as soon as one pair's
+// inconsistency (share of the picture failing the forward/backward check)
+// comes within `on_margin` of `fail`, and stays film until the next cut, or
+// until `release_pairs` pairs in a row (2 s at 24 fps) are back `off_margin`
+// under it. Feed every pair once, in order.
+struct ShotLatch {
+    static constexpr float on_margin = 0.05f, off_margin = 0.15f;
+    static constexpr int release_pairs = 48;
+    bool film = false;
+    int good = 0; // pairs in a row clearly below the limit while film
+    // `cut`: this pair starts a new shot. `fail` >= 1: off. Returns `film`.
+    bool feed(bool cut, float inconsistent, float fail);
+    void reset() { film = false, good = 0; }
+};
 
-// Spread distrust to neighbouring pairs, so a run of half-failed pairs (a car
-// whipping past) is shown as real frames throughout instead of flicking between
-// made and real ones, and an isolated bad pair fades out and back in. `f` holds
+// Spread distrust to neighbouring pairs, so smoothing eases out over a few
+// pairs before a shot turns to film and back in after (ShotLatch gives 0/1). `f` holds
 // 2 * radius + 1 trust factors, the current pair in the middle; a negative
 // entry is unknown and ignored. Returns the smallest 1 - (1 - f) * (1 - d / (radius + 1)).
 float distrust_ramp(const std::vector<float> &f, int radius);

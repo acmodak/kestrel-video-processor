@@ -135,15 +135,21 @@ float ramp_factor(const std::vector<float> &f, int radius)
     return best;
 }
 
-float trust_factor(float inconsistent, float fail)
+bool ShotLatch::feed(bool cut, float inconsistent, float fail)
 {
+    if (cut || fail >= 1.0f)
+        reset();
     if (fail >= 1.0f)
-        return 1.0f;
-    if (!std::isfinite(inconsistent))
-        return 0.0f;
-    constexpr float width = 0.15f;
-    const float x = std::clamp((fail - inconsistent) / width, 0.0f, 1.0f);
-    return x * x * (3.0f - 2.0f * x);
+        return false;
+    if (!std::isfinite(inconsistent) || inconsistent > fail - on_margin) {
+        film = true;
+        good = 0;
+    } else if (film) {
+        good = inconsistent < fail - off_margin ? good + 1 : 0;
+        if (good >= release_pairs)
+            reset();
+    }
+    return film;
 }
 
 float distrust_ramp(const std::vector<float> &f, int radius)

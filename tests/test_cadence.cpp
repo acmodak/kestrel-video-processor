@@ -301,18 +301,33 @@ TEST(rate_slips_only_for_near_misses)
     CHECK(!rate_slips(0, 60));
 }
 
-TEST(trust_factor_fades_below_flow_fail)
+TEST(shot_latch_turns_a_shot_to_film_and_holds_it)
 {
-    // Off: always trusted.
-    CHECK_NEAR(trust_factor(0.9f, 1.0f), 1.0, 1e-6);
-    // Full trust up to 15 points under the limit, none at or above it.
-    CHECK_NEAR(trust_factor(0.30f, 0.45f), 1.0, 1e-5);
-    CHECK_NEAR(trust_factor(0.10f, 0.45f), 1.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.45f, 0.45f), 0.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.70f, 0.45f), 0.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.375f, 0.45f), 0.5, 1e-5);
-    // A broken measurement is not trusted.
-    CHECK_NEAR(trust_factor(std::nanf(""), 0.45f), 0.0, 1e-6);
+    ShotLatch l;
+    const float fail = 0.50f;
+    // Ordinary motion stays smooth.
+    CHECK(!l.feed(false, 0.20f, fail));
+    CHECK(!l.feed(false, 0.44f, fail));
+    // Within 5 points of the limit: film from here on.
+    CHECK(l.feed(false, 0.47f, fail));
+    // Straddling the limit doesn't flick back.
+    CHECK(l.feed(false, 0.38f, fail));
+    CHECK(l.feed(false, 0.48f, fail));
+    // Only a long run clearly below the limit lets go, and a borderline pair restarts it.
+    for (int i = 0; i < ShotLatch::release_pairs - 1; i++)
+        CHECK(l.feed(false, 0.20f, fail));
+    CHECK(l.feed(false, 0.40f, fail));
+    for (int i = 0; i < ShotLatch::release_pairs - 1; i++)
+        CHECK(l.feed(false, 0.20f, fail));
+    CHECK(!l.feed(false, 0.20f, fail));
+    // A cut starts the next shot smooth.
+    CHECK(l.feed(false, 0.60f, fail));
+    CHECK(!l.feed(true, 0.10f, fail));
+    // ...unless it starts bad. A broken measurement counts as bad.
+    CHECK(l.feed(true, 0.70f, fail));
+    CHECK(l.feed(true, std::nanf(""), fail));
+    // 100 %: off.
+    CHECK(!l.feed(false, 0.99f, 1.0f));
 }
 
 TEST(distrust_ramp_spreads_to_neighbours)
@@ -323,7 +338,7 @@ TEST(distrust_ramp_spreads_to_neighbours)
     CHECK_NEAR(distrust_ramp({1, 0, 1, 1, 1}, 2), 1.0 / 3, 1e-6);
     // Two away: two thirds.
     CHECK_NEAR(distrust_ramp({0, 1, 1, 1, 1}, 2), 2.0 / 3, 1e-6);
-    // A run that straddles the limit stays low throughout instead of flicking.
+    // Two film pairs close by keep this one low.
     CHECK(distrust_ramp({0, 1, 0, 1, 0}, 2) < 0.34f);
     CHECK(distrust_ramp({1, 0, 1, 0, 1}, 2) < 0.34f);
     // Unknown pairs count for nothing.

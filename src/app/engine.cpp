@@ -903,6 +903,8 @@ void Engine::drop_before(int64_t idx)
     // Keep a few earlier pairs: adaptive smoothness looks back to ramp out after a pan.
     for (auto it = flow_stats_.begin(); it != flow_stats_.end();)
         it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
+    for (auto it = film_pairs_.begin(); it != film_pairs_.end();)
+        it = it->first < idx - 8 ? film_pairs_.erase(it) : std::next(it);
 }
 
 double Engine::upload_ahead(int64_t from, bool wanted)
@@ -983,9 +985,29 @@ float Engine::adaptive_strength(int64_t a, double fps)
             return -1.0f;
         return adapt_factor(float(it->second.widths_per_frame * fps), settings_.interp.adapt_seconds);
     };
-    auto trust = [&](int64_t p) -> float {
+    // Feed the shot latch each pair once, in order, up to T ahead of this one
+    // (so smoothing can ease out before a shot turns to film). Start over after
+    // a seek back or a jump past what is still kept.
+    if (latch_next_ < 0 || latch_next_ > a + T + 1 || latch_next_ < a - 8) {
+        shot_latch_.reset();
+        film_pairs_.clear();
+        latch_next_ = a;
+    }
+    while (latch_next_ <= a + T) {
+        const int64_t p = latch_next_;
         auto it = flow_stats_.find(p);
-        return it == flow_stats_.end() ? -1.0f : trust_factor(it->second.inconsistent, fail);
+        if (it == flow_stats_.end()) {
+            if (p >= a)
+                break; // not measured yet
+            latch_next_++; // never will be (skipped): the shot keeps its state
+            continue;
+        }
+        film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail);
+        latch_next_++;
+    }
+    auto trust = [&](int64_t p) -> float {
+        auto it = film_pairs_.find(p);
+        return it == film_pairs_.end() ? -1.0f : it->second ? 0.0f : 1.0f;
     };
     // Outward from the current pair, never past a cut (pair p ends at frame p + 1).
     f[R] = factor(a);
@@ -1151,8 +1173,8 @@ bool Engine::present_one()
     float strength = cp.strength;
     if (cp.mode != InterpMode::Repeat && (settings_.interp.adapt_seconds > 0 || settings_.interp.flow_fail < 100)) {
         // Plan at full strength to learn the pair, then pull the step toward the
-        // real frame as much as that pair's motion asks (motion-adaptive), and as
-        // far as the motion around it can't be trusted (flow_fail's fade).
+        // real frame as much as that pair's motion asks (motion-adaptive), and
+        // all the way in a shot whose motion can't be followed (ShotLatch).
         CadenceParams full = cp;
         full.strength = 1.0f;
         step = plan_step(t_plan, times, idx, full);
@@ -1453,6 +1475,9 @@ void Engine::flush_frames()
     flow_done_.clear();
     flow_cv_.notify_all();
     flow_stats_.clear();
+    film_pairs_.clear();
+    shot_latch_.reset();
+    latch_next_ = -1;
 }
 
 // Capture on a display, nothing decided to show yet (just opened, or the
