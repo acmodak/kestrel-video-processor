@@ -740,14 +740,23 @@ void Engine::analyse(FrameRecord &r)
 
 void Engine::flow_worker()
 {
+    constexpr size_t kSpareFields = 4;
+    std::vector<std::shared_ptr<FlowField>> retired;
     for (;;) {
         FlowJob job;
         bool rebuild = false;
         {
             std::unique_lock<std::mutex> lk(flow_m_);
-            flow_cv_.wait(lk, [&] { return stop_ || !flow_jobs_.empty(); });
+            flow_cv_.wait(lk, [&] { return stop_ || !flow_jobs_.empty() || !flow_retired_.empty(); });
             if (stop_)
                 break;
+            retired.swap(flow_retired_);
+            if (flow_jobs_.empty()) {
+                // Only motion to let go of (a seek or a stop handed back a batch).
+                lk.unlock();
+                retired.clear();
+                continue;
+            }
             // Behind? Drop pairs the picture has already passed (real time only).
             const int64_t from = flow_needed_from_.load();
             int skipped = 0;
@@ -765,6 +774,15 @@ void Engine::flow_worker()
             rebuild = flow_rebuild_;
             flow_rebuild_ = false;
         }
+        // Motion the picture has passed: keep a few fields to fill again, free
+        // the rest here, never on the present thread.
+        for (auto &f : retired) {
+            if (f.use_count() > 1)
+                f.reset(); // another holder is in this batch (or still on screen)
+            else if (flow_spare_.size() < kSpareFields)
+                flow_spare_.push_back(std::move(f));
+        }
+        retired.clear();
         // Fixed-size estimators (RIFE on TensorRT / ncnn) reject other sizes, so a
         // new film with another shape, or a new flow_width, needs a new one too.
         if (!flow_est_ || rebuild || job.a->width != flow_est_w_ || job.a->height != flow_est_h_) {
@@ -795,7 +813,18 @@ void Engine::flow_worker()
             KLOGI("flow", "motion estimator: %s at %dx%d", flow_est_->name(), flow_est_w_, flow_est_h_);
         }
         auto t0 = clk::now();
-        auto field = std::make_shared<FlowField>();
+        std::shared_ptr<FlowField> field;
+        if (!flow_spare_.empty()) {
+            field = std::move(flow_spare_.back());
+            flow_spare_.pop_back();
+            // Empty but keeping capacity: estimators resize() what they fill, and
+            // one that fills less (cpu-lk has no mid/mask) must not leave old motion.
+            field->width = field->height = 0;
+            for (auto *v : {&field->fwd, &field->bwd, &field->mid0, &field->mid1, &field->mask})
+                v->clear();
+        } else {
+            field = std::make_shared<FlowField>();
+        }
         bool ok = flow_est_->estimate(*job.a, *job.b, *field);
         PairMotion pm;
         if (ok) {
@@ -807,31 +836,54 @@ void Engine::flow_worker()
                   100.0 * st.inconsistent, st.speed, pm.match);
         }
         double ms = ms_since(t0);
+        if (!ok && flow_spare_.size() < kSpareFields)
+            flow_spare_.push_back(std::move(field));
         std::lock_guard<std::mutex> lk(flow_m_);
-        flow_done_[job.index] = ok ? field : nullptr;
+        flow_done_[job.index] = ok ? std::move(field) : nullptr;
         if (ok)
             flow_stats_[job.index] = pm;
         flow_pending_--;
         flow_ms_ = flow_ms_ == 0 ? ms : flow_ms_ * 0.9 + ms * 0.1;
         flow_cv_.notify_all();
     }
+    flow_spare_.clear();
     // Destroyed on the thread that made it (GPU runtimes such as CUDA prefer it).
     flow_est_.reset();
+}
+
+void Engine::retire_flow(std::shared_ptr<FlowField> &f)
+{
+    if (f)
+        flow_retired_.push_back(std::move(f));
+    f.reset();
 }
 
 // ---- present lane ----------------------------------------------------------------
 
 void Engine::drop_before(int64_t idx)
 {
+    std::unique_lock<std::mutex> lk(flow_m_, std::defer_lock);
     while (!recs_.empty() && recs_.front()->index < idx) {
         auto &r = recs_.front();
         recycle(r->working);
         r->gpu_flow.destroy(ctx_->gpu());
+        if (r->flow) {
+            if (!lk.owns_lock())
+                lk.lock();
+            retire_flow(r->flow);
+        }
         recs_.pop_front();
     }
-    std::lock_guard<std::mutex> lk(flow_m_);
-    for (auto it = flow_done_.begin(); it != flow_done_.end();)
-        it = it->first < idx ? flow_done_.erase(it) : std::next(it);
+    if (!lk.owns_lock())
+        lk.lock();
+    for (auto it = flow_done_.begin(); it != flow_done_.end();) {
+        if (it->first < idx) {
+            retire_flow(it->second);
+            it = flow_done_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     // Keep a few earlier pairs: adaptive smoothness looks back to ramp out after a pan.
     for (auto it = flow_stats_.begin(); it != flow_stats_.end();)
         it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
@@ -1357,15 +1409,19 @@ void Engine::flush_frames()
 {
     pl_gpu gpu = ctx_->gpu();
     pl_gpu_finish(gpu);
+    std::lock_guard<std::mutex> lk(flow_m_);
     while (!recs_.empty()) {
         recycle(recs_.front()->working);
         recs_.front()->gpu_flow.destroy(gpu);
+        retire_flow(recs_.front()->flow);
         recs_.pop_front();
     }
-    std::lock_guard<std::mutex> lk(flow_m_);
     flow_pending_ -= int(flow_jobs_.size()); // a running job still counts itself down
     flow_jobs_.clear();
+    for (auto &kv : flow_done_)
+        retire_flow(kv.second);
     flow_done_.clear();
+    flow_cv_.notify_all();
     flow_stats_.clear();
 }
 

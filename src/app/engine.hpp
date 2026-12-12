@@ -213,6 +213,16 @@ private:
     int flow_pending_ = 0; // jobs queued or running (under flow_m_)
     std::map<int64_t, std::shared_ptr<FlowField>> flow_done_;
     std::map<int64_t, PairMotion> flow_stats_;
+    // Motion the present lane is done with, handed back to the flow worker
+    // (under flow_m_). A FlowField is ~18 MB at 960 and comes from the flow
+    // thread's malloc arena: dropping the last one on the present thread made
+    // glibc unmap a whole 64 MB arena heap there, 1-4 ms in the middle of a
+    // refresh, about once a second. The worker frees them or reuses them.
+    std::vector<std::shared_ptr<FlowField>> flow_retired_;
+    void retire_flow(std::shared_ptr<FlowField> &f); // caller holds flow_m_
+    // A few fields kept for the next pairs, their buffers already mapped
+    // (flow worker only).
+    std::vector<std::shared_ptr<FlowField>> flow_spare_;
     // Owned by the flow worker alone: created, used and destroyed on its thread,
     // so a backend change can never free it in the middle of estimate().
     std::unique_ptr<FlowEstimator> flow_est_;
