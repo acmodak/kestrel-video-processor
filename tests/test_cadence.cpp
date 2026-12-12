@@ -303,31 +303,62 @@ TEST(rate_slips_only_for_near_misses)
 
 TEST(shot_latch_turns_a_shot_to_film_and_holds_it)
 {
+    using V = ShotLatch::Verdict;
     ShotLatch l;
     const float fail = 0.50f;
     // Ordinary motion stays smooth.
-    CHECK(!l.feed(false, 0.20f, fail));
-    CHECK(!l.feed(false, 0.44f, fail));
-    // Within 5 points of the limit: film from here on.
-    CHECK(l.feed(false, 0.47f, fail));
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth);
+    CHECK(l.feed(false, 0.44f, fail) == V::Smooth);
+    // Within 5 points of the limit, and the next pair not clearly fine: film from here on.
+    CHECK(l.feed(false, 0.47f, fail) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail) == V::Film);
     // Straddling the limit doesn't flick back.
-    CHECK(l.feed(false, 0.38f, fail));
-    CHECK(l.feed(false, 0.48f, fail));
+    CHECK(l.feed(false, 0.38f, fail) == V::Film);
+    CHECK(l.feed(false, 0.48f, fail) == V::Film);
+    // Nor does a lone bad pair inside a film shot count as a cut.
+    CHECK(l.feed(false, 0.20f, fail) == V::Film);
     // Only a long run clearly below the limit lets go, and a borderline pair restarts it.
+    for (int i = 0; i < ShotLatch::release_pairs - 2; i++)
+        CHECK(l.feed(false, 0.20f, fail) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail) == V::Film);
     for (int i = 0; i < ShotLatch::release_pairs - 1; i++)
-        CHECK(l.feed(false, 0.20f, fail));
-    CHECK(l.feed(false, 0.40f, fail));
-    for (int i = 0; i < ShotLatch::release_pairs - 1; i++)
-        CHECK(l.feed(false, 0.20f, fail));
-    CHECK(!l.feed(false, 0.20f, fail));
+        CHECK(l.feed(false, 0.20f, fail) == V::Film);
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth);
+    // Two bad pairs in a row: film.
+    CHECK(l.feed(false, 0.60f, fail) == V::Film);
+    CHECK(l.feed(false, 0.60f, fail) == V::Film);
     // A cut starts the next shot smooth.
-    CHECK(l.feed(false, 0.60f, fail));
-    CHECK(!l.feed(true, 0.10f, fail));
-    // ...unless it starts bad. A broken measurement counts as bad.
-    CHECK(l.feed(true, 0.70f, fail));
-    CHECK(l.feed(true, std::nanf(""), fail));
+    CHECK(l.feed(true, 0.10f, fail) == V::Smooth);
+    // ...unless it starts bad and stays bad. A broken measurement counts as bad.
+    CHECK(l.feed(true, 0.70f, fail) == V::Film);
+    CHECK(l.feed(false, std::nanf(""), fail) == V::Film);
+    CHECK(l.film);
     // 100 %: off.
-    CHECK(!l.feed(false, 0.99f, 1.0f));
+    CHECK(l.feed(false, 0.99f, 1.0f) == V::Smooth);
+}
+
+TEST(shot_latch_takes_a_lone_bad_pair_for_a_cut)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    bool prev_cut = true;
+    CHECK(l.feed(false, 0.03f, fail, &prev_cut) == V::Smooth);
+    CHECK(!prev_cut);
+    // Motion across a cut the brightness check missed: bad for one pair...
+    CHECK(l.feed(false, 0.53f, fail, &prev_cut) == V::Film);
+    CHECK(!prev_cut);
+    // ...then fine at once: that pair was a cut, and the new shot stays smooth.
+    CHECK(l.feed(false, 0.00f, fail, &prev_cut) == V::Smooth);
+    CHECK(prev_cut);
+    for (int i = 0; i < 10; i++)
+        CHECK(l.feed(false, 0.02f, fail, &prev_cut) == V::Smooth);
+    CHECK(!prev_cut);
+    // A bad pair followed by a borderline one is hard motion, not a cut.
+    CHECK(l.feed(false, 0.47f, fail, &prev_cut) == V::Film);
+    CHECK(l.feed(false, 0.41f, fail, &prev_cut) == V::Film);
+    CHECK(!prev_cut);
+    CHECK(l.film);
 }
 
 TEST(distrust_ramp_spreads_to_neighbours)

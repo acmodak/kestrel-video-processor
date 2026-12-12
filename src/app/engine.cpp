@@ -985,15 +985,16 @@ float Engine::adaptive_strength(int64_t a, double fps)
             return -1.0f;
         return adapt_factor(float(it->second.widths_per_frame * fps), settings_.interp.adapt_seconds);
     };
-    // Feed the shot latch each pair once, in order, up to T ahead of this one
-    // (so smoothing can ease out before a shot turns to film). Start over after
-    // a seek back or a jump past what is still kept.
-    if (latch_next_ < 0 || latch_next_ > a + T + 1 || latch_next_ < a - 8) {
+    // Feed the shot latch each pair once, in order, up to T + 1 ahead of this
+    // one (so smoothing can ease out before a shot turns to film, and pair a + T
+    // is settled: a lone bad pair is told from a cut by the pair after it).
+    // Start over after a seek back or a jump past what is still kept.
+    if (latch_next_ < 0 || latch_next_ > a + T + 2 || latch_next_ < a - 8) {
         shot_latch_.reset();
         film_pairs_.clear();
         latch_next_ = a;
     }
-    while (latch_next_ <= a + T) {
+    while (latch_next_ <= a + T + 1) {
         const int64_t p = latch_next_;
         auto it = flow_stats_.find(p);
         if (it == flow_stats_.end()) {
@@ -1002,22 +1003,32 @@ float Engine::adaptive_strength(int64_t a, double fps)
             latch_next_++; // never will be (skipped): the shot keeps its state
             continue;
         }
-        film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail);
+        bool prev_cut = false;
+        film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail, &prev_cut);
+        if (prev_cut)
+            film_pairs_[p - 1] = ShotLatch::Cut;
         latch_next_++;
     }
-    auto trust = [&](int64_t p) -> float {
+    auto verdict = [&](int64_t p) {
         auto it = film_pairs_.find(p);
-        return it == film_pairs_.end() ? -1.0f : it->second ? 0.0f : 1.0f;
+        return it == film_pairs_.end() ? -1 : int(it->second);
     };
+    auto trust = [&](int64_t p) -> float {
+        const int v = verdict(p);
+        return v < 0 ? -1.0f : v == ShotLatch::Smooth ? 1.0f : 0.0f;
+    };
+    // A cut found by motion alone (ShotLatch): real frames, and no easing across it.
+    if (verdict(a) == ShotLatch::Cut)
+        return 0.0f;
     // Outward from the current pair, never past a cut (pair p ends at frame p + 1).
     f[R] = factor(a);
     tr[T] = trust(a);
-    for (int k = 1; k <= R && !is_cut(a + k); k++) {
+    for (int k = 1; k <= R && !is_cut(a + k) && verdict(a + k) != ShotLatch::Cut; k++) {
         f[size_t(R + k)] = factor(a + k);
         if (k <= T)
             tr[size_t(T + k)] = trust(a + k);
     }
-    for (int k = 1; k <= R && !is_cut(a - k + 1); k++) {
+    for (int k = 1; k <= R && !is_cut(a - k + 1) && verdict(a - k) != ShotLatch::Cut; k++) {
         f[size_t(R - k)] = factor(a - k);
         if (k <= T)
             tr[size_t(T - k)] = trust(a - k);

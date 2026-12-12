@@ -55,7 +55,10 @@ sets how readily it falls back.
   whole shot turns to film (real frames at the film's own cadence) as soon as
   one pair comes within 5 points of the limit, easing out over the two pairs
   before it. It stays film until the next cut, or until 2 s of motion 15 points
-  or more under the limit. Fading strength pair by pair instead gave the worst
+  or more under the limit. A single bad pair with the next one clearly fine
+  is a cut the brightness check missed (motion across a cut never checks
+  out): only that pair is shown as real frames, and the next shot stays
+  smooth. Fading strength pair by pair instead gave the worst
   of both: frames held and skipped unevenly (stutter), and made frames that
   were still broken. Ordinary motion stays below ~30 % with RIFE; the chase at
   2:35–2:48 in The Fast and the Furious reaches 45–78 %, which is where RIFE's

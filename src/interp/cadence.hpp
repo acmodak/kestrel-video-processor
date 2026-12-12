@@ -66,19 +66,26 @@ float ramp_factor(const std::vector<float> &f, int radius);
 // inconsistency (share of the picture failing the forward/backward check)
 // comes within `on_margin` of `fail`, and stays film until the next cut, or
 // until `release_pairs` pairs in a row (2 s at 24 fps) are back `off_margin`
-// under it. Feed every pair once, in order.
+// under it. A lone bad pair in a smooth shot, with the next pair clearly fine,
+// is a cut the brightness check missed (motion across a cut never checks out),
+// not motion that can't be followed: that pair is shown as real frames and the
+// next shot stays smooth. Feed every pair once, in order.
 struct ShotLatch {
+    enum Verdict : unsigned char { Smooth, Film, Cut };
     static constexpr float on_margin = 0.05f, off_margin = 0.15f;
     static constexpr int release_pairs = 48;
     bool film = false;
-    int good = 0; // pairs in a row clearly below the limit while film
-    // `cut`: this pair starts a new shot. `fail` >= 1: off. Returns `film`.
-    bool feed(bool cut, float inconsistent, float fail);
-    void reset() { film = false, good = 0; }
+    bool spike = false; // the last pair was bad while smooth: a cut or the start of film?
+    int good = 0;       // pairs in a row clearly below the limit while film
+    // `cut`: this pair starts a new shot. `fail` >= 1: off. Returns this pair's
+    // verdict (a bad pair is Film until the next pair tells); `prev_cut` is set
+    // when this pair shows the one before was a cut.
+    Verdict feed(bool cut, float inconsistent, float fail, bool *prev_cut = nullptr);
+    void reset() { film = spike = false, good = 0; }
 };
 
 // Spread distrust to neighbouring pairs, so smoothing eases out over a few
-// pairs before a shot turns to film and back in after (ShotLatch gives 0/1). `f` holds
+// pairs before a shot turns to film and back in after (Film: 0, Smooth: 1). `f` holds
 // 2 * radius + 1 trust factors, the current pair in the middle; a negative
 // entry is unknown and ignored. Returns the smallest 1 - (1 - f) * (1 - d / (radius + 1)).
 float distrust_ramp(const std::vector<float> &f, int radius);
