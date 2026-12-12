@@ -91,11 +91,13 @@ if run adapt_slow -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":tru
     (( syn == full )) && pass "fast motion for this setting: $syn synthesised, as without it" \
         || fail "adapt 20 s: $syn synthesised, $full without"
 fi
-# Flow failure at 5 % (a strict threshold): the CPU estimate of this clip fails it.
+# Flow failure at 5 % (a strict threshold): the CPU estimate of this clip fails
+# it. Since the fade (#63) such pairs are pulled to the real frame before
+# synthesis, so they show up as few frames made rather than as "flow failed".
 if run flowfail -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":5}}"; then
-    ff=$(counter flowfail "flow failed"); syn=$(counter flowfail synthesised)
-    (( ff > 100 && syn < 150 )) && pass "$ff frames shown real after failed motion, $syn synthesised" \
-        || fail "flow_fail 5: $ff failed, $syn synthesised"
+    ff=$(counter flowfail "flow failed"); syn=$(counter flowfail synthesised); full=$(counter interp synthesised)
+    (( syn < 150 && syn < full )) && pass "failed motion shown as real frames: $syn synthesised ($full without), $ff flow failed" \
+        || fail "flow_fail 5: $syn synthesised ($full without), $ff flow failed"
 fi
 
 # ---------------------------------------------------------------------------
