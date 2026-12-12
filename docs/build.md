@@ -105,6 +105,31 @@ To update later, as yourself (not with sudo):
 scripts/update.sh                  # git pull (main), then install.sh; asks for sudo to install
 ```
 
+To start fresh but keep your settings (a clean build, then remove and install
+again; nothing is removed if the build or its tests fail):
+
+```sh
+scripts/update.sh --fresh          # git pull, then uninstall.sh --reinstall
+```
+
+To remove Kestrel:
+
+```sh
+sudo scripts/uninstall.sh          # keeps /etc/kestrel and /var/lib/kestrel
+sudo scripts/uninstall.sh --purge  # deletes them too, after a backup to your home folder
+scripts/uninstall.sh --dry-run     # shows what would be removed
+```
+
+Settings are `/etc/kestrel/kestrel.json`; `/var/lib/kestrel` has the web login,
+profiles, LUTs, models and Kodi's profile and library. Drop-ins you made with
+`systemctl edit kestrel…` are kept and listed (they apply again after a
+reinstall); `--remove-overrides` deletes them. `--reinstall` keeps the old
+build's RIFE ncnn/TensorRT and DeckLink options and switches kestrel-kodi back
+on if it was. Not touched: the NVIDIA and DeckLink drivers, mounts, `deps/`,
+the `kestrel` user. `install.sh` records what it installed in
+`/var/lib/kestrel/source-install.txt`; installs made before that are found by
+the known file names.
+
 The build and tests run as the user who called sudo, so `build/` and `deps/`
 stay theirs; only the install runs as root. A build that had RIFE on ncnn
 keeps it. Running services are restarted, so the box runs the new code at

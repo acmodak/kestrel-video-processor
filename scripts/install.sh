@@ -12,6 +12,7 @@
 #   sudo scripts/install.sh --light              # small GPU: no motion estimation (default on ARM)
 #   sudo scripts/install.sh --ncnn               # with RIFE on ncnn (any Vulkan GPU, e.g. GTX 10xx)
 #   scripts/update.sh                            # git pull, then this script (keeps the options above)
+#   sudo scripts/uninstall.sh                    # remove (keeps settings); --purge, --reinstall
 #
 # Options:
 #   --decklink DIR   enable capture (DIR = the DeckLink SDK's Linux/include)
@@ -50,7 +51,7 @@ while [[ $# -gt 0 ]]; do
         --build-only) BUILD_ONLY=1; shift ;;
         --light) LIGHT=yes; shift ;;
         --full) LIGHT=no; shift ;;
-        -h|--help) sed -n '3,31p' "$0"; exit 0 ;;
+        -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
         *) echo "unknown option $1" >&2; exit 1 ;;
     esac
 done
@@ -156,6 +157,13 @@ cmake --install "$ROOT/build"
 rm -rf /opt/kestrel
 rm -f /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
 install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts /var/lib/kestrel/backups
+# What was installed, for scripts/uninstall.sh (kept with the settings).
+{
+    echo "# Kestrel installed from source by scripts/install.sh; scripts/uninstall.sh reads this"
+    echo "# source=$(git -C "$ROOT" log -1 --format=%h 2>/dev/null || echo '?')"
+    echo "# prefix=$PREFIX"
+    cat "$ROOT/build/install_manifest.txt"
+} >/var/lib/kestrel/source-install.txt
 # merge_light FILE: merge share/kestrel/light.json into a settings file.
 merge_light() {
     python3 - "$PREFIX/share/kestrel/light.json" "$1" <<'PY'

@@ -328,7 +328,8 @@ sudo apt purge kestrel kestrel-tensorrt kestrel-ncnn    # deletes them too
 `scripts/install.sh` installs under `/usr/local` (older versions also used
 `/opt/kestrel` and `/etc/systemd/system`). Remove those files before installing
 the package, so the packaged ones are used; settings in `/etc/kestrel` stay
-and the package keeps using them:
+and the package keeps using them. `sudo scripts/uninstall.sh` from the checkout
+does this (docs/build.md); by hand:
 
 ```sh
 sudo systemctl disable --now kestreld kestrel-ui
