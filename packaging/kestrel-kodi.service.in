@@ -5,7 +5,8 @@
 # default: sudo systemctl enable --now kestrel-kodi
 [Unit]
 Description=Kodi for Kestrel (headless; its menus are shown through Kestrel)
-After=network-online.target
+# After kestreld, so Kestrel has the display before Kodi starts.
+After=network-online.target kestreld.service
 Wants=network-online.target
 
 [Service]
@@ -14,6 +15,11 @@ User=kestrel
 Group=kestrel
 # render: the GPU for sway and Kodi; audio: Kodi's own sounds, if wanted.
 SupplementaryGroups=video render audio
+# Kodi and sway only draw (render node, /dev/dri/renderD*). The display nodes
+# are hidden from them: the first program to open /dev/dri/cardN gets the
+# display, and Kodi opens one while starting, which left Kestrel unable to
+# draw (VK_ERROR_INITIALIZATION_FAILED, the console stayed on screen).
+InaccessiblePaths=-/dev/dri/card0 -/dev/dri/card1 -/dev/dri/card2 -/dev/dri/card3
 # The compositor's socket appears here; kestreld (same user) connects to it.
 RuntimeDirectory=kestrel-kodi
 RuntimeDirectoryMode=0750
