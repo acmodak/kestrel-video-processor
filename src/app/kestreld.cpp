@@ -10,6 +10,7 @@
 #include "io/spdif.hpp"
 extern "C" {
 #include <libavformat/avformat.h>
+#include <malloc.h>
 }
 #endif
 
@@ -102,6 +103,14 @@ int main(int argc, char **argv)
     bool verbose = false, print = false;
     EngineOptions eo;
     install_ffmpeg_log();
+
+    // Keep big per-frame and per-pair buffers (motion fields, flow images,
+    // RIFE tensors: several MB each, freed every pair) in the heap and don't
+    // trim it. With glibc's defaults, freeing them unmapped memory (a whole
+    // 64 MB arena heap, or an mmap chunk) 1-4 ms at a time under mmap_lock,
+    // which made ~1.5 late refreshes/s at TensorRT 960.
+    mallopt(M_MMAP_THRESHOLD, 256 << 20);
+    mallopt(M_TRIM_THRESHOLD, 1024 << 20);
 
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];

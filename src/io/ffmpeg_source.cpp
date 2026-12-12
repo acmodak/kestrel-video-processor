@@ -22,6 +22,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
@@ -186,6 +187,7 @@ public:
             if (t->joinable())
                 t->join();
         avcodec_free_context(&vctx_);
+        av_buffer_pool_uninit(&sw_pool_);
         avcodec_free_context(&actx_);
         avcodec_free_context(&sctx_);
         avformat_close_input(&fmt_);
@@ -772,6 +774,62 @@ private:
         apq_.close();
     }
 
+    // A CPU copy of a hardware-decoded frame, in a buffer from a pool. Left to
+    // libav, every frame is a fresh ~25 MB allocation at 4K, freed later on the
+    // ingest thread: this thread's malloc arena maps and unmaps whole heaps for
+    // it, ~11,000 page faults/s whose mmap_lock stalls make refreshes late.
+    // nullptr when the frame cannot go in a pooled buffer.
+    AVFrame *download_pooled(const AVFrame *f)
+    {
+        const auto *hfc = reinterpret_cast<const AVHWFramesContext *>(f->hw_frames_ctx->data);
+        AVPixelFormat *fmts = nullptr;
+        if (av_hwframe_transfer_get_formats(f->hw_frames_ctx, AV_HWFRAME_TRANSFER_DIRECTION_FROM, &fmts, 0) < 0 || !fmts)
+            return nullptr;
+        const AVPixelFormat fmt = fmts[0]; // what libav itself would pick
+        av_freep(&fmts);
+        if (fmt == AV_PIX_FMT_NONE)
+            return nullptr;
+        int ls[4] = {};
+        if (av_image_fill_linesizes(ls, fmt, hfc->width) < 0)
+            return nullptr;
+        ptrdiff_t lsp[4];
+        for (int i = 0; i < 4; i++) {
+            ls[i] = FFALIGN(ls[i], 64);
+            lsp[i] = ls[i];
+        }
+        size_t sizes[4] = {};
+        if (av_image_fill_plane_sizes(sizes, fmt, hfc->height, lsp) < 0)
+            return nullptr;
+        size_t total = sizes[0] + sizes[1] + sizes[2] + sizes[3];
+        if (!sw_pool_ || total != sw_pool_size_) {
+            av_buffer_pool_uninit(&sw_pool_); // frames still out return to the old pool, then it goes
+            sw_pool_ = av_buffer_pool_init(total, nullptr);
+            sw_pool_size_ = total;
+            if (!sw_pool_)
+                return nullptr;
+        }
+        AVFrame *sw = av_frame_alloc();
+        if (!sw)
+            return nullptr;
+        sw->buf[0] = av_buffer_pool_get(sw_pool_);
+        sw->format = fmt;
+        sw->width = hfc->width;
+        sw->height = hfc->height;
+        if (!sw->buf[0] || av_image_fill_pointers(sw->data, fmt, hfc->height, sw->buf[0]->data, ls) < 0) {
+            av_frame_free(&sw);
+            return nullptr;
+        }
+        for (int i = 0; i < 4; i++)
+            sw->linesize[i] = ls[i];
+        if (av_hwframe_transfer_data(sw, f, 0) < 0 || av_frame_copy_props(sw, f) < 0) {
+            av_frame_free(&sw);
+            return nullptr;
+        }
+        sw->width = f->width; // the pool is sized for the decoder's surfaces
+        sw->height = f->height;
+        return sw;
+    }
+
     void video_loop()
     {
         AVFrame *f = av_frame_alloc();
@@ -809,11 +867,14 @@ private:
                 if (avcodec_receive_frame(vctx_, f) != 0)
                     break;
                 if (f->format == hw_pix_fmt_ && f->hw_frames_ctx) {
-                    AVFrame *sw = av_frame_alloc();
-                    if (av_hwframe_transfer_data(sw, f, 0) < 0 || av_frame_copy_props(sw, f) < 0) {
-                        av_frame_free(&sw);
-                        av_frame_unref(f);
-                        continue;
+                    AVFrame *sw = download_pooled(f);
+                    if (!sw) { // not a layout the pool knows: let libav allocate
+                        sw = av_frame_alloc();
+                        if (av_hwframe_transfer_data(sw, f, 0) < 0 || av_frame_copy_props(sw, f) < 0) {
+                            av_frame_free(&sw);
+                            av_frame_unref(f);
+                            continue;
+                        }
                     }
                     av_frame_unref(f);
                     av_frame_move_ref(f, sw);
@@ -927,6 +988,8 @@ private:
     AudioSettings audio_;
     std::string hwdec_ = "auto";
     enum AVPixelFormat hw_pix_fmt_ = AV_PIX_FMT_NONE;
+    AVBufferPool *sw_pool_ = nullptr; // video thread only
+    size_t sw_pool_size_ = 0;
     std::atomic<bool> hw_warned_{false};
     std::atomic<bool> unpacked_logged_{false};
     std::unique_ptr<SpdifPacker> packer_;

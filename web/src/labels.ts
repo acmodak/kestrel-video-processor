@@ -61,7 +61,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "interp.occlusion_mask": ["Occlusion mask", "RIFE: take each made pixel from the frame where it is visible, so things being covered don't show twice. Off: the older blend, for comparison"],
   "interp.scene_cut": ["Scene cut", "Never blend across a cut this large"],
   "interp.still_px": ["Keep still areas", "Below this motion (source pixels per frame) the real frame is shown, so titles, logos and grain stay as filmed. 0 off"],
-  "interp.flow_fail": ["Give up on motion at", "% of the picture whose motion fails the check; above it the pair is shown like a cut (whip pans, flashes). 100 off"],
+  "interp.flow_fail": ["Give up on motion at", "% of the picture whose motion fails the check; smoothing fades out over the 15 points below it and is off above (whip pans, flashes, fast foreground cars). 100 off"],
   "interp.cut_match": ["Ignore light-only cuts", "A brightness jump is still interpolated when the two frames match at least this well once motion is applied (flashes, strobes, lights switched on). 1 off"],
   "interp.adapt_seconds": ["Smooth only fast motion", "Full smoothness for motion crossing the screen in this many seconds or less; slower motion keeps the film's cadence. 0 off"],
   "display.output": ["Signal sent", "SDR in BT.709 or BT.2020, or HDR10"],

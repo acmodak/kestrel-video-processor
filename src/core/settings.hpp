@@ -132,7 +132,8 @@ struct InterpSettings {
     // the nearer real frame is shown instead of a made one. 0: off.
     float still_px = 0.5f;
     // When the motion estimate fails over more than this % of the picture (a whip
-    // pan or flash that jumps in one frame), the pair is treated like a cut. 100: off.
+    // pan or flash that jumps in one frame), the pair is treated like a cut; over
+    // the 15 points below it, smoothing fades out (see trust_factor). 100: off.
     float flow_fail = 80.0f;
     // A cut found by brightness alone (the tone tracker's scene change) is
     // ignored for motion when the two frames still match at least this well
