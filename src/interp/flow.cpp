@@ -57,7 +57,11 @@ FlowStats measure_flow(const FlowField &f)
             (c == 0 ? u : v) = top + (bot - top) * fy;
         }
     };
-    std::vector<float> speeds;
+    // Kept between calls (one per thread): a fresh 2 MB vector per pair at 960
+    // was mapped and given back to the kernel every pair, and those mmap/munmap
+    // calls stall the present thread's driver calls (see Engine::flow_retired_).
+    static thread_local std::vector<float> speeds;
+    speeds.clear();
     speeds.reserve(size_t(w) * h);
     size_t counted = 0, bad = 0;
     for (int y = 0; y < h; y++)

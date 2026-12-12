@@ -223,6 +223,9 @@ private:
     // A few fields kept for the next pairs, their buffers already mapped
     // (flow worker only).
     std::vector<std::shared_ptr<FlowField>> flow_spare_;
+    // Motion copies (~6 MB at 960) the flow worker is done with, for analyse()
+    // to fill again instead of allocating one per frame (under flow_m_).
+    std::vector<std::shared_ptr<FlowImage>> flow_img_spare_;
     // Owned by the flow worker alone: created, used and destroyed on its thread,
     // so a backend change can never free it in the middle of estimate().
     std::unique_ptr<FlowEstimator> flow_est_;

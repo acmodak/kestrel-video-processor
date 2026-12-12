@@ -683,8 +683,19 @@ void Engine::analyse(FrameRecord &r)
     // Motion copy: pair it with the previous frame.
     if (rec->rb_flow.pending()) {
         const int fw = rec->rb_flow.width(), fh = rec->rb_flow.height();
-        std::vector<float> fpx;
-        auto fi = std::make_shared<FlowImage>();
+        // Both reused frame to frame (see flow_img_spare_): new multi-MB buffers
+        // every frame meant mmap/munmap and page faults every frame.
+        static thread_local std::vector<float> fpx;
+        std::shared_ptr<FlowImage> fi;
+        {
+            std::lock_guard<std::mutex> lk(flow_m_);
+            if (!flow_img_spare_.empty()) {
+                fi = std::move(flow_img_spare_.back());
+                flow_img_spare_.pop_back();
+            }
+        }
+        if (!fi)
+            fi = std::make_shared<FlowImage>();
         if (analyzer_->take(rec->rb_flow, fpx)) {
             Analyzer::flow_from_rgba(fpx, fw, fh, *fi);
             rec->flow_img = fi;
@@ -741,6 +752,7 @@ void Engine::analyse(FrameRecord &r)
 void Engine::flow_worker()
 {
     constexpr size_t kSpareFields = 4;
+    constexpr size_t kSpareImages = 4;
     std::vector<std::shared_ptr<FlowField>> retired;
     for (;;) {
         FlowJob job;
@@ -842,6 +854,10 @@ void Engine::flow_worker()
         flow_done_[job.index] = ok ? std::move(field) : nullptr;
         if (ok)
             flow_stats_[job.index] = pm;
+        // The pair's first picture is done with (the second is the next pair's
+        // first): hand it back to analyse() to fill again.
+        if (job.a.use_count() == 1 && flow_img_spare_.size() < kSpareImages)
+            flow_img_spare_.push_back(std::move(job.a));
         flow_pending_--;
         flow_ms_ = flow_ms_ == 0 ? ms : flow_ms_ * 0.9 + ms * 0.1;
         flow_cv_.notify_all();
