@@ -21,6 +21,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/dovi_meta.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
@@ -204,7 +205,7 @@ public:
         }
         if (avformat_find_stream_info(fmt_, nullptr) < 0)
             return false;
-        vidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        vidx_ = pick_video();
         if (vidx_ < 0) {
             KLOGE("ffmpeg", "%s has no video", path_.c_str());
             return false;
@@ -503,6 +504,55 @@ private:
     {
         AVDictionaryEntry *e = av_dict_get(m, k, nullptr, 0);
         return e && e->value ? e->value : "";
+    }
+
+    // A Dolby Vision enhancement layer carried as its own stream (dual-layer
+    // UHD Blu-ray: a 1080p HEVC stream next to the 4K picture). It only adds
+    // to the base layer and can't be decoded alone ("Error constructing the
+    // frame RPS" on every frame).
+    static bool dovi_enhancement_only(const AVStream *st)
+    {
+        const AVDOVIDecoderConfigurationRecord *cfg = nullptr;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 100)
+        const AVPacketSideData *sd = av_packet_side_data_get(st->codecpar->coded_side_data,
+                                                             st->codecpar->nb_coded_side_data, AV_PKT_DATA_DOVI_CONF);
+        if (sd && sd->size >= sizeof(AVDOVIDecoderConfigurationRecord))
+            cfg = reinterpret_cast<const AVDOVIDecoderConfigurationRecord *>(sd->data);
+#endif
+        return cfg && !cfg->bl_present_flag && cfg->el_present_flag;
+    }
+
+    // The picture to play: the largest video stream, never cover art or a
+    // Dolby Vision enhancement layer. FFmpeg's own pick (default flag, frames
+    // seen while probing, bitrate) can land on a dual-layer disc's 1080p
+    // enhancement layer; it only breaks ties here.
+    int pick_video()
+    {
+        const int ff = av_find_best_stream(fmt_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        int pick = -1;
+        int64_t pick_px = -1;
+        for (unsigned i = 0; i < fmt_->nb_streams; i++) {
+            const AVStream *st = fmt_->streams[i];
+            if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || (st->disposition & AV_DISPOSITION_ATTACHED_PIC))
+                continue;
+            if (dovi_enhancement_only(st)) {
+                KLOGI("ffmpeg", "stream %u: Dolby Vision enhancement layer, not played on its own", i);
+                continue;
+            }
+            const int64_t px = int64_t(st->codecpar->width) * st->codecpar->height;
+            if (px > pick_px || (px == pick_px && int(i) == ff)) {
+                pick = int(i);
+                pick_px = px;
+            }
+        }
+        if (pick < 0)
+            return ff;
+        if (ff >= 0 && pick != ff) {
+            const AVCodecParameters *a = fmt_->streams[pick]->codecpar, *b = fmt_->streams[ff]->codecpar;
+            KLOGI("ffmpeg", "video: stream %d (%dx%d), not FFmpeg's pick %d (%dx%d)", pick, a->width, a->height, ff,
+                  b->width, b->height);
+        }
+        return pick;
     }
 
     void list_tracks()

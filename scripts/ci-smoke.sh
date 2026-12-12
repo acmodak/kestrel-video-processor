@@ -117,6 +117,18 @@ if run flash_cut -i "file:$WORK/flash.mkv" -o null -s "{$BASE,\"interp\":{\"enab
 fi
 
 # ---------------------------------------------------------------------------
+say "Two video streams: the picture, not a smaller second layer"
+# Like a dual-layer Dolby Vision UHD disc: a small stream FFmpeg prefers (flagged
+# default) next to the real picture. Kestrel must play the larger one.
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=160x90:rate=24 -f lavfi -i testsrc2=size=320x180:rate=24 \
+    -t 1 -map 0 -map 1 -c:v ffv1 -disposition:v:0 default -disposition:v:1 0 "$WORK/two_video.mkv"
+if run two_video -i "file:$WORK/two_video.mkv" -o null -n 10 -s "{$BASE}" >/dev/null; then
+    grep -q "video: stream 1 (320x180)" "$WORK/two_video.log" \
+        && pass "plays the 320x180 stream, not FFmpeg's 160x90 pick" \
+        || { fail "wrong video stream"; grep -i "ffmpeg" "$WORK/two_video.log" | head -5; }
+fi
+
+# ---------------------------------------------------------------------------
 say "Light settings (ARM boards): no motion estimation even with interpolation switched on"
 LIGHT=$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); l["interp"]["enabled"]=True; print(json.dumps(l)[1:-1])' "$ROOT/config/light.json")
 if run light -i "file:$CLIP" -o null -n 120 -s "{$BASE,$LIGHT}"; then
