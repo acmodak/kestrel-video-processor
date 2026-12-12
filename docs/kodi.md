@@ -123,6 +123,16 @@ gets ordinary key presses through a virtual keyboard on its compositor.
 - Play a film from Kodi and stop it: the menus come back without the display
   switching modes (unless the film needed another rate).
 
+### If the screen shows the console
+
+The first program to open the card's display node (`/dev/dri/cardN`) gets the
+display, and Kestrel then cannot draw (its log says `cannot draw on the
+display: it is probably held by kodi.bin (…)`). Kodi opens one while starting,
+so `kestrel-kodi.service` hides the display nodes from Kodi and sway (they
+only need the render node to draw) and starts after kestreld. To see who
+holds the display: `sudo sh -c 'grep -h " y " /sys/kernel/debug/dri/*/clients'`
+should show only `kestrel-present`.
+
 ### How it works, and what comes next
 
 This version uses sway's screen-copy protocol (wlr-screencopy) through shared

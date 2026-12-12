@@ -11,10 +11,60 @@
 
 #include <libplacebo/swapchain.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <dirent.h>
+#include <string>
+#include <thread>
+#include <unistd.h>
 
 namespace kestrel {
+
+// Other programs with a display node (/dev/dri/cardN) open, as "name (pid)".
+// The first to open one gets the display, and then Kestrel cannot draw on it.
+// Only processes this user may look at are seen (enough for the kestrel user's
+// own services, such as Kodi).
+static std::string display_node_holders()
+{
+    std::string out;
+    const pid_t self = getpid();
+    DIR *proc = opendir("/proc");
+    if (!proc)
+        return out;
+    while (dirent *p = readdir(proc)) {
+        char *end = nullptr;
+        const long pid = std::strtol(p->d_name, &end, 10);
+        if (*end || pid <= 0 || pid == self)
+            continue;
+        const std::string fd_dir = std::string("/proc/") + p->d_name + "/fd";
+        DIR *fds = opendir(fd_dir.c_str());
+        if (!fds)
+            continue;
+        bool holds = false;
+        while (dirent *f = readdir(fds)) {
+            char target[256];
+            const ssize_t n = readlink((fd_dir + "/" + f->d_name).c_str(), target, sizeof target - 1);
+            if (n > 0) {
+                target[n] = 0;
+                if (std::strncmp(target, "/dev/dri/card", 13) == 0)
+                    holds = true;
+            }
+        }
+        closedir(fds);
+        if (!holds)
+            continue;
+        char comm[64] = "?";
+        if (FILE *c = std::fopen((std::string("/proc/") + p->d_name + "/comm").c_str(), "r")) {
+            if (std::fgets(comm, sizeof comm, c))
+                comm[std::strcspn(comm, "\n")] = 0;
+            std::fclose(c);
+        }
+        out += (out.empty() ? "" : ", ") + std::string(comm) + " (" + p->d_name + ")";
+    }
+    closedir(proc);
+    return out;
+}
 
 class DisplaySink final : public OutputSink {
 public:
@@ -122,10 +172,21 @@ public:
     {
         if (!sw_)
             return false;
+        // After a failure, wait before trying again rather than retrying on
+        // every pass of the present loop (which floods the log).
+        const auto now = std::chrono::steady_clock::now();
+        if (fails_ && now < retry_at_)
+            std::this_thread::sleep_until(retry_at_);
         int w = cur_.width, h = cur_.height;
         pl_swapchain_resize(sw_, &w, &h);
-        if (!pl_swapchain_start_frame(sw_, &frame_))
+        if (!pl_swapchain_start_frame(sw_, &frame_)) {
+            failed_frame();
             return false;
+        }
+        if (fails_) {
+            KLOGI("display", "drawing on the display again (after %d failed tries)", fails_);
+            fails_ = 0;
+        }
         pl_frame_from_swapchain(t, &frame_);
         return true;
     }
@@ -139,6 +200,23 @@ public:
     }
 
 private:
+    // The display refused a frame: most often another program holds it (the
+    // first to open /dev/dri/cardN gets it). Said once, then every ~10 s.
+    void failed_frame()
+    {
+        retry_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+        if (fails_++ % 40 != 0)
+            return;
+        const std::string who = display_node_holders();
+        if (who.empty())
+            KLOGW("display", "cannot draw on the display; retrying every 0.25 s");
+        else
+            KLOGW("display",
+                  "cannot draw on the display: it is probably held by %s (the first program to open the "
+                  "display gets it); retrying every 0.25 s",
+                  who.c_str());
+    }
+
     const VkDisplayModePropertiesKHR *pick(const DisplayMode &m) const
     {
         const VkDisplayModePropertiesKHR *best = nullptr;
@@ -237,6 +315,8 @@ private:
     pl_swapchain sw_ = nullptr;
     int depth_ = 3;                     // display queue (swapchain depth)
     pl_swapchain_frame frame_{};
+    int fails_ = 0; // frames refused in a row
+    std::chrono::steady_clock::time_point retry_at_{};
     pl_color_space color_{};
     DisplayMode cur_;
 };
