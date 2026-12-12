@@ -135,6 +135,29 @@ float ramp_factor(const std::vector<float> &f, int radius)
     return best;
 }
 
+float trust_factor(float inconsistent, float fail)
+{
+    if (fail >= 1.0f)
+        return 1.0f;
+    if (!std::isfinite(inconsistent))
+        return 0.0f;
+    constexpr float width = 0.15f;
+    const float x = std::clamp((fail - inconsistent) / width, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+float distrust_ramp(const std::vector<float> &f, int radius)
+{
+    float worst = 1.0f;
+    for (int k = 0; k < int(f.size()); k++) {
+        if (f[size_t(k)] < 0)
+            continue;
+        const float fall = 1.0f - float(std::abs(k - radius)) / float(radius + 1);
+        worst = std::min(worst, 1.0f - (1.0f - f[size_t(k)]) * fall);
+    }
+    return worst;
+}
+
 double snap_frame_rate(double fps)
 {
     static const double known[] = {24000.0 / 1001, 24, 25, 30000.0 / 1001, 30, 48, 50,

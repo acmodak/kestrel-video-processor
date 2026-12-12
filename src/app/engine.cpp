@@ -964,8 +964,10 @@ bool Engine::honours_cut(const PairMotion *motion) const
 float Engine::adaptive_strength(int64_t a, double fps)
 {
     constexpr int R = 3; // pairs: an eighth of a second at 24 fps, each side
+    constexpr int T = 2; // distrust spreads less far: a third of a frame per pair
     const float fail = settings_.interp.flow_fail / 100.0f;
-    std::vector<float> f(2 * R + 1, -1.0f);
+    const bool adapt = settings_.interp.adapt_seconds > 0;
+    std::vector<float> f(2 * R + 1, -1.0f), tr(2 * T + 1, -1.0f);
     std::lock_guard<std::mutex> lk(flow_m_);
     // Frame i starts a new shot (pair i - 1 ends on it).
     auto is_cut = [&](int64_t i) {
@@ -981,13 +983,24 @@ float Engine::adaptive_strength(int64_t a, double fps)
             return -1.0f;
         return adapt_factor(float(it->second.widths_per_frame * fps), settings_.interp.adapt_seconds);
     };
-    f[R] = factor(a);
+    auto trust = [&](int64_t p) -> float {
+        auto it = flow_stats_.find(p);
+        return it == flow_stats_.end() ? -1.0f : trust_factor(it->second.inconsistent, fail);
+    };
     // Outward from the current pair, never past a cut (pair p ends at frame p + 1).
-    for (int k = 1; k <= R && !is_cut(a + k); k++)
+    f[R] = factor(a);
+    tr[T] = trust(a);
+    for (int k = 1; k <= R && !is_cut(a + k); k++) {
         f[size_t(R + k)] = factor(a + k);
-    for (int k = 1; k <= R && !is_cut(a - k + 1); k++)
+        if (k <= T)
+            tr[size_t(T + k)] = trust(a + k);
+    }
+    for (int k = 1; k <= R && !is_cut(a - k + 1); k++) {
         f[size_t(R - k)] = factor(a - k);
-    return ramp_factor(f, R);
+        if (k <= T)
+            tr[size_t(T - k)] = trust(a - k);
+    }
+    return (adapt ? ramp_factor(f, R) : 1.0f) * distrust_ramp(tr, T);
 }
 
 bool Engine::present_one()
@@ -1136,9 +1149,10 @@ bool Engine::present_one()
     }
     CadenceStep step;
     float strength = cp.strength;
-    if (cp.mode != InterpMode::Repeat && settings_.interp.adapt_seconds > 0) {
-        // Motion-adaptive: plan at full strength to learn the pair, then pull
-        // the step toward the real frame as much as that pair's motion asks.
+    if (cp.mode != InterpMode::Repeat && (settings_.interp.adapt_seconds > 0 || settings_.interp.flow_fail < 100)) {
+        // Plan at full strength to learn the pair, then pull the step toward the
+        // real frame as much as that pair's motion asks (motion-adaptive), and as
+        // far as the motion around it can't be trusted (flow_fail's fade).
         CadenceParams full = cp;
         full.strength = 1.0f;
         step = plan_step(t_plan, times, idx, full);

@@ -58,6 +58,18 @@ float adapt_factor(float widths_per_s, float adapt_seconds);
 // the largest factor, each reduced by its distance: 1 - d / (radius + 1).
 float ramp_factor(const std::vector<float> &f, int radius);
 
+// How far one pair's motion can be trusted, from the share of the picture
+// whose motion fails the forward/backward check: 1 up to `fail` - 0.15, 0 at
+// `fail` and above, smooth in between. `fail` >= 1 (off): always 1.
+float trust_factor(float inconsistent, float fail);
+
+// Spread distrust to neighbouring pairs, so a run of half-failed pairs (a car
+// whipping past) is shown as real frames throughout instead of flicking between
+// made and real ones, and an isolated bad pair fades out and back in. `f` holds
+// 2 * radius + 1 trust factors, the current pair in the middle; a negative
+// entry is unknown and ignored. Returns the smallest 1 - (1 - f) * (1 - d / (radius + 1)).
+float distrust_ramp(const std::vector<float> &f, int radius);
+
 // Common frame rates, recognised from an approximate value (23.976 etc.).
 double snap_frame_rate(double fps);
 

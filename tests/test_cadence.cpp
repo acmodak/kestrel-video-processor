@@ -300,3 +300,33 @@ TEST(rate_slips_only_for_near_misses)
     CHECK(!rate_slips(25.0, 24.0));                   // 4 %: interpolation's job
     CHECK(!rate_slips(0, 60));
 }
+
+TEST(trust_factor_fades_below_flow_fail)
+{
+    // Off: always trusted.
+    CHECK_NEAR(trust_factor(0.9f, 1.0f), 1.0, 1e-6);
+    // Full trust up to 15 points under the limit, none at or above it.
+    CHECK_NEAR(trust_factor(0.30f, 0.45f), 1.0, 1e-5);
+    CHECK_NEAR(trust_factor(0.10f, 0.45f), 1.0, 1e-6);
+    CHECK_NEAR(trust_factor(0.45f, 0.45f), 0.0, 1e-6);
+    CHECK_NEAR(trust_factor(0.70f, 0.45f), 0.0, 1e-6);
+    CHECK_NEAR(trust_factor(0.375f, 0.45f), 0.5, 1e-5);
+    // A broken measurement is not trusted.
+    CHECK_NEAR(trust_factor(std::nanf(""), 0.45f), 0.0, 1e-6);
+}
+
+TEST(distrust_ramp_spreads_to_neighbours)
+{
+    // All good: full strength.
+    CHECK_NEAR(distrust_ramp({1, 1, 1, 1, 1}, 2), 1.0, 1e-6);
+    // A bad pair next door pulls this one down to a third.
+    CHECK_NEAR(distrust_ramp({1, 0, 1, 1, 1}, 2), 1.0 / 3, 1e-6);
+    // Two away: two thirds.
+    CHECK_NEAR(distrust_ramp({0, 1, 1, 1, 1}, 2), 2.0 / 3, 1e-6);
+    // A run that straddles the limit stays low throughout instead of flicking.
+    CHECK(distrust_ramp({0, 1, 0, 1, 0}, 2) < 0.34f);
+    CHECK(distrust_ramp({1, 0, 1, 0, 1}, 2) < 0.34f);
+    // Unknown pairs count for nothing.
+    CHECK_NEAR(distrust_ramp({-1, -1, 1, -1, -1}, 2), 1.0, 1e-6);
+    CHECK_NEAR(distrust_ramp({-1, -1, -1, -1, -1}, 2), 1.0, 1e-6);
+}

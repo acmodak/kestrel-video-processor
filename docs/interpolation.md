@@ -50,11 +50,15 @@ sets how readily it falls back.
   and the output is then identical to before.
 - **Motion that cannot be followed is treated like a cut** (`interp.flow_fail`,
   default 80 %). Each pair's motion is checked forward against backward; when
-  more of the picture than this fails (a whip pan, a flash, a jump in one
-  frame), the pair is shown as real frames, the same as at a cut. Ordinary
-  motion on the CPU estimator stays well below 80 %; a cut is near 100 %.
-  100 turns it off. With RIFE this check sees little (its backward motion is
-  just the forward motion reversed), so the next safeguard matters more there.
+  more of the picture than this fails (a whip pan, a flash, a car whipping past
+  the camera), the pair is shown as real frames, the same as at a cut. Below the
+  limit, interpolation fades out over the last 15 points (full at limit − 15,
+  none at the limit), and each pair is pulled down by the worst of its two
+  neighbours on each side (to ⅓ next door, ⅔ two away, never across a cut).
+  So a shot whose pairs straddle the limit is shown as film throughout instead
+  of flicking between made and real frames. Ordinary motion stays below ~30 %
+  with RIFE; the chase at 2:43 in The Fast and the Furious reaches 45–78 %,
+  which is where RIFE's made frames break up. 45 catches those; 100 turns it off.
 - **A jump in light is not a cut** (`interp.cut_match`, default 0.6). The tone
   tracker marks a scene change wherever the average brightness jumps, and
   interpolation used to stop at every one of them, so flashing light (strobes,
