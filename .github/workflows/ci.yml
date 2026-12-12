@@ -89,6 +89,9 @@ jobs:
       - name: Smoke tests (engine end to end on lavapipe)
         run: scripts/ci-smoke.sh build   # no GPU on the runner: Vulkan falls back to lavapipe
 
+      - name: Uninstall script (remove, purge, dry run on an installed image)
+        run: scripts/test-uninstall.sh build
+
       - name: Keep mismatching frames
         if: failure()
         uses: actions/upload-artifact@v4
