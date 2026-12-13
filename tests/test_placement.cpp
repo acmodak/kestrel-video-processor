@@ -286,3 +286,15 @@ TEST(keystone_corner_moves_exactly)
     }
     CHECK(u > 1.0f); // beyond the corner: outside the picture (black)
 }
+
+TEST(compare_line_sits_across_the_picture)
+{
+    Placement p;
+    p.dst = {480, 0, 3360, 2160}; // a 4:3 picture pillarboxed on a 4K output
+    CompareLine l = compare_line(p, 0.5f, 3840);
+    CHECK_NEAR(l.x, 1920, 1e-3);
+    CHECK_NEAR(l.half_width, 2, 1e-6);
+    CHECK_NEAR(compare_line(p, 0.25f, 3840).x, 480 + 720, 1e-3);
+    CHECK_NEAR(compare_line(p, 7.0f, 3840).x, 3360, 1e-3); // held inside the picture
+    CHECK_NEAR(compare_line(p, 0.5f, 1280).half_width, 1, 1e-6);
+}

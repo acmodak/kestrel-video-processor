@@ -261,4 +261,14 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     return p;
 }
 
+CompareLine compare_line(const Placement &p, float split, int out_w)
+{
+    CompareLine l;
+    const float s = std::clamp(split, 0.0f, 1.0f);
+    l.x = p.dst.x0 + s * (p.dst.x1 - p.dst.x0);
+    // ~2 px on a 1080p-wide output, 4 px at 4K: visible, never in the way.
+    l.half_width = std::max(1.0f, float(out_w) / 1920.0f);
+    return l;
+}
+
 } // namespace kestrel

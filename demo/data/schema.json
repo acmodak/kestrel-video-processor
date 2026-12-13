@@ -134,6 +134,22 @@
  "calibration.lut_on_patterns": {
   "type": "bool"
  },
+ "compare.line": {
+  "type": "bool"
+ },
+ "compare.mode": {
+  "options": [
+   "off",
+   "held",
+   "motion"
+  ],
+  "type": "choice"
+ },
+ "compare.split": {
+  "max": 0.949999988079071,
+  "min": 0.05000000074505806,
+  "type": "float"
+ },
  "display.black_nits": {
   "max": 5.0,
   "min": 0.0,

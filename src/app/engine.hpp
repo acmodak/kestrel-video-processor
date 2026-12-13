@@ -161,6 +161,8 @@ private:
                      float strength, const PairMotion *motion,
                      const char *fallback, bool cut_ignored);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
+    void configure_compare(const Settings &held);
+    void note_compare_change(const Settings &before);
 
     Settings settings_;            // applied (render thread)
     Settings pending_;             // latest from control
@@ -175,6 +177,11 @@ private:
 
     std::unique_ptr<GpuContext> ctx_;
     std::unique_ptr<Pipeline> pipeline_;
+    // Split-screen comparison (compare.*): side B's pipeline for "held", and
+    // the settings held for it (under settings_m_; valid while compare is held).
+    std::unique_ptr<Pipeline> cmp_pipe_;
+    Settings held_;
+    bool held_valid_ = false;
     std::unique_ptr<Analyzer> analyzer_;
     std::unique_ptr<Synthesizer> synth_;
     std::unique_ptr<OutputSink> sink_;

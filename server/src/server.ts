@@ -5,7 +5,7 @@
 // test suite against both servers.
 //
 // Ported so far: sign-in and password, status, scopes, settings, schema, save,
-// revert, layers (without the base), remote keys, seek and pause, projector,
+// revert, layers (without the base), remote keys, seek and pause, compare hold, projector,
 // debug commands, logs and the log download, and the web UI's files. Still only in the Python
 // server (answered here with 501): base settings, backups, profiles, LUTs, room
 // control and the automation server, daily log files, remote-debugging access.
@@ -225,6 +225,8 @@ export class Api {
       if (on !== undefined && on !== null && typeof on !== "boolean") return [400, { error: "on must be true or false" }];
       return [200, { paused: (await this.call("pause", typeof on === "boolean" ? { on } : {})).paused }];
     }
+    if (head === "compare" && n === 2 && parts[1] === "hold" && method === "POST")
+      return [200, { compare: (await this.call("compare_hold", {})).compare }];
     if (head === "projector" && method === "POST") {
       const b = isObject(body) ? body : {};
       const mem = b.memory ?? 0;

@@ -2,6 +2,7 @@
 // Every settings page, grouped as the rail shows them.
 import type { ReactNode } from "react";
 import { Calibration } from "./Calibration";
+import { Compare } from "./Compare";
 import { Debug } from "./Debug";
 import { GroupsPage, Remote } from "./Generic";
 import { CaptureInputs } from "./Inputs";
@@ -29,7 +30,9 @@ export const PAGES: Page[] = [
       ["Look", ["look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress"]],
       ["Measuring", ["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits", "tonemap.bright_area_limit"]],
       ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.target_speed", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]],
-    ]} />) },
+    ]}>
+      <Compare />
+    </GroupsPage>) },
   { id: "shape", title: "Picture shape", section: "Picture", render: () => (
     <GroupsPage groups={[
       ["Screen", ["aspect.screen_aspect", "aspect.anamorphic_factor", "aspect.mode", "aspect.vertical_anchor"]],
@@ -42,7 +45,9 @@ export const PAGES: Page[] = [
       ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.adapt_seconds"]],
       ["Motion estimation", ["interp.flow_backend", "interp.model_path", "interp.ncnn_model_path", "interp.flow_width", "interp.occlusion_mask", "interp.confidence", "interp.scene_cut"]],
       ["Safeguards", ["interp.still_px", "interp.flow_fail", "interp.cut_match"]],
-    ]} />) },
+    ]}>
+      <Compare />
+    </GroupsPage>) },
   { id: "display", title: "Display", section: "Picture", render: () => (
     <GroupsPage groups={[
       ["Display", ["display.output", "display.peak_nits", "display.black_nits", "display.gamma", "display.primaries"]],

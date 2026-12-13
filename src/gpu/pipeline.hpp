@@ -4,6 +4,9 @@
 //   working A,B -> synthesised frame at t                          [Synthesizer]
 //   working -> tone map + scale + 3D LUT into the output space     [render]
 //           -> residual warp (NLS / keystone) + masks              [WarpPass]
+// With a comparison, a second picture is rendered the same way and the two
+// are joined at a vertical line before the warp (so geometry, subtitles and
+// the menu sit on top of both halves).
 #pragma once
 
 #include "analysis/peak_tracker.hpp"
@@ -20,6 +23,18 @@
 
 namespace kestrel {
 
+class Pipeline;
+
+// Split-screen comparison for one render: left of the line the normal
+// picture, right of it `b_src` rendered by `b` (another pipeline with other
+// settings, or this one for a different frame).
+struct CompareView {
+    const Pipeline *b = nullptr;
+    const WorkingFrame *b_src = nullptr;
+    float split = 0.5f; // across the picture area (placement dst), 0..1
+    bool line = true;
+};
+
 class Pipeline {
 public:
     explicit Pipeline(GpuContext &ctx);
@@ -33,7 +48,9 @@ public:
 
     // Final render into `target`. `target.color` must already describe the output.
     bool render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
-                const Placement &p, const pl_frame &target);
+                const Placement &p, const pl_frame &target, const CompareView *cmp = nullptr);
+    // Free the comparison's textures (call when it is turned off).
+    void drop_compare();
     // CPU ms the last render() spent on the warp/overlay pass (0 when it had none).
     double last_post_ms() const { return last_post_ms_; }
 
@@ -64,6 +81,11 @@ public:
 private:
     static pl_hook_res look_hook(void *priv, const pl_hook_params *params);
 
+    // Tone map + scale + LUT of `src` into `dst` (dst.crop is set from p).
+    bool draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d, const Placement &p,
+              pl_frame dst, bool dither, bool timed) const;
+    bool join_compare(const Placement &p, const CompareView &cmp, int ow, int oh);
+
     pl_frame inter_frame(const pl_frame &target_in) const;
     bool warp_to_target(const pl_frame &target_in, const Placement &p);
 
@@ -77,6 +99,7 @@ private:
     std::string lut_path_;
     std::unique_ptr<WarpPass> warp_;
     pl_tex inter_ = nullptr, final_ = nullptr, patch_tex_ = nullptr;
+    pl_tex cmp_b_ = nullptr, cmp_out_ = nullptr; // comparison: side B, joined picture
     double last_post_ms_ = 0;
     // Look controls as a colour hook after tone and gamut mapping; only handed
     // to the renderer while a control is off zero (else bit-identical output).

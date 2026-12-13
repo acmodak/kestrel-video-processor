@@ -597,6 +597,73 @@ then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/s
 kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+say "Split-screen compare"
+# Held: turning compare on holds the settings of that moment as the right half;
+# the left keeps following changes. Checked against the same picture tapped
+# without a comparison, either way. Motion: the right half is the real frame.
+CSOCK="$WORK/cmp.sock"
+"$K" -c /dev/null --socket "$CSOCK" -i patterns:colour_bars -o null-paced -s "{$PB}" >"$WORK/cmp.log" 2>&1 &
+CPID=$!
+for _ in $(seq 100); do [[ -S "$CSOCK" ]] && break; sleep 0.1; done
+if python3 - "$CSOCK" "$WORK" <<'EOF'
+import json, os, socket, struct, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(req):
+    f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+def tap(name):
+    p = os.path.join(sys.argv[2], name + ".pfm")
+    time.sleep(0.6)  # a few frames with the new settings
+    assert ask({"cmd": "tap", "stage": "final", "path": p})["ok"]
+    for _ in range(200):
+        if os.path.exists(p) and os.path.getsize(p) > 0:
+            break
+        time.sleep(0.05)
+    time.sleep(0.2)
+    d = open(p, "rb").read().split(b"\n", 3)
+    w, h = map(int, d[1].split()); le = float(d[2]) < 0
+    def px(x, y):
+        return struct.unpack_from(("<" if le else ">") + "3f", d[3], 12 * ((h - 1 - y) * w + x))
+    return px
+near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) < 0.01
+b = tap("cmp_b")                                    # saturation 0
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "held"}}})
+ask({"cmd": "set_settings", "patch": {"look": {"saturation": -1}}})
+c = tap("cmp_split")
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "off"}}})
+a = tap("cmp_a")                                    # saturation -1
+for y in (60, 180, 300):
+    for x in (40, 200, 300, 340, 450, 600):
+        want = a(x, y) if x < 320 else b(x, y)
+        assert near(c(x, y), want), ("split picture", x, y, c(x, y), a(x, y), b(x, y))
+line = c(320, 180)
+assert all(abs(v - 0.5) < 0.02 for v in line), ("line at the split", line)
+assert not near(a(450, 180), b(450, 180)), "the two settings must differ here"
+r = ask({"cmd": "compare_hold"})
+assert r["ok"] and r["compare"]["mode"] == "held", r
+assert ask({"cmd": "get_saved"})["settings"]["compare"]["mode"] == "off", "compare must never be saved"
+print("left = current, right = held, line at the split; hold command; never saved")
+EOF
+then pass "compare held"; else fail "compare held"; tail -5 "$WORK/cmp.log"; fi
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null || true
+if run cmp_motion_off -i "file:$CLIP" -o "y4m:$WORK/cmp_mo_off.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true}}" >/dev/null &&
+   run cmp_motion -i "file:$CLIP" -o "y4m:$WORK/cmp_mo.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true},\"compare\":{\"mode\":\"motion\",\"line\":false}}" >/dev/null; then
+    # Right half: the real frame where the left is made (frame 2 is made), so
+    # only the right differs from the run without a comparison.
+    half_psnr() { # crop
+        ffmpeg -hide_banner -i "$WORK/cmp_mo_off.y4m" -i "$WORK/cmp_mo.y4m" -filter_complex \
+            "[0:v]select=eq(n\\,2),setpts=0,crop=$1[a];[1:v]select=eq(n\\,2),setpts=0,crop=$1[b];[a][b]psnr" \
+            -f null - 2>&1 | grep -o 'average:[0-9.inf]*' | cut -d: -f2
+    }
+    l=$(half_psnr "iw/2-8:ih:0:0")
+    r=$(half_psnr "iw/2-8:ih:iw/2+8:0")
+    if python3 -c "import sys; l, r = float('$l'), float('$r'); sys.exit(0 if l >= 40 and r < l - 3 else 1)" 2>/dev/null; then
+        pass "compare motion (left $l dB, right $r dB vs no compare)"
+    else fail "compare motion: left $l dB, right $r dB"; fi
+fi
+
+# ---------------------------------------------------------------------------
 say "Logging into the journal: priorities marked, no own timestamps"
 # systemd sets JOURNAL_STREAM to the device:inode of the stream it connected;
 # here a file stands in for the journal stream.

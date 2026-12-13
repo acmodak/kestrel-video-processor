@@ -124,3 +124,55 @@ TEST(settings_capture_port_names)
     CHECK(u.input.source == "testcapture");
     CHECK(settings_schema()["input.source"]["options"].dump().find("testcapture") == std::string::npos);
 }
+
+TEST(settings_compare_is_live_only)
+{
+    Settings s;
+    CHECK(s.compare.mode == "off");
+    Settings m = merge_settings(s, {{"compare", {{"mode", "held"}, {"split", 2.0}, {"line", false}}}});
+    CHECK(m.compare.mode == "held");
+    CHECK_NEAR(m.compare.split, 0.95, 1e-6); // clamped
+    CHECK(!m.compare.line);
+    CHECK(merge_settings(s, {{"compare", {{"mode", "sideways"}}}}).compare.mode == "off");
+    // Never saved: a restart never comes up split.
+    Settings p = persistable(m);
+    CHECK(p.compare.mode == "off");
+    CHECK(p.compare.line);
+    auto sc = settings_schema();
+    CHECK(sc["compare.mode"]["type"] == "choice");
+    CHECK(sc["compare.split"]["type"] == "float");
+    CHECK(sc["compare.line"]["type"] == "bool");
+}
+
+TEST(settings_compare_side_b_takes_picture_settings_only)
+{
+    Settings a, held;
+    a.display.peak_nits = 120;
+    a.display.output = "hdr10";
+    a.tonemap.curve = "kestrel";
+    a.tonemap.knee = 0.5f;
+    a.tonemap.scene_target = 30;
+    a.look.contrast = 0.3f;
+    a.aspect.mode = "nls";
+    held.display.peak_nits = 60;     // not B's to change: one display
+    held.display.output = "sdr_bt709";
+    held.tonemap.curve = "bt2390";
+    held.tonemap.knee = 0.7f;
+    held.tonemap.scene_target = 80;  // the tracker's: shared with A
+    held.look.contrast = -0.2f;
+    held.scaling.upscaler = "spline36";
+    held.calibration.enabled = true;
+    held.calibration.lut3d_path = "/tmp/b.cube";
+    held.aspect.mode = "fit";
+    Settings b = compare_side_b(a, held);
+    CHECK_NEAR(b.display.peak_nits, 120, 1e-6);
+    CHECK(b.display.output == "hdr10");
+    CHECK(b.tonemap.curve == "bt2390");
+    CHECK_NEAR(b.tonemap.knee, 0.7, 1e-6);
+    CHECK_NEAR(b.tonemap.scene_target, 30, 1e-6);
+    CHECK_NEAR(b.look.contrast, -0.2, 1e-6);
+    CHECK(b.scaling.upscaler == "spline36");
+    CHECK(b.calibration.enabled);
+    CHECK(b.calibration.lut3d_path == "/tmp/b.cube");
+    CHECK(b.aspect.mode == "nls");
+}

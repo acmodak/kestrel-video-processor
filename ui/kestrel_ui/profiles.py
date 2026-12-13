@@ -27,7 +27,8 @@ class Profiles:
 
     def save(self, name, settings):
         # Input/output/server choices belong to the box, not to a picture profile.
-        data = {k: v for k, v in settings.items() if k not in ("input", "output", "server", "log_level")}
+        # A split-screen comparison is a live look, never part of a profile.
+        data = {k: v for k, v in settings.items() if k not in ("input", "output", "server", "log_level", "compare")}
         # Track numbers belong to one film.
         for sec in ("audio", "subtitles"):
             if isinstance(data.get(sec), dict):

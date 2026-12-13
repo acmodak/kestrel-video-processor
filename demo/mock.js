@@ -436,6 +436,10 @@
       if (to == null) throw new Error('send {"to": seconds} or {"by": seconds}');
       return { to: seekTo(to) };
     }
+    if (head === "compare" && parts[1] === "hold") {
+      settings.compare = { ...settings.compare, mode: "held" };
+      return { compare: settings.compare };
+    }
     if (head === "pause") {
       setPaused(body && typeof body.on === "boolean" ? body.on : pausedAt == null);
       return { paused: pausedAt != null };

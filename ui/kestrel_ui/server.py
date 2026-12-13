@@ -42,6 +42,8 @@
     GET  /api/load              how busy the box is: CPU (box, engine, its threads), memory, GPU
     POST /api/seek              {"to": seconds} or {"by": seconds}: jump in the film playing
     POST /api/pause             {"on": true | false}, or {} to toggle
+    POST /api/compare/hold      hold the settings as they are now as the right half of
+                                the split-screen comparison (and show it) -> {"compare"}
     GET  /api/remote-debug      what Claude's kestrel-debug tools may do on the box, and
                                 their recent control commands
     POST /api/remote-debug      {"access": "off"|"read"|"control", "for": "1h"|"4h"|"restart"}
@@ -398,6 +400,9 @@ class Api:
                 return 400, {"error": "on must be true or false"}
             r = self._engine("pause", **({} if on is None else {"on": on}))
             return 200, {"paused": r.get("paused")}
+        if head == "compare" and parts[1:] == ["hold"] and method == "POST":
+            r = self._engine("compare_hold")
+            return 200, {"compare": r.get("compare")}
         if head == "room" and self.room:
             if len(parts) == 1 and method == "GET":
                 out = dict(self.room.snapshot(), config=self.room.config(), events=rm.EVENTS)

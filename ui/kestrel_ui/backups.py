@@ -27,6 +27,7 @@ LIVE_ONLY = {
     "calibration": ("generator",),
     "audio": ("track",),
     "subtitles": ("track",),
+    "compare": ("mode", "split", "line"),
 }
 # Restoring never switches what is playing.
 NOT_RESTORED = ("input",)
