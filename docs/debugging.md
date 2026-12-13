@@ -217,3 +217,20 @@ it starts with `kestrel_overview`.
   commands, reading `auth.json`, a free shell. Passwords, secrets and tokens
   are blanked in every answer.
 - Trace and tap files go to `/run/kestrel` or `/tmp` only.
+
+## Letting an agent session use sudo for a while
+
+An agent working on the box (Claude Code over SSH) can't type your sudo
+password. To let it install builds, restart services, mount shares or run
+bpftrace while it investigates, grant passwordless sudo for a set time:
+
+    scripts/agent-sudo.sh 2h       # asks for your password once
+    scripts/agent-sudo.sh status   # when it ends
+    scripts/agent-sudo.sh off      # end it now
+
+The grant is full root for the user who ran it, and it always ends: at the
+time given, with `off`, or at the next reboot (the rule lives in
+/run/sudoers.d). The first run adds /etc/sudoers.d/00-agent-sudo, one checked
+line that makes sudo read /run/sudoers.d. Tell the agent to use `sudo -n`, so
+it stops instead of waiting for a password once the grant has ended.
+
