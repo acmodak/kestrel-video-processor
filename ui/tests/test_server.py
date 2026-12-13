@@ -211,6 +211,15 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("track", patch["audio"])
         self.req("/api/profiles/T", "DELETE")
 
+    def test_profiles_never_keep_a_comparison(self):
+        self.req("/api/settings", "POST", {"compare": {"mode": "held", "split": 0.3}, "look": {"contrast": 0.2}})
+        self.req("/api/profiles/C", "POST")
+        self.req("/api/profiles/C/load", "POST")
+        patch = self.engine.calls[-1]["patch"]
+        self.assertNotIn("compare", patch)
+        self.assertEqual(patch["look"]["contrast"], 0.2)
+        self.req("/api/profiles/C", "DELETE")
+
     def test_bad_profile_name_rejected(self):
         self.assertEqual(self.req("/api/profiles/..%2Fetc", "POST")[0], 400)
 

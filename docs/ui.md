@@ -203,6 +203,23 @@ can really show. SDR sources are not tone mapped.
 everything here depends on it. Watch Peak over time while changing Smoothing:
 the teal line should follow scenes without visibly pumping.
 
+### Compare (split screen)
+
+Shows two versions of the picture side by side on the screen, split by a thin
+grey line, so a change can be judged on the real display rather than from
+memory. Also on the Motion page and in the on-screen Picture menu.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Compare | off, held, motion | off | **held:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Hold current settings as the right half** takes a new snapshot. **motion:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. |
+| Line position | 0.05 to 0.95 | 0.5 | Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
+| Show the line | on / off | on | A 2-pixel grey line at the split (4 pixels at 4K). |
+
+A comparison is never saved: a restart, a saved profile or Revert never
+brings one up, and Revert keeps one that is showing. It renders the picture a
+second time while it is on, so leave it off for normal watching. Subtitles,
+the menu and geometry correction are drawn over both halves alike.
+
 ## Picture shape
 
 ![Picture shape tab](img/ui/tab-shape.png)
@@ -887,7 +904,7 @@ when you press Save there.
 
 | Page | What is on it |
 |---|---|
-| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off |
+| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off, split-screen compare and its line position |
 | Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength, NLS squeeze, NLS crop |
 | Motion | Interpolation on/off, method, smoothness, game mode |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
@@ -986,6 +1003,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/auth/password` | `{"current": "...", "new": "..."}`; an empty `new` removes the password. Signs out everyone else |
 | `POST /api/seek` | `{"to": seconds}` jumps to that point of the film playing; `{"by": seconds}` jumps from where it is (negative goes back). Returns `{"to": seconds}` |
 | `POST /api/pause` | `{"on": true}` pauses, `{"on": false}` plays, `{}` toggles. Returns `{"paused": bool}` |
+| `POST /api/compare/hold` | Holds the settings as they are now as the right half of the split-screen comparison, and shows it. Returns `{"compare": {...}}` |
 | `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, slowed}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |

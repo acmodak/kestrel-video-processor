@@ -98,6 +98,8 @@ export class FakeEngine {
         return { ok: true, to: req.to ?? 100 + Number(req.by ?? 0) };
       case "pause":
         return { ok: true, paused: req.on ?? true };
+      case "compare_hold":
+        return { ok: true, compare: { mode: "held", split: 0.5, line: true } };
       case "projector":
         return { ok: true, memory: req.memory ?? 0, picture_mode: req.picture_mode ?? "", error: "" };
       case "log": {

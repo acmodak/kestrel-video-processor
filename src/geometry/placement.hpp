@@ -75,4 +75,11 @@ private:
     float kc_ = 1, ke_ = 1;
 };
 
+// Where the comparison line falls, in output pixels: x of the split and the
+// line's half width. Split-screen comparison.
+struct CompareLine {
+    float x = 0, half_width = 0;
+};
+CompareLine compare_line(const Placement &p, float split, int out_w);
+
 } // namespace kestrel

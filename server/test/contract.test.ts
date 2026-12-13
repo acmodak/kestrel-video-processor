@@ -131,6 +131,14 @@ for (const kind of kinds()) {
       assert.equal((await req(base, "/api/pause", { body: { on: "yes" } })).status, 400);
     });
 
+    test("compare/hold: holds the current settings as side B", async () => {
+      const r = await req(base, "/api/compare/hold", { body: {} });
+      assert.deepEqual([r.status, r.body], [200, { compare: { mode: "held", split: 0.5, line: true } }]);
+      assert.deepEqual(engine.last("compare_hold"), { cmd: "compare_hold" });
+      assert.equal((await req(base, "/api/compare/hold")).status, 404);
+      assert.equal((await req(base, "/api/compare", { body: {} })).status, 404);
+    });
+
     test("projector: memory and picture mode validated and forwarded", async () => {
       let r = await req(base, "/api/projector", { body: { memory: 3 } });
       assert.equal(r.status, 200);

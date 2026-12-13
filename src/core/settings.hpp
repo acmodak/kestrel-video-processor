@@ -258,6 +258,17 @@ struct OutputSettings {
     int queue_frames = 3;
 };
 
+// Split-screen comparison: the picture left of the line is the current
+// settings, right of it something to compare with. Live only (never saved).
+struct CompareSettings {
+    // off | held: the settings held when compare was turned on (or "hold" was
+    //            last pressed): curve, look, scaling and calibration LUT
+    //     | motion: the nearest real film frame (no interpolation)
+    std::string mode = "off";
+    float split = 0.5f;    // 0.05..0.95: where the line sits, across the picture
+    bool line = true;      // draw a thin line at the split
+};
+
 struct ServerSettings {
     bool enabled = true;
     std::string bind = "0.0.0.0";
@@ -278,6 +289,7 @@ struct Settings {
     SubtitleSettings subtitles;
     ProjectorSettings projector;
     OutputSettings output;
+    CompareSettings compare;
     ServerSettings server;
     std::string log_level = "info";
     // Debug logging writes a lot (every motion pair): it turns itself back to
@@ -294,6 +306,12 @@ void from_json(const nlohmann::json &j, Settings &s);
 // The settings as they are written to the config file: live-only choices
 // (alignment and calibration patterns, per-film track numbers) reset.
 Settings persistable(const Settings &s);
+
+// Side B of a "held" comparison: the held picture settings (curve shape,
+// look, scaling, calibration LUT) on top of the applied ones, so both halves
+// go to the same display in the same signal and share the measured scene
+// (the tracker's measuring, look-ahead and timing stay A's).
+Settings compare_side_b(const Settings &applied, const Settings &held);
 
 // Merge a partial JSON object (e.g. from the web UI) into settings.
 Settings merge_settings(const Settings &base, const nlohmann::json &patch);

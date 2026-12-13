@@ -46,6 +46,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, language
                                                 placement, margin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
                                                 max_frames, queue_frames)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CompareSettings, mode, split, line)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
 
 bool GeometrySettings::any_correction() const
@@ -203,7 +204,7 @@ void to_json(json &j, const Settings &s)
              {"geometry", s.geometry}, {"scaling", s.scaling},         {"interp", s.interp},
              {"calibration", s.calibration}, {"input", s.input},       {"audio", s.audio},
              {"subtitles", s.subtitles},       {"projector", s.projector},
-             {"output", s.output},
+             {"output", s.output},     {"compare", s.compare},
              {"server", s.server},     {"log_level", s.log_level},
              {"log_debug_hours", s.log_debug_hours}};
 }
@@ -225,6 +226,7 @@ void from_json(const json &j, Settings &s)
     s.subtitles = j.value("subtitles", d.subtitles);
     s.projector = j.value("projector", d.projector);
     s.output = j.value("output", d.output);
+    s.compare = j.value("compare", d.compare);
     s.server = j.value("server", d.server);
     s.log_level = j.value("log_level", d.log_level);
     s.log_debug_hours = j.value("log_debug_hours", d.log_debug_hours);
@@ -268,6 +270,7 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.bright_area_limit", 0, 5, [](Settings &s) { return &s.tonemap.bright_area_limit; }},
         {"tonemap.target_speed", 0.05f, 4, [](Settings &s) { return &s.tonemap.target_speed; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
+        {"compare.split", 0.05f, 0.95f, [](Settings &s) { return &s.compare.split; }},
         {"tonemap.scene_memory_s", 0, 120, [](Settings &s) { return &s.tonemap.scene_memory_s; }},
         {"look.shadows", -1, 1, [](Settings &s) { return &s.look.shadows; }},
         {"look.contrast", -1, 1, [](Settings &s) { return &s.look.contrast; }},
@@ -373,6 +376,7 @@ const std::vector<Choice> &choices()
         {"input.home", {"auto", "idle", "kodi"}, [](Settings &s) { return &s.input.home; }},
         {"input.kodi_host", {"kestrel", "sway"}, [](Settings &s) { return &s.input.kodi_host; }},
         {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
+        {"compare.mode", {"off", "held", "motion"}, [](Settings &s) { return &s.compare.mode; }},
     };
     return c;
 }
@@ -507,7 +511,27 @@ Settings persistable(const Settings &s)
     // Track numbers belong to one film.
     keep.audio.track = -1;
     keep.subtitles.track = -1;
+    // A comparison is a live look: never start up split.
+    keep.compare = CompareSettings{};
     return keep;
+}
+
+Settings compare_side_b(const Settings &applied, const Settings &held)
+{
+    Settings b = applied;
+    const ToneMapSettings &h = held.tonemap;
+    b.tonemap.enabled = h.enabled;
+    b.tonemap.curve = h.curve;
+    b.tonemap.knee = h.knee;
+    b.tonemap.steepness = h.steepness;
+    b.tonemap.knee_offset = h.knee_offset;
+    b.tonemap.contrast_recovery = h.contrast_recovery;
+    b.look = held.look;
+    b.scaling = held.scaling;
+    b.calibration.enabled = held.calibration.enabled;
+    b.calibration.lut3d_path = held.calibration.lut3d_path;
+    b.calibration.lut3d_path_hdr = held.calibration.lut3d_path_hdr;
+    return b;
 }
 
 bool save_settings(const std::string &path, const Settings &s, std::string *err)
@@ -547,7 +571,7 @@ json settings_schema()
     }
     for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.occlusion_mask", "calibration.lut_on_patterns",
-                          "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough"})
+                          "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",

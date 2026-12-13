@@ -12,6 +12,7 @@
 #include <libplacebo/shaders/sampling.h>
 #include <libplacebo/tone_mapping.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 
@@ -75,6 +76,7 @@ Pipeline::~Pipeline()
     pl_tex_destroy(ctx_.gpu(), &inter_);
     pl_tex_destroy(ctx_.gpu(), &final_);
     pl_tex_destroy(ctx_.gpu(), &patch_tex_);
+    drop_compare();
 }
 
 // Kestrel's own curve (analysis/tone_curve.hpp) as a libplacebo tone-map
@@ -234,10 +236,9 @@ void Pipeline::update_warp(const Placement &p, const GeometrySettings &g, int ou
     warp_->set_map(build_warp_map(p, g, out_w, out_h), warp_params_for(g, s_.display.output == "hdr10"));
 }
 
-bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
-                      const Placement &p, const pl_frame &target_in)
+bool Pipeline::draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d, const Placement &p,
+                    pl_frame dst, bool dither, bool timed) const
 {
-    pl_gpu gpu = ctx_.gpu();
     pl_frame image = working_pl_frame(src);
     image.crop = {p.src.x0, p.src.y0, p.src.x1, p.src.y1};
 
@@ -272,37 +273,106 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     params.deband_params = s_.scaling.deband ? &deband : nullptr;
     params.color_map_params = &cmap;
     params.peak_detect_params = nullptr; // the look-ahead tracker decides the peak
-    params.dither_params = &pl_dither_default_params;
+    params.dither_params = dither ? &pl_dither_default_params : nullptr;
     if (s_.look.any_adjust()) {
         params.hooks = look_hooks_;
         params.num_hooks = 1;
     }
-    ctx_.time_render(params, GpuStage::Render);
+    if (timed)
+        ctx_.time_render(params, GpuStage::Render);
 
-    const bool post = needs_post(p);
-    last_post_ms_ = 0;
-    pl_frame target = target_in;
-    target.crop = {p.dst.x0, p.dst.y0, p.dst.x1, p.dst.y1};
+    dst.crop = {p.dst.x0, p.dst.y0, p.dst.x1, p.dst.y1};
     if (lut_) {
-        target.lut = lut_;
-        target.lut_type = PL_LUT_NATIVE;
+        dst.lut = lut_;
+        dst.lut_type = PL_LUT_NATIVE;
     }
+    return pl_render_image(ctx_.renderer(), &image, &dst, &params);
+}
+
+void Pipeline::drop_compare()
+{
+    pl_tex_destroy(ctx_.gpu(), &cmp_b_);
+    pl_tex_destroy(ctx_.gpu(), &cmp_out_);
+}
+
+// inter_ (side A) and cmp_b_ (side B) -> cmp_out_, which then becomes inter_.
+bool Pipeline::join_compare(const Placement &p, const CompareView &cmp, int ow, int oh)
+{
+    pl_gpu gpu = ctx_.gpu();
+    if (!tex_ensure(gpu, &cmp_out_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
+        return false;
+    const CompareLine l = compare_line(p, cmp.split, ow);
+    float line[4] = {l.x, cmp.line ? l.half_width : 0.0f, p.dst.y0, p.dst.y1};
+    // Mid grey in whatever the output encodes (SDR gamma or PQ: ~18 % / ~90 nits).
+    float grey = 0.5f;
+    pl_shader_desc descs[2] = {};
+    descs[0].desc = {.name = "cmp_a", .type = PL_DESC_SAMPLED_TEX};
+    descs[0].binding = {.object = inter_, .address_mode = PL_TEX_ADDRESS_CLAMP,
+                        .sample_mode = PL_TEX_SAMPLE_NEAREST};
+    descs[1].desc = {.name = "cmp_b", .type = PL_DESC_SAMPLED_TEX};
+    descs[1].binding = {.object = cmp_b_, .address_mode = PL_TEX_ADDRESS_CLAMP,
+                        .sample_mode = PL_TEX_SAMPLE_NEAREST};
+    pl_shader_var vars[] = {
+        {.var = pl_var_vec4("cmp_line"), .data = line, .dynamic = true},
+        {.var = pl_var_float("cmp_grey"), .data = &grey},
+    };
+    pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
+    pl_custom_shader cs{};
+    cs.description = "kestrel compare";
+    cs.body = R"(
+        ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+        vec2 c = vec2(px) + 0.5;
+        color = c.x < cmp_line.x ? texelFetch(cmp_a, px, 0) : texelFetch(cmp_b, px, 0);
+        if (abs(c.x - cmp_line.x) < cmp_line.y && c.y >= cmp_line.z && c.y < cmp_line.w)
+            color = vec4(vec3(cmp_grey), 1.0);
+    )";
+    cs.input = PL_SHADER_SIG_NONE;
+    cs.output = PL_SHADER_SIG_COLOR;
+    cs.descriptors = descs;
+    cs.num_descriptors = 2;
+    cs.variables = vars;
+    cs.num_variables = 2;
+    cs.compute = true;
+    cs.output_w = ow;
+    cs.output_h = oh;
+    if (!pl_shader_custom(sh, &cs)) {
+        pl_dispatch_abort(ctx_.dispatch(), &sh);
+        return false;
+    }
+    if (!dispatch_run(ctx_.dispatch(), &sh, cmp_out_))
+        return false;
+    std::swap(inter_, cmp_out_);
+    return true;
+}
+
+bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
+                      const Placement &p, const pl_frame &target_in, const CompareView *cmp)
+{
+    pl_gpu gpu = ctx_.gpu();
+    const bool split = cmp && cmp->b && cmp->b_src && cmp->b_src->tex;
+    const bool post = split || needs_post(p);
+    last_post_ms_ = 0;
     if (!post)
-        return pl_render_image(ctx_.renderer(), &image, &target, &params);
+        return draw(src, source_is_hdr, d, p, target_in, true, true);
 
     // Render into an output-sized intermediate in the output encoding, then warp.
     pl_tex tgt_tex = target_in.planes[0].texture;
     const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
     if (!tex_ensure(gpu, &inter_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
         return false;
-    pl_frame inter = inter_frame(target_in);
-    inter.crop = target.crop;
-    inter.lut = target.lut;
-    inter.lut_type = target.lut_type;
-    params.dither_params = nullptr; // dither once, at the end
-    if (!pl_render_image(ctx_.renderer(), &image, &inter, &params))
+    // Dither once, at the end.
+    if (!draw(src, source_is_hdr, d, p, inter_frame(target_in), false, true))
         return false;
     const auto t_post = std::chrono::steady_clock::now();
+    if (split) {
+        if (!tex_ensure(gpu, &cmp_b_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
+            return false;
+        pl_frame b = inter_frame(target_in);
+        b.planes[0].texture = cmp_b_;
+        if (!cmp->b->draw(*cmp->b_src, source_is_hdr, d, p, b, false, false) ||
+            !join_compare(p, *cmp, ow, oh))
+            return false;
+    }
     const bool ok = warp_to_target(target_in, p);
     last_post_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_post).count();
     return ok;

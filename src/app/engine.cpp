@@ -350,14 +350,50 @@ float Engine::tracker_target_speed() const
     return float(std::max(settings_.tonemap.target_speed, 0.0f) / fps);
 }
 
+// Turning a "held" comparison on holds the settings from just before (side B,
+// while the left keeps following every change); turning it off forgets them.
+// Call with settings_m_ held.
+void Engine::note_compare_change(const Settings &before)
+{
+    const bool was = before.compare.mode == "held", now_held = pending_.compare.mode == "held";
+    if (now_held && !was && !held_valid_) {
+        held_ = before;
+        held_valid_ = true;
+        KLOGI("engine", "compare: settings held as B");
+    } else if (!now_held) {
+        held_valid_ = false;
+    }
+}
+
+void Engine::configure_compare(const Settings &held)
+{
+    if (settings_.compare.mode != "held") {
+        cmp_pipe_.reset();
+        if (settings_.compare.mode == "off")
+            pipeline_->drop_compare();
+        return;
+    }
+    if (!cmp_pipe_)
+        cmp_pipe_ = std::make_unique<Pipeline>(*ctx_);
+    Settings b = compare_side_b(settings_, held);
+    // The same debug bypasses and per-source rules as side A.
+    if (bypass_.tonemap) b.tonemap.enabled = false;
+    if (bypass_.lut) b.calibration.enabled = false;
+    if (settings_.input.source == "patterns" || settings_.input.source == "kodi")
+        b.tonemap.contrast_recovery = 0.0f;
+    cmp_pipe_->configure(b);
+}
+
 void Engine::apply_settings_if_changed()
 {
     uint64_t v = settings_version_.load();
     if (v == applied_version_)
         return;
     bool interp_wanted = false;
+    Settings held;
     {
         std::lock_guard<std::mutex> lk(settings_m_);
+        held = held_valid_ ? held_ : pending_;
         if (pending_.log_level != settings_.log_level) {
             set_log_level(parse_log_level(pending_.log_level));
             debug_since_ = log_level() == LogLevel::Debug ? clk::now() : clk::time_point{};
@@ -468,6 +504,7 @@ void Engine::apply_settings_if_changed()
     }
     pipeline_->configure(settings_);
     sink_->set_color(pipeline_->output_color());
+    configure_compare(held);
     projector_.configure(settings_.projector);
     generator_.configure(settings_.calibration.generator == "resolve", settings_.calibration.generator_host,
                          settings_.calibration.generator_port);
@@ -1390,7 +1427,17 @@ bool Engine::present_one()
     if (ok && sink_->realtime())
         fit_target_color(target);
     take_cpu_work(); // count only what the render call does
-    ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target);
+    CompareView cmp;
+    if (settings_.compare.mode == "held" && cmp_pipe_) {
+        cmp.b = cmp_pipe_.get();
+        cmp.b_src = show;
+    } else if (settings_.compare.mode == "motion") {
+        cmp.b = pipeline_.get();
+        cmp.b_src = &nearest->working; // the real frame, where the left shows the made one
+    }
+    cmp.split = settings_.compare.split;
+    cmp.line = settings_.compare.line;
+    ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target, cmp.b ? &cmp : nullptr);
     double t_render = ms_since(t_r);
     const CpuWorkTally work = take_cpu_work();
     const double t_post = pipeline_->last_post_ms();
@@ -1791,7 +1838,9 @@ void Engine::do_action(const std::string &a)
                 osd_last_key_ = now();
                 if (!patch.is_null()) {
                     std::lock_guard<std::mutex> lk(settings_m_);
+                    const Settings before = pending_;
                     pending_ = merge_settings(pending_, patch);
+                    note_compare_change(before);
                     settings_version_++;
                 }
                 return;
@@ -2550,6 +2599,7 @@ json Engine::handle(const json &req)
         back.calibration.generator = pending_.calibration.generator;
         back.audio.track = pending_.audio.track;
         back.subtitles.track = pending_.subtitles.track;
+        back.compare = pending_.compare; // a comparison stays up (B as held)
         pending_ = back;
         pending_.sanitize();
         settings_version_++;
@@ -2572,9 +2622,23 @@ json Engine::handle(const json &req)
         if (!req.contains("patch") || !req["patch"].is_object())
             return {{"ok", false}, {"error", "missing patch object"}};
         std::lock_guard<std::mutex> lk(settings_m_);
+        const Settings before = pending_;
         pending_ = merge_settings(pending_, req["patch"]);
+        note_compare_change(before);
         settings_version_++;
         return {{"ok", true}, {"settings", pending_}};
+    }
+    if (cmd == "compare_hold") {
+        // Hold the settings as they are now as the comparison's side B, and
+        // show the comparison if it is off.
+        std::lock_guard<std::mutex> lk(settings_m_);
+        held_ = pending_;
+        held_valid_ = true;
+        if (pending_.compare.mode != "held")
+            pending_.compare.mode = "held";
+        settings_version_++;
+        KLOGI("engine", "compare: current settings held as B");
+        return {{"ok", true}, {"compare", json(pending_)["compare"]}};
     }
     if (cmd == "home") {
         // Back to the home input (input.home; auto = Kodi's menus when Kodi

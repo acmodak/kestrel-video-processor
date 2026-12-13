@@ -34,6 +34,11 @@
   "lut3d_path_hdr": "",
   "lut_on_patterns": false
  },
+ "compare": {
+  "line": true,
+  "mode": "off",
+  "split": 0.5
+ },
  "display": {
   "black_nits": 0.004999999888241291,
   "gamma": "bt1886",
