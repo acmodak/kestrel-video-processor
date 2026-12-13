@@ -602,7 +602,10 @@ say "Split-screen compare"
 # the left keeps following changes. Checked against the same picture tapped
 # without a comparison, either way. Motion: the right half is the real frame.
 CSOCK="$WORK/cmp.sock"
-"$K" -c /dev/null --socket "$CSOCK" -i patterns:colour_bars -o null-paced -s "{$PB}" >"$WORK/cmp.log" 2>&1 &
+# Tone mapping off: its curve glides in over a number of frames, which takes
+# seconds on a slow software GPU; the comparison doesn't need it.
+"$K" -c /dev/null --socket "$CSOCK" -i patterns:colour_bars -o null-paced \
+    -s "{$PB,\"tonemap\":{\"enabled\":false}}" >"$WORK/cmp.log" 2>&1 &
 CPID=$!
 for _ in $(seq 100); do [[ -S "$CSOCK" ]] && break; sleep 0.1; done
 if python3 - "$CSOCK" "$WORK" <<'EOF'
@@ -627,16 +630,26 @@ def tap(name):
         return struct.unpack_from(("<" if le else ">") + "3f", d[3], 12 * ((h - 1 - y) * w + x))
     return px
 near = lambda a, b: max(abs(p - q) for p, q in zip(a, b)) < 0.01
-b = tap("cmp_b")                                    # saturation 0
+SPOTS = [(x, y) for y in (60, 180, 300) for x in (40, 200, 300, 340, 450, 600)]
+def settled(name):
+    # Wait until two taps in a row agree (settings reach the screen within a
+    # few frames, which can take a while on a slow runner).
+    prev = tap(name + "_0")
+    for i in range(1, 20):
+        cur = tap(name + "_" + str(i))
+        if all(max(abs(p - q) for p, q in zip(prev(*xy), cur(*xy))) < 0.002 for xy in SPOTS):
+            return cur
+        prev = cur
+    raise AssertionError("picture never settled: " + name)
+b = settled("cmp_b")                                # saturation 0
 ask({"cmd": "set_settings", "patch": {"compare": {"mode": "held"}}})
 ask({"cmd": "set_settings", "patch": {"look": {"saturation": -1}}})
-c = tap("cmp_split")
+c = settled("cmp_split")
 ask({"cmd": "set_settings", "patch": {"compare": {"mode": "off"}}})
-a = tap("cmp_a")                                    # saturation -1
-for y in (60, 180, 300):
-    for x in (40, 200, 300, 340, 450, 600):
-        want = a(x, y) if x < 320 else b(x, y)
-        assert near(c(x, y), want), ("split picture", x, y, c(x, y), a(x, y), b(x, y))
+a = settled("cmp_a")                                # saturation -1
+for x, y in SPOTS:
+    want = a(x, y) if x < 320 else b(x, y)
+    assert near(c(x, y), want), ("split picture", x, y, c(x, y), a(x, y), b(x, y))
 line = c(320, 180)
 assert all(abs(v - 0.5) < 0.02 for v in line), ("line at the split", line)
 assert not near(a(450, 180), b(450, 180)), "the two settings must differ here"
@@ -647,8 +660,8 @@ print("left = current, right = held, line at the split; hold command; never save
 EOF
 then pass "compare held"; else fail "compare held"; tail -5 "$WORK/cmp.log"; fi
 kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null || true
-if run cmp_motion_off -i "file:$CLIP" -o "y4m:$WORK/cmp_mo_off.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true}}" >/dev/null &&
-   run cmp_motion -i "file:$CLIP" -o "y4m:$WORK/cmp_mo.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true},\"compare\":{\"mode\":\"motion\",\"line\":false}}" >/dev/null; then
+if run cmp_motion_off -i "file:$CLIP" -o "y4m:$WORK/cmp_mo_off.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true}}" &&
+   run cmp_motion -i "file:$CLIP" -o "y4m:$WORK/cmp_mo.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true},\"compare\":{\"mode\":\"motion\",\"line\":false}}"; then
     # Right half: the real frame where the left is made (frame 2 is made), so
     # only the right differs from the run without a comparison.
     half_psnr() { # crop
