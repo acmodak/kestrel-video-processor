@@ -132,7 +132,19 @@ if [[ -n "$DECKLINK" ]]; then
     [[ -f "$DECKLINK/DeckLinkAPI.h" ]] || { echo "no DeckLinkAPI.h in $DECKLINK" >&2; exit 1; }
     CMAKE_ARGS+=(-DKESTREL_WITH_DECKLINK=ON -DDECKLINK_SDK_DIR="$DECKLINK")
 fi
-if [[ -n "$TENSORRT" ]]; then
+# RIFE on TensorRT: asked for, or already in this build or installed (so an
+# update without --tensorrt keeps it, as for ncnn above). TensorRT in a system
+# path needs no directory, so "keep" can mean an empty TENSORRT_DIR.
+KEEP_TRT=0
+if [[ -z "$TENSORRT" ]]; then
+    if grep -q '^KESTREL_WITH_TENSORRT:BOOL=ON' "$ROOT/build/CMakeCache.txt" 2>/dev/null ||
+        [[ -f "$PREFIX/lib/kestrel/libkestrel-rife-trt.so" ]]; then
+        KEEP_TRT=1
+        TENSORRT=$(sed -n 's/^TENSORRT_DIR:[A-Z]*=//p' "$ROOT/build/CMakeCache.txt" 2>/dev/null)
+        echo "keeping RIFE on TensorRT (this build or install had it)"
+    fi
+fi
+if [[ -n "$TENSORRT" || $KEEP_TRT -eq 1 ]]; then
     CMAKE_ARGS+=(-DKESTREL_WITH_TENSORRT=ON -DTENSORRT_DIR="$TENSORRT")
 fi
 run cmake -S "$ROOT" -B "$ROOT/build" "${CMAKE_ARGS[@]}"
