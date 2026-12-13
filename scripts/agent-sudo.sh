@@ -10,22 +10,23 @@
 #
 # The grant is for the user who runs this (not root), and it is full root:
 # keep windows short. It always ends: at the time given, with "off", or at
-# the next reboot (the rule lives in /run, which a reboot empties).
+# the next reboot.
 #
-# How: /etc/sudoers.d/00-agent-sudo (written once, checked with visudo) makes
-# sudo also read /run/sudoers.d; a grant is /run/sudoers.d/agent-sudo, and a
-# systemd timer deletes it at the end.
+# How: the grant is one rule, /etc/sudoers.d/zz-agent-sudo (checked with
+# visudo first). A systemd timer deletes it at the end, and
+# /etc/tmpfiles.d/agent-sudo.conf has systemd-tmpfiles delete it at every
+# boot. Works with sudo and with sudo-rs (Ubuntu 26.04's default).
 set -euo pipefail
 
-INCLUDE=/etc/sudoers.d/00-agent-sudo
-RUNDIR=/run/sudoers.d
-RULE=$RUNDIR/agent-sudo
+DIR=/etc/sudoers.d
+RULE=$DIR/zz-agent-sudo
+TMPFILES=/etc/tmpfiles.d/agent-sudo.conf
 UNIT=agent-sudo-expire
 
 die() { echo "agent-sudo: $*" >&2; exit 1; }
 
 usage() {
-    sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -53,6 +54,12 @@ ends_at() {
         awk '{print $1, $2, $3, $4}'
 }
 
+# Leftover from the first version of this script, which sudo-rs can't read
+# once /run/sudoers.d is gone (after a reboot): remove it.
+if [[ -e $DIR/00-agent-sudo ]] && grep -q '@includedir /run/sudoers.d' "$DIR/00-agent-sudo"; then
+    rm -f "$DIR/00-agent-sudo"
+fi
+
 case "$arg" in
     off)
         rm -f "$RULE"
@@ -62,7 +69,7 @@ case "$arg" in
         ;;
     status)
         if [[ -e $RULE ]]; then
-            who=$(awk '{print $1; exit}' "$RULE")
+            who=$(awk '!/^#/ {print $1; exit}' "$RULE")
             echo "agent-sudo: $who has passwordless sudo until $(ends_at) (or the next reboot)"
         else
             echo "agent-sudo: no grant"
@@ -77,31 +84,30 @@ esac
 id "$user" >/dev/null 2>&1 || die "no such user: $user"
 command -v visudo >/dev/null || die "visudo not found"
 command -v systemd-run >/dev/null || die "systemd-run not found"
+[[ -d $DIR ]] || die "$DIR missing: this sudo doesn't read a drop-in folder"
 
-# Once: let sudo read rules from /run/sudoers.d. Checked before it's put in place.
-if [[ ! -e $INCLUDE ]]; then
-    tmp=$(mktemp)
-    printf '# Written by kestrel scripts/agent-sudo.sh: temporary grants live in %s\n@includedir %s\n' \
-        "$RUNDIR" "$RUNDIR" >"$tmp"
-    chmod 440 "$tmp"
-    visudo -cqf "$tmp" || { rm -f "$tmp"; die "sudo rejected the include line; nothing changed"; }
-    chown root:root "$tmp"
-    mv "$tmp" "$INCLUDE"
+# Once: delete any grant at boot, so none outlives a restart.
+if [[ ! -e $TMPFILES ]]; then
+    printf '# Written by kestrel scripts/agent-sudo.sh: remove its grant at every boot\nr %s\n' "$RULE" >"$TMPFILES"
+    chmod 644 "$TMPFILES"
 fi
 
-mkdir -p "$RUNDIR"
-chmod 750 "$RUNDIR"
-tmp=$(mktemp -p "$RUNDIR" .agent-sudo.XXXXXX)
-printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$user" >"$tmp"
+# Written under a name sudo skips (it contains a dot), checked, then moved in.
+tmp=$(mktemp "$DIR/.agent-sudo.XXXXXX")
+printf '# agent-sudo.sh grant for %s, set %s; removed at the end, by "off" or at boot\n%s ALL=(ALL) NOPASSWD: ALL\n' \
+    "$user" "$(date '+%F %T')" "$user" >"$tmp"
 chmod 440 "$tmp"
-visudo -cqf "$tmp" || { rm -f "$tmp"; die "sudo rejected the rule; nothing changed"; }
+visudo -cqf "$tmp" >/dev/null || { rm -f "$tmp"; die "sudo rejected the rule; nothing changed"; }
 mv "$tmp" "$RULE"
+if ! visudo -cq >/dev/null; then
+    rm -f "$RULE"
+    die "sudo's configuration didn't check out with the grant; removed it, nothing changed"
+fi
 
 # One end time: replace any earlier grant's timer.
 stop_timers
 systemd-run --quiet --collect --on-active="$arg" --unit="$UNIT-$(date +%s)" \
     --description="End agent-sudo grant for $user" /usr/bin/rm -f "$RULE"
-visudo -cq || { rm -f "$RULE"; stop_timers; die "sudo's configuration didn't check out; grant removed"; }
 
 echo "agent-sudo: $user has passwordless sudo until $(ends_at) (or the next reboot)"
 echo "agent-sudo: tell the agent to use 'sudo -n', so it stops instead of asking once the grant ends"

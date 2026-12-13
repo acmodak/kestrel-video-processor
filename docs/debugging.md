@@ -229,8 +229,9 @@ bpftrace while it investigates, grant passwordless sudo for a set time:
     scripts/agent-sudo.sh off      # end it now
 
 The grant is full root for the user who ran it, and it always ends: at the
-time given, with `off`, or at the next reboot (the rule lives in
-/run/sudoers.d). The first run adds /etc/sudoers.d/00-agent-sudo, one checked
-line that makes sudo read /run/sudoers.d. Tell the agent to use `sudo -n`, so
-it stops instead of waiting for a password once the grant has ended.
-
+time given, with `off`, or at the next reboot. It is one rule,
+/etc/sudoers.d/zz-agent-sudo, checked with visudo before it goes in; a
+systemd timer removes it at the end, and /etc/tmpfiles.d/agent-sudo.conf
+removes it at every boot. It works with classic sudo and with sudo-rs
+(Ubuntu 26.04's default). Tell the agent to use `sudo -n`, so it stops
+instead of waiting for a password once the grant has ended.
