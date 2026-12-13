@@ -51,14 +51,19 @@ sets how readily it falls back.
 - **Motion that cannot be followed is treated like a cut** (`interp.flow_fail`,
   default 80 %). Each pair's motion is checked forward against backward; when
   more of the picture than this fails (a whip pan, a flash, a car whipping past
-  the camera), the pair is shown as real frames, the same as at a cut. Below the
-  limit, interpolation fades out over the last 15 points (full at limit − 15,
-  none at the limit), and each pair is pulled down by the worst of its two
-  neighbours on each side (to ⅓ next door, ⅔ two away, never across a cut).
-  So a shot whose pairs straddle the limit is shown as film throughout instead
-  of flicking between made and real frames. Ordinary motion stays below ~30 %
-  with RIFE; the chase at 2:43 in The Fast and the Furious reaches 45–78 %,
-  which is where RIFE's made frames break up. 45 catches those; 100 turns it off.
+  the camera), the pair is shown as real frames, the same as at a cut. And the
+  whole shot turns to film (real frames at the film's own cadence) as soon as
+  one pair comes within 5 points of the limit, easing out over the two pairs
+  before it. It stays film until the next cut, or until 2 s of motion 15 points
+  or more under the limit. A single bad pair with the next one clearly fine
+  is a cut the brightness check missed (motion across a cut never checks
+  out): only that pair is shown as real frames, and the next shot stays
+  smooth. Fading strength pair by pair instead gave the worst
+  of both: frames held and skipped unevenly (stutter), and made frames that
+  were still broken. Ordinary motion stays below ~30 % with RIFE; the chase at
+  2:35–2:48 in The Fast and the Furious reaches 45–78 %, which is where RIFE's
+  made frames break up into smears and double edges. 50 catches those; 100
+  turns it off.
 - **A jump in light is not a cut** (`interp.cut_match`, default 0.6). The tone
   tracker marks a scene change wherever the average brightness jumps, and
   interpolation used to stop at every one of them, so flashing light (strobes,
