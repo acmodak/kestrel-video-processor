@@ -59,6 +59,11 @@
     GET  /api/luts              calibration LUTs on the box
     POST /api/luts/<name>       upload a .cube (raw body, up to 64 MB)
     DELETE /api/luts/<name>
+    GET  /api/system            services (state, since, restarts), box uptime, whether the
+                                web UI may restart/reboot ("allowed"), pending action, error
+    POST /api/system/restart/<unit>   kestreld | kestrel-ui | kestrel-kodi (also starts it)
+    POST /api/system/restart-all      engine, Kodi if it is on, then the web UI
+    POST /api/system/reboot           the whole box (a second after answering)
 
 Standard library only, so it runs on a minimal system.
 """
@@ -83,6 +88,7 @@ from .png import encode_rgb
 from .profiles import Profiles
 from .load import Load
 from .remote_debug import RemoteDebug
+from .system import System
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (React); see docs/build.md
 mimetypes.add_type("font/woff2", ".woff2")
@@ -140,8 +146,9 @@ def _paths(patch, prefix=""):
 
 class Api:
     def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
-                 daily=None, remote_debug=None, load=None):
+                 daily=None, remote_debug=None, load=None, system=None):
         self.engine = engine
+        self.system = system  # system.System (or None)
         self.load = load  # load.Load (or None)
         self.remote_debug = remote_debug  # remote_debug.RemoteDebug (or None)
         self.daily = daily  # archive.DailyLogs (or None)
@@ -342,6 +349,18 @@ class Api:
                 self.luts.delete(parts[1])
                 slog.info("LUT %s deleted", parts[1])
                 return 200, {"deleted": parts[1]}
+        if head == "system" and self.system:
+            try:
+                if len(parts) == 1 and method == "GET":
+                    return 200, self.system.status()
+                if len(parts) == 3 and parts[1] == "restart" and method == "POST":
+                    return 200, self.system.restart(parts[2])
+                if len(parts) == 2 and parts[1] == "restart-all" and method == "POST":
+                    return 200, self.system.restart_all()
+                if len(parts) == 2 and parts[1] == "reboot" and method == "POST":
+                    return 200, self.system.reboot()
+            except PermissionError as e:
+                return 403, {"error": str(e)}
         if head == "load" and len(parts) == 1 and method == "GET":
             return 200, self.load.get() if self.load else {}
         if head == "remote-debug" and len(parts) == 1 and self.remote_debug:
@@ -591,7 +610,7 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
     load = Load()
     load.start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation, auth, daily, RemoteDebug(state_dir), load)
+              room, automation, auth, daily, RemoteDebug(state_dir), load, System())
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)

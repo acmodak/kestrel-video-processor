@@ -208,6 +208,15 @@ if [[ $SERVICE -eq 1 ]]; then
     if [[ "$PREFIX" != /usr ]]; then
         install -m644 "$ROOT/packaging/udev/60-kestrel.rules" /etc/udev/rules.d/60-kestrel.rules
     fi
+    # Restart and reboot buttons (Set-up > System): polkit decides, with
+    # Kestrel's rule; polkitd reads only /usr/share and /etc, not /usr/local.
+    if command -v apt-get >/dev/null && ! dpkg-query -W -f='${Status}' polkitd 2>/dev/null | grep -q 'ok installed'; then
+        apt-get install -y -qq polkitd || warn "polkitd not installed: the System page cannot restart or reboot"
+    fi
+    if [[ "$PREFIX" != /usr ]]; then
+        install -d -m 755 /etc/polkit-1/rules.d
+        install -m644 "$ROOT/packaging/polkit/60-kestrel.rules" /etc/polkit-1/rules.d/60-kestrel.rules
+    fi
     udevadm control --reload 2>/dev/null || true
     udevadm trigger --action=change --sysname-match=cpu_dma_latency 2>/dev/null || true
     if [[ $KEEP_DESKTOP -eq 0 ]] && systemctl is-active --quiet display-manager 2>/dev/null; then

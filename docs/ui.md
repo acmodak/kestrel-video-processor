@@ -815,6 +815,22 @@ The box speaks plain HTTP, which is not encrypted, so the password crosses the
 network as typed. Keep the box on your home network; to reach it from outside,
 use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
 
+## System
+
+Kestrel's three services with their state (running for how long, stopped,
+failed, restarted by itself n times) and a Restart (or Start) button each:
+the engine (kestreld), this web UI (kestrel-ui) and Kodi (kestrel-kodi).
+Restart all of Kestrel restarts the engine, Kodi when it is switched on, and
+then the web UI. Reboot restarts the whole box. Every button asks for a second
+click; the page reconnects by itself after a web UI restart or a reboot.
+
+The web UI runs as the `kestrel` user, so it asks systemd, and polkit decides.
+Kestrel's polkit rule (`60-kestrel.rules`, installed by the package and by
+`scripts/install.sh`, which also installs `polkitd`) lets that user start or
+restart only these three services and reboot; not stop them, not power off,
+not touch any other service. Without polkitd or the rule the page says so and
+the buttons answer 403.
+
 ## Logs
 
 The last lines of the engine and of the web UI server, newest first, every
@@ -932,6 +948,10 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |
 | `POST /api/save` | Keep the current settings after a restart |
 | `POST /api/revert` | Back to the saved settings |
+| `GET /api/system` | Services (`unit`, `active`, `enabled`, `since`, `restarts`), `uptime_s`, `hostname`, `allowed` (polkit rule present), `pending`, `error` |
+| `POST /api/system/restart/<unit>` | `kestreld`, `kestrel-ui` or `kestrel-kodi`: restart (or start). 403 when polkit doesn't allow it |
+| `POST /api/system/restart-all` | Engine, Kodi if switched on, then the web UI |
+| `POST /api/system/reboot` | Reboot the box (a second after answering) |
 | `GET /api/layers` | `{"unsaved": bool, "base": bool, "base_differs": [setting paths]}` |
 | `POST /api/base` | Keep the current settings as the base |
 | `POST /api/base/restore` | Make the base settings active (Save keeps them) |
