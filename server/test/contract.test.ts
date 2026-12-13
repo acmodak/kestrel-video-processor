@@ -105,6 +105,8 @@ for (const kind of kinds()) {
       const r = await req(base, "/api/key/menu", { method: "POST" });
       assert.deepEqual([r.status, r.body], [200, { sent: "menu" }]);
       assert.deepEqual(engine.last("key"), { cmd: "key", name: "menu" });
+      const o = await req(base, "/api/key/osd", { method: "POST" }); // Kestrel's menu over Kodi's
+      assert.deepEqual([o.status, o.body], [200, { sent: "osd" }]);
       assert.equal((await req(base, "/api/key/reboot", { method: "POST" })).status, 400);
     });
 

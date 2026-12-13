@@ -1773,9 +1773,16 @@ void Engine::do_action(const std::string &a)
 {
     KLOGD("engine", "action %s", a.c_str());
     if (a.rfind("key:", 0) == 0) {
-        const std::string k = a.substr(4);
+        std::string k = a.substr(4);
+        // "osd": Kestrel's own menu, whatever is on screen. Kodi's menus get
+        // every other key, Menu included, so this is how Kodi (its "Kestrel"
+        // menu item, script.kestrel.osd) opens it. Once it is open the remote's
+        // keys come here (keys_to_kodi), and Back or Menu hands them back.
+        const bool osd = k == "osd";
+        if (osd)
+            k = "menu";
         // The menu takes the key when it is open (or being opened during playback).
-        if (source_ || menu_.open()) {
+        if (source_ || menu_.open() || osd) {
             json patch;
             json cur;
             {
@@ -2613,8 +2620,9 @@ json Engine::handle(const json &req)
     }
     if (cmd == "key") {
         // Remote keys from outside (web page, CEC bridge, home automation):
-        // menu, info, up, down, left, right, ok, back.
-        static const std::vector<std::string> ok = {"menu", "info", "up", "down", "left", "right", "ok", "back"};
+        // menu, info, up, down, left, right, ok, back; osd opens Kestrel's menu
+        // even over Kodi's menus (which otherwise get every key).
+        static const std::vector<std::string> ok = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"};
         std::string k = req.value("name", "");
         if (std::find(ok.begin(), ok.end(), k) == ok.end())
             return {{"ok", false}, {"error", "unknown key"}};

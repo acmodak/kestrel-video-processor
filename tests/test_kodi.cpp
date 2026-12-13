@@ -84,6 +84,8 @@ TEST(remote_keys_for_kodi)
     CHECK(kodi_key_for_name("ok") == KEY_ENTER);
     CHECK(kodi_key_for_name("back") == KEY_BACKSPACE);
     CHECK(kodi_key_for_name("menu") == KEY_C);
+    // "osd" is Kestrel's own menu: never a key for Kodi, even over its menus.
+    CHECK(kodi_key_for_name("osd") == 0);
     CHECK(kodi_key_for_name("nonsense") == 0);
 }
 

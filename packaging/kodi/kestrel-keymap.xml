@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Optional: a remote button for Kestrel's menu while Kodi's menus are shown.
+     Copy to Kodi's userdata/keymaps/ (Kodi inside Kestrel:
+     /var/lib/kestrel/kodi/.kodi/userdata/keymaps/) and restart Kodi.
+     Holding Menu (Kestrel passes it to Kodi as C) opens Kestrel's menu; a
+     short press stays Kodi's context menu. During a film Menu goes to Kestrel
+     anyway. -->
+<keymap>
+  <global>
+    <keyboard>
+      <c mod="longpress">RunScript(script.kestrel.osd)</c>
+    </keyboard>
+  </global>
+</keymap>

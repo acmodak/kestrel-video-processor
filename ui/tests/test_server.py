@@ -199,6 +199,8 @@ class ServerTest(unittest.TestCase):
     def test_remote_keys_whitelisted(self):
         self.assertEqual(self.req("/api/key/menu", "POST")[0], 200)
         self.assertEqual(self.engine.calls[-1], {"cmd": "key", "name": "menu"})
+        self.assertEqual(self.req("/api/key/osd", "POST")[0], 200)  # Kestrel's menu over Kodi's
+        self.assertEqual(self.engine.calls[-1], {"cmd": "key", "name": "osd"})
         self.assertEqual(self.req("/api/key/reboot", "POST")[0], 400)
 
     def test_profiles_never_keep_track_numbers(self):

@@ -224,6 +224,8 @@ class AutomationTest(unittest.TestCase):
         self.assertTrue(self.ask("HELLO").startswith("OK Kestrel "))
         self.assertEqual(self.ask("key menu"), "OK")
         self.assertEqual(self.engine.calls[-1], {"cmd": "key", "name": "menu"})
+        self.assertEqual(self.ask("KEY osd"), "OK")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "key", "name": "osd"})
         self.assertTrue(self.ask("KEY reboot").startswith("ERROR"))
         self.assertEqual(self.ask("SET tonemap.brightness 0.5"), "OK 0.5")
         self.assertEqual(self.ask("GET tonemap.brightness"), "OK 0.5")

@@ -38,7 +38,7 @@
     GET  /api/room              room control: triggers, automation server, current events
     POST /api/room              replace the room configuration (validated)
     POST /api/room/test/<n>     run trigger n now
-    POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back
+    POST /api/key/<name>        remote key: menu | info | up | down | left | right | ok | back | osd
     GET  /api/load              how busy the box is: CPU (box, engine, its threads), memory, GPU
     POST /api/seek              {"to": seconds} or {"by": seconds}: jump in the film playing
     POST /api/pause             {"on": true | false}, or {} to toggle
@@ -111,7 +111,7 @@ SCALES = {"source", "display"}
 DEBUG_CMDS = {"bypass", "trace", "tap", "freeze", "step"}
 log = logs.get("server")
 slog = logs.get("settings")
-KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
+KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"}
 
 
 SEEK_LIMIT = 7 * 24 * 3600  # seconds; anything longer is a mistake

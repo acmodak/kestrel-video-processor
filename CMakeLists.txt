@@ -282,7 +282,11 @@ install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
 # scripts/install.sh merges them in on 64-bit ARM; docs/install.md, ARM boards.
 install(FILES config/light.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kodi/playercorefactory.xml packaging/kodi/sway.conf
+        packaging/kodi/kestrel-keymap.xml
         DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi)
+# Kodi's "Kestrel" item: opens Kestrel's menu over Kodi's (docs/kodi.md).
+install(DIRECTORY packaging/kodi/script.kestrel.osd DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi
+        PATTERN __pycache__ EXCLUDE)
 install(DIRECTORY ui/kestrel_ui DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/ui
         PATTERN __pycache__ EXCLUDE)
 # Model tools (run with python3; they need PyTorch and a RIFE checkout).

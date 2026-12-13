@@ -45,7 +45,7 @@ EVENTS = {
 ACTIONS = ("tcp", "udp", "http")
 DEFAULT_PORT = 44077
 ASPECT_HOLD_S = 2.0
-KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
+KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"}
 
 
 def aspect_band(ratio):
