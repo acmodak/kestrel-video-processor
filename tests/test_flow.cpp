@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "interp/flow.hpp"
+#include "interp/flow_pad.hpp"
 #include "test.hpp"
 
 #include <algorithm>
@@ -340,4 +341,27 @@ TEST(motion_match_cannot_judge_flat_pictures)
     CHECK(std::isnan(motion_match(a, white, constant_field(160, 90, 0, 0))));
     // Sizes that don't match the field: no answer rather than a wrong one.
     CHECK(std::isnan(motion_match(a, a, constant_field(80, 45, 0, 0))));
+}
+
+// A fixed-size engine (RIFE/TensorRT) gets a shorter picture centred, edges
+// repeated; cropping gives the picture back exactly.
+TEST(flow_pad_centres_repeats_edges_and_crops_back)
+{
+    const int w = 4, h = 2, pw = 6, ph = 5, planes = 2;
+    std::vector<float> src(size_t(planes) * w * h);
+    for (size_t i = 0; i < src.size(); i++)
+        src[i] = float(i);
+    std::vector<float> pad(size_t(planes) * pw * ph, -1.0f);
+    pad_planes(src.data(), planes, w, h, pad.data(), pw, ph);
+    const PadOffset o = pad_offset(w, h, pw, ph);
+    CHECK(o.x == 1 && o.y == 1);
+    for (int c = 0; c < planes; c++)
+        for (int y = 0; y < ph; y++)
+            for (int x = 0; x < pw; x++) {
+                const int sx = std::clamp(x - o.x, 0, w - 1), sy = std::clamp(y - o.y, 0, h - 1);
+                CHECK(pad[size_t(c) * pw * ph + size_t(y) * pw + x] == src[size_t(c) * w * h + size_t(sy) * w + sx]);
+            }
+    std::vector<float> back(src.size(), -1.0f);
+    crop_planes(pad.data(), planes, pw, ph, back.data(), w, h);
+    CHECK(back == src);
 }
