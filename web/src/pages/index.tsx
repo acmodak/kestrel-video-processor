@@ -13,6 +13,7 @@ import { Projector } from "./Projector";
 import { Room } from "./Room";
 import { Security } from "./Security";
 import { Subtitles } from "./Subtitles";
+import { System } from "./System";
 
 export interface Page {
   id: string;
@@ -69,6 +70,7 @@ export const PAGES: Page[] = [
   { id: "cal", title: "Calibration", section: "Set-up", render: () => <Calibration /> },
   { id: "profiles", title: "Profiles & backups", section: "Set-up", render: () => <Profiles /> },
   { id: "security", title: "Security", section: "Set-up", render: () => <Security /> },
+  { id: "system", title: "System", section: "Set-up", render: () => <System /> },
   { id: "logs", title: "Logs", section: "Set-up", render: () => <Logs /> },
   { id: "debug", title: "Debug", section: "Set-up", render: () => <Debug /> },
 ];

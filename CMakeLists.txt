@@ -273,6 +273,8 @@ install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}
         DESTINATION lib/systemd/system)
 # Lets the kestrel group hold a CPU latency limit (core/realtime.hpp).
 install(FILES packaging/udev/60-kestrel.rules DESTINATION lib/udev/rules.d)
+# Lets the web UI restart Kestrel's services and reboot (ui/kestrel_ui/system.py).
+install(FILES packaging/polkit/60-kestrel.rules DESTINATION ${CMAKE_INSTALL_DATADIR}/polkit-1/rules.d)
 # The default settings; the first install copies them to /etc/kestrel/kestrel.json,
 # which the engine then owns (it saves changes there), so it is not a conffile.
 install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)

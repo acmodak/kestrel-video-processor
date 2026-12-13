@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lets Kestrel's web UI (it runs as the kestrel user) start and restart
+// Kestrel's own services and reboot the box: Set-up > System. Nothing else:
+// no other unit, no stop, no power off, no other user.
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "kestrel") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.freedesktop.systemd1.manage-units") {
+        var unit = action.lookup("unit");
+        var verb = action.lookup("verb");
+        if ((unit === "kestreld.service" || unit === "kestrel-ui.service" ||
+             unit === "kestrel-kodi.service") &&
+            (verb === "start" || verb === "restart")) {
+            return polkit.Result.YES;
+        }
+    }
+    if (action.id === "org.freedesktop.login1.reboot" ||
+        action.id === "org.freedesktop.login1.reboot-multiple-sessions") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

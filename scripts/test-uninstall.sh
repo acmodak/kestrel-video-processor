@@ -57,6 +57,8 @@ make_image() {
     ln -s /usr/local/lib/systemd/system/kestreld.service \
         "$T/img/etc/systemd/system/multi-user.target.wants/kestreld.service"
     echo x >"$T/img/etc/udev/rules.d/60-kestrel.rules"
+    mkdir -p "$T/img/etc/polkit-1/rules.d"
+    echo x >"$T/img/etc/polkit-1/rules.d/60-kestrel.rules"
     if [[ "${1:-}" != nolist ]]; then
         { echo "# prefix=/usr/local"; cat "$T/list"; } >"$T/img/var/lib/kestrel/source-install.txt"
     fi
@@ -79,6 +81,7 @@ absent /usr/local/lib/systemd/system/kestreld.service
 absent /usr/local/share/kestrel
 absent /usr/local/lib/kestrel
 absent /etc/udev/rules.d/60-kestrel.rules
+absent /etc/polkit-1/rules.d/60-kestrel.rules
 absent /etc/systemd/system/multi-user.target.wants/kestreld.service
 absent /var/lib/kestrel/source-install.txt
 exists /usr/local/bin/other-tool

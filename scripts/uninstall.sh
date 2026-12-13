@@ -123,7 +123,7 @@ else
     if [[ "$PREFIX" == /usr ]]; then warn "Kestrel found in /usr with no install list: removing the known files there"; fi
     FILES=("$PREFIX/bin/kestreld" "$PREFIX/bin/kestrel-play"
            "$PREFIX"/lib/systemd/system/{kestreld,kestrel-ui,kestrel-kodi}.service
-           "$PREFIX/lib/udev/rules.d/60-kestrel.rules")
+           "$PREFIX/lib/udev/rules.d/60-kestrel.rules" "$PREFIX/share/polkit-1/rules.d/60-kestrel.rules")
 fi
 PREFIX=${PREFIX:-/usr/local}
 # Kestrel's own folders: everything in them is Kestrel's (also __pycache__ the
@@ -131,7 +131,7 @@ PREFIX=${PREFIX:-/usr/local}
 DIRS=("$PREFIX/share/kestrel" "$PREFIX/lib/kestrel" "$PREFIX/share/doc/kestrel"
       "$PREFIX/share/doc/kestrel-ncnn" "$PREFIX/share/doc/kestrel-tensorrt")
 # install.sh writes these outside the list; older versions used the others.
-EXTRA=(/etc/udev/rules.d/60-kestrel.rules
+EXTRA=(/etc/udev/rules.d/60-kestrel.rules /etc/polkit-1/rules.d/60-kestrel.rules
        /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
        /etc/systemd/system/kestrel-kodi.service)
 LEGACY_DIRS=(/opt/kestrel)

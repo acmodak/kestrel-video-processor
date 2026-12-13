@@ -459,6 +459,15 @@
       return { access: remoteDebug, source: remoteDebug === "read" ? "default" : "web", until: 0, until_restart: false,
                locked: false, password_set: false, commands: [] };
     }
+    if (head === "system") {
+      if (method !== "GET") throw new Error("demo: nothing to restart here");
+      const t0 = Math.floor(Date.now() / 1000) - 5400;
+      const svc = (unit, label, extra) => ({ unit, label, installed: true, active: "active", sub: "running", enabled: true,
+                                             since: t0, restarts: 0, pid: 1000, ...extra });
+      return { services: [svc("kestreld", "Engine (kestreld)"), svc("kestrel-ui", "Web UI (kestrel-ui)"),
+                          svc("kestrel-kodi", "Kodi (kestrel-kodi)", { active: "inactive", sub: "dead", enabled: false, since: 0, pid: 0 })],
+               uptime_s: 5460, hostname: "kestrel-demo", allowed: true, pending: "", error: "" };
+    }
     if (head === "key") { if (!KEYS.includes(parts[1])) throw new Error("unknown key"); return { sent: parts[1] }; }
     if (head === "projector") return { memory: 0, picture_mode: "", error: "demo: no projector here" };
     if (head === "luts") { if (method !== "GET") throw new Error(DEMO); return { dir: "/var/lib/kestrel/luts", luts: [] }; }
