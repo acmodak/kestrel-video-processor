@@ -5,8 +5,7 @@
 // engine itself never needs TensorRT or CUDA installed. Logging resolves to
 // kestreld's own log functions (kestreld exports its symbols).
 //
-// STATUS: written against the TensorRT 10 API, not yet compiled or run here
-// (TensorRT is not available in the build environment).
+// STATUS: runs on kestrel2 (RTX 5070, TensorRT 11); padding checked here with stub headers
 //
 // The engine file comes from tools/export_rife_onnx.py + trtexec:
 //   inputs  img0, img1  [1,3,H,W] float, PQ-encoded RGB in 0..1
@@ -66,12 +65,26 @@ public:
         }
         w_ = w;
         h_ = h;
-        nvinfer1::Dims4 in{1, 3, h, w};
-        if (!ctx_->setInputShape("img0", in) || !ctx_->setInputShape("img1", in)) {
-            KLOGE("tensorrt", "engine does not accept %dx%d (rebuild it for this flow width)", w, h);
+        // Engines are usually built for one fixed size (the export bakes RIFE's
+        // warp grids in). A picture that is smaller - a 1.85 or 2.40 film at the
+        // engine's width - is padded up to it by repeating its last row and
+        // column, as the ncnn back end does, and the motion is cropped back out.
+        // An engine built with dynamic shapes takes the picture as it is.
+        const nvinfer1::Dims d = engine_->getTensorShape("img0");
+        const bool fixed = d.nbDims == 4 && d.d[2] > 0 && d.d[3] > 0;
+        ew_ = fixed ? int(d.d[3]) : w;
+        eh_ = fixed ? int(d.d[2]) : h;
+        if (w > ew_ || h > eh_) {
+            KLOGE("tensorrt", "engine is %dx%d, smaller than motion at %dx%d (lower interp.flow_width or rebuild it)",
+                  ew_, eh_, w, h);
             return false;
         }
-        const size_t px = size_t(w) * h;
+        nvinfer1::Dims4 in{1, 3, eh_, ew_};
+        if (!ctx_->setInputShape("img0", in) || !ctx_->setInputShape("img1", in)) {
+            KLOGE("tensorrt", "engine does not accept %dx%d (rebuild it for this flow width)", ew_, eh_);
+            return false;
+        }
+        const size_t px = size_t(ew_) * eh_;
         cudaStreamCreate(&stream_);
         cudaMalloc(&d_img0_, px * 3 * sizeof(float));
         cudaMalloc(&d_img1_, px * 3 * sizeof(float));
@@ -82,7 +95,15 @@ public:
         ctx_->setTensorAddress("flow", d_flow_);
         ctx_->setTensorAddress("mask", d_mask_);
         flow_.resize(px * 4);
-        KLOGI("tensorrt", "RIFE engine %s ready at %dx%d", path.c_str(), w, h);
+        mask_.resize(px);
+        if (ew_ != w || eh_ != h) {
+            pad0_.resize(px * 3);
+            pad1_.resize(px * 3);
+            KLOGI("tensorrt", "RIFE engine %s ready: motion at %dx%d, padded to the engine's %dx%d", path.c_str(), w,
+                  h, ew_, eh_);
+        } else {
+            KLOGI("tensorrt", "RIFE engine %s ready at %dx%d", path.c_str(), w, h);
+        }
         return true;
     }
 
@@ -97,14 +118,20 @@ public:
         if (a.width != w_ || a.height != h_ || a.channels != 3 || b.width != w_ || b.height != h_ ||
             b.channels != 3 || a.data.size() < size_t(w_) * h_ * 3 || b.data.size() < size_t(w_) * h_ * 3)
             return false;
-        const size_t px = size_t(w_) * h_;
-        cudaMemcpyAsync(d_img0_, a.data.data(), px * 3 * sizeof(float), cudaMemcpyHostToDevice, stream_);
-        cudaMemcpyAsync(d_img1_, b.data.data(), px * 3 * sizeof(float), cudaMemcpyHostToDevice, stream_);
+        const size_t px = size_t(w_) * h_, epx = size_t(ew_) * eh_;
+        const float *in0 = a.data.data(), *in1 = b.data.data();
+        if (epx != px) {
+            pad(a, pad0_);
+            pad(b, pad1_);
+            in0 = pad0_.data();
+            in1 = pad1_.data();
+        }
+        cudaMemcpyAsync(d_img0_, in0, epx * 3 * sizeof(float), cudaMemcpyHostToDevice, stream_);
+        cudaMemcpyAsync(d_img1_, in1, epx * 3 * sizeof(float), cudaMemcpyHostToDevice, stream_);
         if (!ctx_->enqueueV3(stream_))
             return false;
-        cudaMemcpyAsync(flow_.data(), d_flow_, px * 4 * sizeof(float), cudaMemcpyDeviceToHost, stream_);
-        mask_.resize(px);
-        cudaMemcpyAsync(mask_.data(), d_mask_, px * sizeof(float), cudaMemcpyDeviceToHost, stream_);
+        cudaMemcpyAsync(flow_.data(), d_flow_, epx * 4 * sizeof(float), cudaMemcpyDeviceToHost, stream_);
+        cudaMemcpyAsync(mask_.data(), d_mask_, epx * sizeof(float), cudaMemcpyDeviceToHost, stream_);
         if (cudaStreamSynchronize(stream_) != cudaSuccess)
             return false;
         out.width = w_;
@@ -115,23 +142,42 @@ public:
         out.mid0.resize(px * 2);
         out.mid1.resize(px * 2);
         out.mask.resize(px);
-        const float *f0x = &flow_[0], *f0y = &flow_[px], *f1x = &flow_[2 * px], *f1y = &flow_[3 * px];
-        for (size_t i = 0; i < px; i++) {
-            float vx = f1x[i] - f0x[i], vy = f1y[i] - f0y[i];
-            out.fwd[i * 2] = vx;
-            out.fwd[i * 2 + 1] = vy;
-            out.bwd[i * 2] = -vx;
-            out.bwd[i * 2 + 1] = -vy;
-            out.mid0[i * 2] = f0x[i];
-            out.mid0[i * 2 + 1] = f0y[i];
-            out.mid1[i * 2] = f1x[i];
-            out.mid1[i * 2 + 1] = f1y[i];
-            out.mask[i] = std::min(1.0f, std::max(0.0f, mask_[i]));
+        // Planes are the engine's size; only the picture's top-left w x h is kept.
+        const float *f0x = &flow_[0], *f0y = &flow_[epx], *f1x = &flow_[2 * epx], *f1y = &flow_[3 * epx];
+        for (int y = 0; y < h_; y++) {
+            for (int x = 0; x < w_; x++) {
+                const size_t e = size_t(y) * ew_ + x, i = size_t(y) * w_ + x;
+                float vx = f1x[e] - f0x[e], vy = f1y[e] - f0y[e];
+                out.fwd[i * 2] = vx;
+                out.fwd[i * 2 + 1] = vy;
+                out.bwd[i * 2] = -vx;
+                out.bwd[i * 2 + 1] = -vy;
+                out.mid0[i * 2] = f0x[e];
+                out.mid0[i * 2 + 1] = f0y[e];
+                out.mid1[i * 2] = f1x[e];
+                out.mid1[i * 2 + 1] = f1y[e];
+                out.mask[i] = std::min(1.0f, std::max(0.0f, mask_[e]));
+            }
         }
         return true;
     }
 
 private:
+    // The picture at the engine's size, its last row and column repeated.
+    void pad(const FlowImage &im, std::vector<float> &dst) const
+    {
+        for (int c = 0; c < 3; c++) {
+            const float *src = im.plane(c);
+            float *o = dst.data() + size_t(c) * ew_ * eh_;
+            for (int y = 0; y < eh_; y++) {
+                const float *s = src + size_t(std::min(y, h_ - 1)) * w_;
+                float *row = o + size_t(y) * ew_;
+                std::copy(s, s + w_, row);
+                std::fill(row + w_, row + ew_, s[w_ - 1]);
+            }
+        }
+    }
+
     TrtLogger logger_;
     nvinfer1::IRuntime *runtime_ = nullptr;
     nvinfer1::ICudaEngine *engine_ = nullptr;
@@ -140,7 +186,9 @@ private:
     void *d_img0_ = nullptr, *d_img1_ = nullptr, *d_flow_ = nullptr, *d_mask_ = nullptr;
     std::vector<float> mask_;
     std::vector<float> flow_;
-    int w_ = 0, h_ = 0;
+    std::vector<float> pad0_, pad1_;
+    int w_ = 0, h_ = 0;   // motion size (the picture)
+    int ew_ = 0, eh_ = 0; // engine input size (>= the picture)
 };
 
 } // namespace

@@ -30,6 +30,10 @@ Kestrel uses (interp.flow_width and the matching height), then build:
     trtexec --onnx=rife.onnx --fp16 --saveEngine=rife_1920x1080.engine
 
 and set interp.flow_backend = "tensorrt", interp.model_path = that .engine file.
+Build it 16:9 (e.g. 960x540 for flow_width 960): films with a wider shape
+(1.85, 2.40) come out shorter at that width and are padded up to the engine's
+size, so one engine covers them all. TensorRT 10.8+ / 11 builds TF32 by
+default and has no --fp16 switch any more.
 Padding to RIFE's multiples of 64 happens inside the model.
 
 A model fine-tuned with tools/train/train.py is exported the same way, with
