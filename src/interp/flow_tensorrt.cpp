@@ -5,6 +5,8 @@
 // engine itself never needs TensorRT or CUDA installed. Logging resolves to
 // kestreld's own log functions (kestreld exports its symbols).
 //
+// STATUS: runs on kestrel2 (RTX 5070, TensorRT 11); padding checked in playback (960x520 film)
+//
 // The engine file comes from tools/export_rife_onnx.py + trtexec:
 //   inputs  img0, img1  [1,3,H,W] float, PQ-encoded RGB in 0..1
 //   outputs flow [1,4,H,W] (t=0.5 -> frame 0, t=0.5 -> frame 1, pixels), mask [1,1,H,W]
