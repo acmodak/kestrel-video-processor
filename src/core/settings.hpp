@@ -167,6 +167,17 @@ struct CalibrationSettings {
     bool lut_on_patterns = false;        // apply the 3D LUT to patches (to check a calibration)
 };
 
+// One source behind a capture input. Several sources can share one capture
+// port (a receiver in front of Kestrel sends them all down one cable), so each
+// gets a name and its own picture settings.
+struct VirtualInput {
+    std::string name;                    // "Apple TV", at most 40 characters
+    std::string port;                    // "decklink:N", "v4l2:/dev/videoN" or "kodi" (Kodi and films)
+    // Only what differs from the shared settings, nested as in a patch, e.g.
+    // {"interp": {"enabled": true}}. Limited to per_input_paths().
+    nlohmann::json settings = nlohmann::json::object();
+};
+
 struct InputSettings {
     std::string source = "idle";         // idle | testpattern | file | decklink | v4l2 | kodi | patterns
     std::string path;                    // file to play
@@ -182,6 +193,10 @@ struct InputSettings {
     // The user's names for capture inputs, keyed by CapturePort::id
     // ("decklink:0", "v4l2:/dev/video0"), e.g. "Apple TV".
     std::map<std::string, std::string> port_names;
+    // Named sources with their own settings, keyed by a short id ("in01"), and
+    // the id of the one in use ("" = none: the shared settings apply).
+    std::map<std::string, VirtualInput> virtual_inputs;
+    std::string selected;
     // How Kodi's menus reach Kestrel. kestrel: Kestrel hosts Kodi itself (a
     // small Wayland server on kodi_socket; Kodi's GPU buffers are used
     // directly). sway: Kodi runs in a headless sway and its output is copied
@@ -315,6 +330,37 @@ Settings compare_side_b(const Settings &applied, const Settings &held);
 
 // Merge a partial JSON object (e.g. from the web UI) into settings.
 Settings merge_settings(const Settings &base, const nlohmann::json &patch);
+
+// ---- virtual inputs ----
+// The settings document holds the shared settings plus each virtual input's
+// differences. What the engine uses is effective_settings() of it.
+
+// Settings a virtual input can have of its own; the rest belongs to the
+// screen, the projector or the box and is always shared.
+const std::vector<std::string> &per_input_paths();
+
+// The shared settings with the selected virtual input's differences on top.
+Settings effective_settings(const Settings &doc);
+
+// Apply a patch made against the effective settings (web UI, on-screen menu)
+// to the document. With a virtual input selected, changes to per-input settings
+// are kept with that input and everything else is shared. Selecting an input
+// (input.selected) switches the source; switching the source selects the input
+// that goes with it. shared: the patch is for the shared settings themselves,
+// and virtual inputs in it replace those with the same id (restoring a backup).
+Settings edit_settings(const Settings &doc, const nlohmann::json &patch, bool shared = false);
+
+// After input.source or the capture device changed: keep the selected virtual
+// input if it fits, else select the only one that does, else none.
+void follow_source(Settings &doc);
+
+// Make the selected input's changes since `saved` the shared settings (for
+// every input without its own value) instead of that input's own.
+Settings share_input_changes(const Settings &doc, const Settings &saved);
+
+// `saved` with what is being watched now (source, device, selected input), so
+// switching inputs is neither an unsaved change nor undone by a revert.
+Settings keep_watching(Settings saved, const Settings &now);
 
 bool load_settings(const std::string &path, Settings &out, std::string *err = nullptr);
 bool save_settings(const std::string &path, const Settings &s, std::string *err = nullptr);

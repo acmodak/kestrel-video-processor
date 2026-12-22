@@ -9,11 +9,12 @@ import { SignIn } from "./SignIn";
 import { errMsg, patchFor, setPath, type Obj } from "./util";
 
 export interface FieldSchema {
-  type: "float" | "int" | "choice" | "bool" | "string" | "points8" | "grid" | "conv_grid";
+  type: "float" | "int" | "choice" | "bool" | "string" | "points8" | "grid" | "conv_grid" | "names" | "virtual_inputs";
   min?: number;
   max?: number;
   options?: string[];
   note?: string;
+  paths?: string[];
 }
 export type Schema = Record<string, FieldSchema>;
 
@@ -122,6 +123,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setSettings(s);
     return s;
   }, []);
+
+  // Another virtual input was chosen elsewhere (on-screen menu, remote,
+  // automation): its settings are now the ones in use.
+  const inUse = status?.virtual_input?.id, shown = settings.input?.selected;
+  useEffect(() => {
+    if (inUse === undefined || shown === undefined || inUse === shown) return;
+    const t = window.setTimeout(() => api<Obj>("settings").then(setSettings).catch(() => {}), 300);
+    return () => clearTimeout(t);
+  }, [inUse, shown]);
 
   const value = useMemo<Store | null>(
     () => (schema ? { schema, settings, status, connected, setSettings, change, patch, toast, toastMsg } : null),

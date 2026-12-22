@@ -6,6 +6,7 @@ import { Compare } from "./Compare";
 import { Debug } from "./Debug";
 import { GroupsPage, Remote } from "./Generic";
 import { CaptureInputs } from "./Inputs";
+import { VirtualInputs } from "./VirtualInputs";
 import { Logs } from "./Logs";
 import { Geometry } from "./Geometry";
 import { Patterns } from "./Patterns";
@@ -65,6 +66,7 @@ export const PAGES: Page[] = [
       ["Capture", ["input.decklink_device", "input.v4l2_device", "input.capture_signal", "input.signal_grace_s"]],
       ["Latency", ["input.game_mode"]],
     ]}>
+      <VirtualInputs />
       <CaptureInputs />
       <Remote />
     </GroupsPage>) },

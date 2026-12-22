@@ -31,15 +31,18 @@ function Mark() {
 }
 
 export function TopBar({ theme }: { theme: ReactNode }) {
-  const { connected, status, setSettings, toast } = useStore();
+  const { connected, status, settings, setSettings, patch, toast } = useStore();
   const [profiles, setProfiles] = useState<string[]>([]);
   useEffect(() => {
     api<{ profiles: string[] }>("profiles").then((r) => setProfiles(r.profiles)).catch(() => {});
   }, [connected]);
   const unsaved = !!status?.unsaved;
-  const run = async (path: string, ok: string) => {
+  const inputs = Object.entries((settings.input?.virtual_inputs || {}) as Record<string, { name: string }>);
+  const selected: string = settings.input?.selected || "";
+  const inputName = selected && settings.input.virtual_inputs[selected]?.name;
+  const run = async (path: string, ok: string, body?: Obj) => {
     try {
-      const r = await post<Obj>(path);
+      const r = await post<Obj>(path, body);
       if (r && "tonemap" in r) setSettings(r);
       toast(ok);
     } catch (e) {
@@ -56,15 +59,26 @@ export function TopBar({ theme }: { theme: ReactNode }) {
       <div className="actions">
         <LoadPill />
         {theme}
+        {inputs.length > 0 && (
+          <select aria-label="Input" value={selected} title="The input in use. Picture changes are kept with it"
+            onChange={(e) => patch({ input: { selected: e.target.value } }).catch((x) => toast(errMsg(x)))}>
+            <option value="">No input (shared settings)</option>
+            {inputs.map(([id, v]) => <option key={id} value={id}>{v.name}</option>)}
+          </select>
+        )}
         <select aria-label="Load a profile" value="" onFocus={() => api<{ profiles: string[] }>("profiles").then((r) => setProfiles(r.profiles)).catch(() => {})}
           onChange={(e) => e.target.value && run(`profiles/${encodeURIComponent(e.target.value)}/load`, "Loaded " + e.target.value)}>
           <option value="">Profiles</option>
           {profiles.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
         {unsaved && <button type="button" className="btn ghost" title="Undo every change since the last Save" onClick={() => run("revert", "Back to the saved settings")}>Revert</button>}
+        {unsaved && inputName && (
+          <button type="button" className="btn ghost" title={`Changes made on ${inputName} since the last Save go to every input`}
+            onClick={() => run("save", "Saved for all inputs", { scope: "all" })}>Save for all</button>
+        )}
         <button type="button" className={"btn" + (unsaved ? " unsaved" : "")}
           title={unsaved ? "Changes not saved yet: Save keeps them after a restart" : "Keep these settings after a restart"}
-          onClick={() => run("save", "Settings saved")}>Save</button>
+          onClick={() => run("save", inputName ? `Saved for ${inputName}` : "Settings saved")}>Save</button>
       </div>
     </header>
   );

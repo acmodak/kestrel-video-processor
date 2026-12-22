@@ -52,6 +52,7 @@ Menu::Menu()
             {"Motion", K::Link, "motion"},
             {"Subtitles and audio", K::Link, "subs"},
             {"Geometry", K::Link, "geometry"},
+            {"Input", K::Input, "input.selected"},
             {"Information", K::Link, "info"},
             {"Close", K::Close, ""},
         }},
@@ -209,6 +210,12 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
             }
             break;
         }
+        case Kind::Input: {
+            const json *vi = json_at(settings, "input.virtual_inputs");
+            const std::string id = cur && cur->is_string() ? cur->get<std::string>() : "";
+            l.value = !vi || vi->empty() ? "none set up" : vi->contains(id) ? (*vi)[id].value("name", id) : "–";
+            break;
+        }
         case Kind::Info: break;
         }
         (void)schema;
@@ -363,6 +370,19 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
             auto f = std::find(ids.begin(), ids.end(), c);
             int i = f == ids.end() ? 0 : int(f - ids.begin()), m = int(ids.size());
             int ni = f == ids.end() ? 0 : (i + dir + m) % m;
+            *patch = patch_for(it.path, ids[size_t(ni)]);
+        }
+        break;
+    }
+    case Kind::Input: {
+        std::vector<std::string> ids;
+        if (const json *vi = json_at(settings, "input.virtual_inputs"))
+            for (auto &[id, v] : vi->items())
+                ids.push_back(id);
+        if (!ids.empty()) {
+            const int m = int(ids.size());
+            auto f = std::find(ids.begin(), ids.end(), cur && cur->is_string() ? cur->get<std::string>() : "");
+            const int ni = f == ids.end() ? 0 : (int(f - ids.begin()) + dir + m) % m;
             *patch = patch_for(it.path, ids[size_t(ni)]);
         }
         break;

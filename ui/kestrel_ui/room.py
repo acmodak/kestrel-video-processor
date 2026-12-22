@@ -247,7 +247,8 @@ class Room:
         elif band and now - since >= ASPECT_HOLD_S:
             new["aspect"] = band
         fields = {"ratio": f"{ratio:.2f}", "width": src.get("width", 0), "height": src.get("height", 0),
-                  "fps": f"{float(src.get('fps') or 0):.3f}"}
+                  "fps": f"{float(src.get('fps') or 0):.3f}",
+                  "input_name": (status.get("virtual_input") or {}).get("name", "")}
         events = []
         with self.lock:
             for k, v in new.items():
@@ -370,6 +371,18 @@ class Room:
             name = " ".join(args)
             self._engine("set_settings", patch=self.profiles.load(name))
             return "OK"
+        if cmd == "INPUT":
+            s = self._engine("get_settings")["settings"].get("input", {})
+            inputs = s.get("virtual_inputs") or {}
+            if not args:
+                cur = inputs.get(s.get("selected", ""))
+                return "OK " + (cur["name"] if cur else "-")
+            want = " ".join(args).casefold()
+            for vid, v in inputs.items():
+                if want in (vid.casefold(), " ".join(v["name"].split()).casefold()):
+                    self._engine("set_settings", patch={"input": {"selected": vid}})
+                    return "OK"
+            raise ValueError("no such input; there are: " + (", ".join(v["name"] for v in inputs.values()) or "none"))
         if cmd == "GET":
             if not args:
                 raise ValueError("GET <setting>, e.g. GET tonemap.brightness")
@@ -425,7 +438,7 @@ class Room:
             self._engine("revert")
             return "OK"
         if cmd == "HELP":
-            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE INPUT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
                     "events: " + " ".join(EVENTS))
         raise ValueError(f"unknown command {cmd} (HELP lists them)")
 

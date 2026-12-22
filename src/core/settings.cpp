@@ -9,6 +9,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <stdexcept>
 
 namespace kestrel {
 
@@ -36,8 +37,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, f
                                                 occlusion_mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VirtualInput, name, port, settings)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
-                                                capture_signal, signal_grace_s, port_names, kodi_host, kodi_socket, kodi_display, home, remote, loop, hwdec,
+                                                capture_signal, signal_grace_s, port_names, virtual_inputs, selected, kodi_host, kodi_socket, kodi_display, home, remote, loop, hwdec,
                                                 game_mode, pattern, pattern_signal, pattern_level)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
@@ -383,6 +385,90 @@ const std::vector<Choice> &choices()
 
 } // namespace
 
+const std::vector<std::string> &per_input_paths()
+{
+    static const std::vector<std::string> paths = {
+        "tonemap.enabled", "tonemap.curve", "tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits",
+        "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames",
+        "tonemap.lookahead_frames", "tonemap.scene_memory_s", "tonemap.contrast_recovery", "tonemap.knee_offset",
+        "tonemap.brightness", "tonemap.knee", "tonemap.steepness", "tonemap.scene_target",
+        "tonemap.bright_area_limit", "tonemap.target_speed",
+        "look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress",
+        // Not the screen's shape, lens, position or masks: those are the room's.
+        "aspect.auto_detect", "aspect.mode", "aspect.nls_strength", "aspect.nls_center", "aspect.nls_squeeze",
+        "aspect.nls_crop", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits",
+        "aspect.keep_subtitles",
+        "scaling.upscale", "scaling.upscaler", "scaling.downscaler", "scaling.antiringing", "scaling.deband",
+        // Not the estimator and its model files: those go with the GPU.
+        "interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.confidence",
+        "interp.scene_cut", "interp.still_px", "interp.flow_fail", "interp.cut_match", "interp.adapt_seconds",
+        "interp.occlusion_mask",
+        "input.capture_signal", "input.game_mode",
+    };
+    return paths;
+}
+
+// A user's name: at most 40 bytes (never half a UTF-8 character, which could
+// not be written as JSON), no control characters.
+static std::string clean_name(const std::string &v)
+{
+    size_t n = std::min<size_t>(v.size(), 40);
+    while (n > 0 && n < v.size() && (static_cast<unsigned char>(v[n]) & 0xC0) == 0x80)
+        n--;
+    std::string out = v.substr(0, n);
+    for (char &ch : out)
+        if (static_cast<unsigned char>(ch) < 0x20)
+            ch = ' ';
+    return out;
+}
+
+static bool valid_port(const std::string &p)
+{
+    if (p == "kodi" || p == "testcapture") // testcapture: for tests only
+        return true;
+    if (p.rfind("decklink:", 0) == 0)
+        return p.size() > 9 && p.size() < 12 && std::all_of(p.begin() + 9, p.end(), [](char c) { return c >= '0' && c <= '9'; });
+    return p.rfind("v4l2:/dev/", 0) == 0 && p.size() > 10 && p.size() <= 128;
+}
+
+// Keep only well-formed virtual inputs, and of their settings only those an
+// input may have, with the right type (ranges are applied when they are used).
+static bool sanitize_virtual_inputs(InputSettings &in)
+{
+    static const json defaults = Settings{};
+    std::map<std::string, VirtualInput> keep;
+    for (auto &[id, v] : in.virtual_inputs) {
+        const bool good_id = !id.empty() && id.size() <= 16 && std::all_of(id.begin(), id.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        });
+        if (!good_id || !valid_port(v.port) || keep.size() >= 16)
+            continue;
+        VirtualInput n;
+        n.name = clean_name(v.name);
+        if (n.name.find_first_not_of(' ') == std::string::npos)
+            n.name = id;
+        n.port = v.port;
+        for (auto &path : per_input_paths()) {
+            const size_t dot = path.find('.');
+            const std::string sec = path.substr(0, dot), key = path.substr(dot + 1);
+            if (!v.settings.is_object() || !v.settings.contains(sec) || !v.settings[sec].is_object() ||
+                !v.settings[sec].contains(key))
+                continue;
+            const json &val = v.settings[sec][key], &def = defaults[sec][key];
+            if (def.is_number() ? val.is_number() : val.type() == def.type())
+                n.settings[sec][key] = val;
+        }
+        keep[id] = std::move(n);
+    }
+    bool changed = json(keep) != json(in.virtual_inputs);
+    in.virtual_inputs = std::move(keep);
+    if (!in.selected.empty() && !in.virtual_inputs.count(in.selected)) {
+        in.selected.clear();
+        changed = true;
+    }
+    return changed;
+}
+
 std::vector<std::string> Settings::sanitize()
 {
     std::vector<std::string> changed;
@@ -410,17 +496,15 @@ std::vector<std::string> Settings::sanitize()
             if (keep.size() >= 32 || v.empty() || k.size() > 128 ||
                 (k.rfind("decklink:", 0) != 0 && k.rfind("v4l2:", 0) != 0))
                 continue;
-            std::string n = v.substr(0, 40);
-            for (char &ch : n)
-                if (static_cast<unsigned char>(ch) < 0x20)
-                    ch = ' ';
-            keep[k] = n;
+            keep[k] = clean_name(v);
         }
         if (keep != input.port_names) {
             input.port_names = std::move(keep);
             changed.emplace_back("input.port_names");
         }
     }
+    if (sanitize_virtual_inputs(input))
+        changed.emplace_back("input.virtual_inputs");
     for (auto &p : geometry.points)
         for (float &f : p)
             f = std::isfinite(f) ? std::clamp(f, -0.25f, 0.25f) : 0.0f;
@@ -471,6 +555,175 @@ std::vector<std::string> Settings::sanitize()
     if (tonemap.max_peak_nits < tonemap.min_peak_nits)
         tonemap.max_peak_nits = tonemap.min_peak_nits;
     return changed;
+}
+
+// ---- virtual inputs ---------------------------------------------------------------
+
+static json::json_pointer pointer(const std::string &path)
+{
+    std::string p = "/" + path;
+    std::replace(p.begin(), p.end(), '.', '/');
+    return json::json_pointer(p);
+}
+
+static void erase_path(json &j, const std::string &path)
+{
+    const size_t dot = path.find('.');
+    const std::string sec = path.substr(0, dot);
+    if (!j.contains(sec))
+        return;
+    j[sec].erase(path.substr(dot + 1));
+    if (j[sec].empty())
+        j.erase(sec);
+}
+
+static bool port_fits(const std::string &port, const InputSettings &in)
+{
+    if (port == "kodi") // films are started from Kodi
+        return in.source == "kodi" || in.source == "file";
+    if (in.source == "decklink")
+        return port == "decklink:" + std::to_string(in.decklink_device);
+    if (in.source == "v4l2")
+        return port == "v4l2:" + in.v4l2_device;
+    return in.source == "testcapture" && port == "testcapture";
+}
+
+static void use_port(const std::string &port, InputSettings &in)
+{
+    if (port_fits(port, in))
+        return; // also: a film keeps playing when its own input is chosen
+    if (port.rfind("decklink:", 0) == 0) {
+        in.source = "decklink";
+        in.decklink_device = std::stoi(port.substr(9));
+    } else if (port.rfind("v4l2:", 0) == 0) {
+        in.source = "v4l2";
+        in.v4l2_device = port.substr(5);
+    } else {
+        in.source = port; // kodi, testcapture
+    }
+}
+
+Settings effective_settings(const Settings &doc)
+{
+    auto it = doc.input.virtual_inputs.find(doc.input.selected);
+    if (it == doc.input.virtual_inputs.end() || it->second.settings.empty())
+        return doc;
+    return merge_settings(doc, it->second.settings);
+}
+
+void follow_source(Settings &doc)
+{
+    auto &in = doc.input;
+    if (in.source == "idle" || in.source == "patterns" || in.source == "testpattern")
+        return; // nothing playing, or a test picture: the input stays chosen
+    auto sel = in.virtual_inputs.find(in.selected);
+    if (sel != in.virtual_inputs.end() && port_fits(sel->second.port, in))
+        return;
+    in.selected.clear();
+    int fits = 0;
+    std::string id;
+    for (auto &[k, v] : in.virtual_inputs)
+        if (port_fits(v.port, in) && fits++ == 0)
+            id = k;
+    if (fits == 1)
+        in.selected = id;
+}
+
+Settings edit_settings(const Settings &doc, const json &patch, bool shared)
+{
+    // First what is being watched, then the settings for it.
+    json rest = patch, watch = json::object();
+    if (rest.contains("input") && rest["input"].is_object()) {
+        for (const char *k : {"virtual_inputs", "selected", "source", "decklink_device", "v4l2_device"})
+            if (rest["input"].contains(k)) {
+                watch[k] = rest["input"][k];
+                rest["input"].erase(k);
+            }
+        if (rest["input"].empty())
+            rest.erase("input");
+    }
+    Settings s = doc;
+    if (!watch.empty()) {
+        json j = doc;
+        if (shared && watch.contains("virtual_inputs") && watch["virtual_inputs"].is_object())
+            for (auto &[id, v] : watch["virtual_inputs"].items())
+                j["input"]["virtual_inputs"].erase(id);
+        j["input"].merge_patch(watch);
+        s = j.get<Settings>();
+        s.sanitize();
+        auto &in = s.input;
+        auto sel = in.virtual_inputs.find(in.selected);
+        const bool chosen = sel != in.virtual_inputs.end();
+        if (watch.contains("selected")) {
+            if (watch["selected"].is_string() && !watch["selected"].get_ref<const std::string &>().empty() && !chosen)
+                throw std::invalid_argument("no such input: " + watch["selected"].get<std::string>());
+            if (chosen)
+                use_port(sel->second.port, in);
+        } else if (watch.contains("source") || watch.contains("decklink_device") || watch.contains("v4l2_device")) {
+            follow_source(s);
+        } else if (chosen) {
+            // The input in use moved to another port: go with it.
+            auto old = doc.input.virtual_inputs.find(in.selected);
+            if (old != doc.input.virtual_inputs.end() && old->second.port != sel->second.port &&
+                port_fits(old->second.port, in))
+                use_port(sel->second.port, in);
+        }
+    }
+    if (rest.empty())
+        return s;
+    if (shared || s.input.selected.empty())
+        return merge_settings(s, rest);
+
+    const Settings before = effective_settings(s);
+    const json base = s, was = before, now = merge_settings(before, rest);
+    json out = now;
+    json &own = out["input"]["virtual_inputs"][s.input.selected]["settings"];
+    for (auto &path : per_input_paths()) {
+        const auto p = pointer(path);
+        out[p] = base[p];
+        if (now[p] == was[p])
+            continue;
+        if (now[p] == base[p])
+            erase_path(own, path); // back to the shared value
+        else
+            own[p] = now[p];
+    }
+    Settings r = out.get<Settings>();
+    r.sanitize();
+    return r;
+}
+
+Settings share_input_changes(const Settings &doc, const Settings &saved)
+{
+    auto it = doc.input.virtual_inputs.find(doc.input.selected);
+    if (it == doc.input.virtual_inputs.end())
+        return doc;
+    auto old = saved.input.virtual_inputs.find(doc.input.selected);
+    const json before = old == saved.input.virtual_inputs.end() ? json::object() : old->second.settings;
+    json out = doc;
+    json &own = out["input"]["virtual_inputs"][doc.input.selected]["settings"];
+    for (auto &path : per_input_paths()) {
+        const auto p = pointer(path);
+        if (!own.contains(p) || (before.contains(p) && before[p] == own[p]))
+            continue;
+        out[p] = own[p];
+        erase_path(own, path);
+    }
+    Settings r = out.get<Settings>();
+    r.sanitize();
+    return r;
+}
+
+Settings keep_watching(Settings saved, const Settings &now)
+{
+    if (now.input.virtual_inputs.empty())
+        return saved;
+    saved.input.source = now.input.source;
+    saved.input.path = now.input.path;
+    saved.input.decklink_device = now.input.decklink_device;
+    saved.input.v4l2_device = now.input.v4l2_device;
+    saved.input.selected = saved.input.virtual_inputs.count(now.input.selected) ? now.input.selected : std::string();
+    return saved;
 }
 
 Settings merge_settings(const Settings &base, const json &patch)
@@ -579,6 +832,9 @@ json settings_schema()
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})
         out[s] = {{"type", "string"}};
     out["input.port_names"] = {{"type", "names"}, {"note", "capture input id -> name, max 40 characters"}};
+    out["input.virtual_inputs"] = {{"type", "virtual_inputs"}, {"paths", per_input_paths()},
+                                   {"note", "id -> {name, port, settings that differ from the shared ones}, at most 16"}};
+    out["input.selected"] = {{"type", "string"}, {"note", "id of the virtual input in use, empty for none"}};
     out["geometry.points"] = {{"type", "points8"}, {"min", -0.25}, {"max", 0.25}};
     out["geometry.grid_cols"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};
     out["geometry.grid_rows"] = {{"type", "int"}, {"min", 0}, {"max", 17}, {"note", "0 or 3..17"}};

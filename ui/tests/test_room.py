@@ -253,5 +253,21 @@ class AutomationTest(unittest.TestCase):
         self.assertIn("EVENT game off", lines)
 
 
+class InputCommand(unittest.TestCase):
+    def test_choose_by_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            e = FakeEngine()
+            room = rm.Room(os.path.join(d, "room.json"), e)
+            self.assertEqual(room.command("INPUT"), "OK -")
+            self.assertIn("there are: none", room.command("INPUT Apple TV"))
+            e.settings["input"]["virtual_inputs"] = {"in01": {"name": "Apple TV"}, "in02": {"name": "Console"}}
+            self.assertEqual(room.command("INPUT apple tv"), "OK")
+            self.assertEqual(e.settings["input"]["selected"], "in01")
+            self.assertEqual(room.command("INPUT"), "OK Apple TV")
+            self.assertEqual(room.command("INPUT in02"), "OK")
+            self.assertEqual(e.settings["input"]["selected"], "in02")
+            self.assertTrue(room.command("INPUT DVD").startswith("ERROR no such input; there are: Apple TV, Console"))
+
+
 if __name__ == "__main__":
     unittest.main()

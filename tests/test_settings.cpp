@@ -176,3 +176,140 @@ TEST(settings_compare_side_b_takes_picture_settings_only)
     CHECK(b.calibration.lut3d_path == "/tmp/b.cube");
     CHECK(b.aspect.mode == "nls");
 }
+
+// ---- virtual inputs ----
+
+static Settings with_inputs()
+{
+    return edit_settings(Settings{}, {{"input", {{"source", "decklink"}, {"virtual_inputs", {
+        {"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}},
+        {"in02", {{"name", "Console"}, {"port", "decklink:0"}, {"settings", {{"input", {{"game_mode", "on"}}}}}}},
+        {"in03", {{"name", "Kodi"}, {"port", "kodi"}}}}}}}});
+}
+static nlohmann::json own(const Settings &s, const char *id) { return s.input.virtual_inputs.at(id).settings; }
+static Settings pick(const Settings &s, const char *id) { return edit_settings(s, {{"input", {{"selected", id}}}}); }
+
+TEST(virtual_inputs_keep_their_own_differences)
+{
+    Settings s = pick(with_inputs(), "in01");
+    // One patch with both kinds of setting: Motion is this input's, geometry everyone's.
+    s = edit_settings(s, {{"interp", {{"enabled", true}, {"flow_width", 640}}}, {"geometry", {{"barrel", 0.1}}}});
+    CHECK(own(s, "in01") == nlohmann::json({{"interp", {{"enabled", true}}}}));
+    CHECK(!s.interp.enabled && s.interp.flow_width == 640);
+    CHECK_NEAR(s.geometry.barrel, 0.1, 1e-6);
+    CHECK(effective_settings(s).interp.enabled);
+
+    Settings c = pick(s, "in02");
+    Settings e = effective_settings(c);
+    CHECK(!e.interp.enabled && e.input.game_mode == "on");
+    CHECK_NEAR(e.geometry.barrel, 0.1, 1e-6);
+    CHECK(c.input.source == "decklink");
+
+    // Back to the shared value: no longer a difference.
+    s = edit_settings(pick(c, "in01"), {{"interp", {{"enabled", false}}}});
+    CHECK(own(s, "in01").empty());
+    // Repeating the value in use changes nothing.
+    CHECK(nlohmann::json(edit_settings(c, {{"input", {{"game_mode", "on"}}}})) == nlohmann::json(c));
+    // A null in a patch drops one difference.
+    c = edit_settings(c, {{"input", {{"virtual_inputs", {{"in02", {{"settings", {{"input", {{"game_mode", nullptr}}}}}}}}}}}});
+    CHECK(own(c, "in02").empty() && effective_settings(c).input.game_mode == "auto");
+}
+
+TEST(virtual_inputs_shared_changes_reach_the_others)
+{
+    Settings s = with_inputs();
+    CHECK(s.input.selected.empty());
+    s = edit_settings(s, {{"look", {{"contrast", 0.25}}}}); // nothing selected: shared
+    CHECK_NEAR(effective_settings(pick(s, "in01")).look.contrast, 0.25, 1e-6);
+    s = edit_settings(pick(s, "in01"), {{"look", {{"contrast", 0.5}}}});
+    CHECK_NEAR(effective_settings(pick(s, "in02")).look.contrast, 0.25, 1e-6);
+    // Restoring a backup goes to the shared settings, whatever is selected.
+    s = edit_settings(s, {{"look", {{"contrast", -0.25}}}}, true);
+    CHECK_NEAR(s.look.contrast, -0.25, 1e-6);
+    CHECK_NEAR(effective_settings(s).look.contrast, 0.5, 1e-6);
+    // ... and puts inputs back as they were, not mixed with what they have now.
+    s = edit_settings(s, {{"input", {{"virtual_inputs", {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"},
+        {"settings", {{"interp", {{"enabled", true}}}}}}}}}}}}, true);
+    CHECK(own(s, "in01") == nlohmann::json({{"interp", {{"enabled", true}}}}));
+}
+
+TEST(virtual_inputs_saved_for_all)
+{
+    Settings saved = edit_settings(pick(with_inputs(), "in01"), {{"interp", {{"enabled", true}}}});
+    Settings s = edit_settings(saved, {{"look", {{"contrast", 0.5}}}});
+    s = share_input_changes(s, saved);
+    CHECK_NEAR(s.look.contrast, 0.5, 1e-6);
+    CHECK(own(s, "in01") == nlohmann::json({{"interp", {{"enabled", true}}}})); // saved before: stays its own
+    CHECK(!s.interp.enabled);
+}
+
+TEST(virtual_inputs_follow_the_source)
+{
+    Settings s = pick(with_inputs(), "in03");
+    CHECK(s.input.source == "kodi");
+    s = edit_settings(s, {{"input", {{"source", "file"}, {"path", "/films/a.mkv"}}}});
+    CHECK(s.input.selected == "in03" && s.input.path == "/films/a.mkv"); // a film started from Kodi
+    CHECK(pick(s, "in03").input.source == "file");                       // choosing it again doesn't stop the film
+    s = pick(s, "in01");
+    CHECK(s.input.source == "decklink");
+    CHECK(edit_settings(s, {{"input", {{"source", "file"}}}}).input.selected == "in03");
+    for (const char *src : {"patterns", "idle"})
+        CHECK(edit_settings(s, {{"input", {{"source", src}}}}).input.selected == "in01");
+    // Two inputs on the port: no guess. Another device: neither fits.
+    Settings k = pick(s, "in03");
+    CHECK(edit_settings(k, {{"input", {{"source", "decklink"}}}}).input.selected.empty());
+    CHECK(edit_settings(s, {{"input", {{"decklink_device", 1}}}}).input.selected.empty());
+    // The input in use is moved to another port, then deleted.
+    s = edit_settings(s, {{"input", {{"virtual_inputs", {{"in01", {{"port", "v4l2:/dev/video2"}}}}}}}});
+    CHECK(s.input.source == "v4l2" && s.input.v4l2_device == "/dev/video2" && s.input.selected == "in01");
+    s = edit_settings(s, {{"input", {{"virtual_inputs", {{"in01", nullptr}}}}}});
+    CHECK(s.input.selected.empty() && s.input.virtual_inputs.size() == 2 && s.input.source == "v4l2");
+    bool refused = false;
+    try { pick(s, "in99"); } catch (const std::exception &) { refused = true; }
+    CHECK(refused);
+}
+
+TEST(virtual_inputs_switching_is_not_a_change_to_save)
+{
+    Settings saved = pick(with_inputs(), "in01"), s = pick(saved, "in03");
+    CHECK(nlohmann::json(keep_watching(saved, s)) == nlohmann::json(s));
+    s = edit_settings(s, {{"look", {{"contrast", 0.5}}}});
+    Settings back = keep_watching(saved, s);
+    CHECK(back.input.source == "kodi" && back.input.selected == "in03" && own(back, "in03").empty());
+    // Without virtual inputs the source counts as before.
+    Settings a, b;
+    b.input.source = "file";
+    CHECK(keep_watching(a, b).input.source == a.input.source);
+}
+
+TEST(virtual_inputs_are_checked)
+{
+    std::string name(39, 'x');
+    name += "\xC3\xA9"; // e acute across the 40-byte limit
+    Settings s = merge_settings(Settings{}, {{"input", {{"virtual_inputs", {
+        {"a", {{"name", name}, {"port", "decklink:0"}, {"settings", {{"look", {{"contrast", "high"}, {"nope", 1}, {"shadows", 0.5}}},
+                                                                    {"geometry", {{"barrel", 0.2}}}}}}},
+        {"b", {{"name", " "}, {"port", "v4l2:/dev/video0"}, {"settings", 5}}},
+        {"BAD id", {{"name", "x"}, {"port", "kodi"}}},
+        {"c", {{"name", "x"}, {"port", "decklink:x"}}}}}}}});
+    CHECK(s.input.virtual_inputs.size() == 2);
+    CHECK(s.input.virtual_inputs.at("a").name == std::string(39, 'x'));
+    CHECK(own(s, "a") == nlohmann::json({{"look", {{"shadows", 0.5}}}}));
+    CHECK(s.input.virtual_inputs.at("b").name == "b" && own(s, "b").empty());
+    CHECK(!nlohmann::json(s).dump().empty());
+    // Out of range values are clamped when used; the document survives a save.
+    s = edit_settings(s, {{"input", {{"virtual_inputs", {{"a", {{"settings", {{"look", {{"shadows", 9}}}}}}}}}, {"selected", "a"}}}});
+    CHECK_NEAR(effective_settings(s).look.shadows, 1.0, 1e-6);
+    std::string path = "/tmp/kestrel_test_virtual_inputs.json";
+    CHECK(save_settings(path, s));
+    Settings r;
+    CHECK(load_settings(path, r));
+    CHECK(nlohmann::json(r) == nlohmann::json(persistable(s)));
+    std::remove(path.c_str());
+    // Every per-input path is a real setting.
+    const nlohmann::json all = Settings{};
+    for (auto &p : per_input_paths()) {
+        const size_t dot = p.find('.');
+        CHECK(all.at(p.substr(0, dot)).contains(p.substr(dot + 1)));
+    }
+}

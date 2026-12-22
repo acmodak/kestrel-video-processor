@@ -146,6 +146,12 @@ def _paths(patch, prefix=""):
     return out
 
 
+def _shared(r):
+    """From a get_settings answer: the settings without the selected virtual
+    input's own values (the base and backups are about the shared ones)."""
+    return r.get("shared", r["settings"])
+
+
 class Api:
     def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
                  daily=None, remote_debug=None, load=None, system=None):
@@ -172,7 +178,7 @@ class Api:
         out = {"unsaved": bool(r.get("unsaved")), "base": False, "base_differs": []}
         if self.store and self.store.has_base():
             out["base"] = True
-            out["base_differs"] = bk.diff(bk.for_restore(r["settings"]), bk.for_restore(self.store.base()))
+            out["base_differs"] = bk.diff(bk.for_restore(_shared(r)), bk.for_restore(self.store.base()))
         return out
 
     def logs(self, engine_after=0, ui_after=0):
@@ -277,8 +283,12 @@ class Api:
         if method == "GET" and head == "inputs" and len(parts) == 1:
             return 200, self._engine("inputs")["inputs"]
         if method == "POST" and head == "save":
-            self._engine("save")
-            slog.info("settings saved")
+            scope = body.get("scope", "input") if isinstance(body, dict) else "input"
+            if scope not in ("input", "all"):
+                return 400, {"error": "scope must be input or all"}
+            # all: the selected virtual input's changes become shared.
+            self._engine("save", **({"scope": "all"} if scope == "all" else {}))
+            slog.info("settings saved%s", " for all inputs" if scope == "all" else "")
             return 200, {"saved": True}
         if method == "POST" and head == "revert":
             slog.info("unsaved changes reverted")
@@ -287,7 +297,7 @@ class Api:
             return 200, self._layers()
         if head == "base" and self.store:
             if len(parts) == 1 and method == "POST":
-                self.store.set_base(self._engine("get_settings")["settings"])
+                self.store.set_base(_shared(self._engine("get_settings")))
                 slog.info("current settings kept as the base")
                 return 200, self._layers()
             if len(parts) == 2 and parts[1] == "restore" and method == "POST":
@@ -295,7 +305,7 @@ class Api:
                 if base is None:
                     return 404, {"error": "no base settings yet"}
                 slog.info("base settings made active")
-                return 200, self._engine("set_settings", patch=bk.for_restore(base))["settings"]
+                return 200, self._engine("set_settings", patch=bk.for_restore(base), shared=True)["settings"]
             if len(parts) == 1 and method == "DELETE":
                 self.store.clear_base()
                 slog.info("base settings removed")
@@ -318,7 +328,7 @@ class Api:
                 logs.get("backup").info("backup %s restored", parts[1])
                 if self.automation and self.room:
                     self.automation.apply(self.room.config()["automation"])
-                return 200, self._engine("set_settings", patch=patch)["settings"]
+                return 200, self._engine("set_settings", patch=patch, shared=True)["settings"]
             if len(parts) == 2 and method == "DELETE":
                 self.store.delete(parts[1])
                 logs.get("backup").info("backup %s deleted", parts[1])

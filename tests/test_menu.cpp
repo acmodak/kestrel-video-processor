@@ -162,3 +162,22 @@ TEST(osd_renders_inside_the_area)
     CHECK(sq.w < img.w);
 }
 #endif
+
+TEST(menu_steps_through_virtual_inputs)
+{
+    Rig r;
+    r.key("menu");
+    for (int i = 0; i < 5; i++)
+        r.key("down");
+    CHECK(r.view().lines[5].selected && r.view().lines[5].label == "Input");
+    CHECK(r.view().lines[5].value == "none set up");
+    CHECK(r.key("right").is_null());
+    r.settings["input"]["virtual_inputs"] = {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}},
+                                             {"in02", {{"name", "Console"}, {"port", "decklink:0"}}}};
+    r.key("right");
+    CHECK(r.view().lines[5].value == "Apple TV");
+    r.key("right");
+    CHECK(r.view().lines[5].value == "Console");
+    r.key("right");
+    CHECK(r.view().lines[5].value == "Apple TV");
+}

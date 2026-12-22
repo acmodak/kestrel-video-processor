@@ -73,6 +73,14 @@ for (const kind of kinds()) {
       assert.deepEqual(layers.base_differs, []);
     });
 
+    test("save for all inputs", async () => {
+      assert.equal((await req(base, "/api/save", { body: { scope: "all" } })).status, 200);
+      assert.deepEqual(engine.last("save"), { cmd: "save", scope: "all" });
+      assert.equal((await req(base, "/api/save", { body: { scope: "some" } })).status, 400);
+      await req(base, "/api/save", { method: "POST" });
+      assert.deepEqual(engine.last("save"), { cmd: "save" });
+    });
+
     test("scopes: choices forwarded, unknown ones replaced", async () => {
       await req(base, "/api/scopes?waveform=parade&scale=display&colour=1&analysis=96");
       let c = engine.last("scopes")!;

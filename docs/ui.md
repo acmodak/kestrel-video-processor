@@ -89,6 +89,7 @@ pages as a row you can scroll sideways.
 |---|---|
 | **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
 | **Theme** | **Auto** (the default) follows the device's light or dark setting and changes with it; **Light** or **Dark** fixes it for this browser. The picture, scopes and geometry editor stay dark in both, as on a monitor. |
+| **Input** | The virtual input in use (shown once there is one). Picture changes are kept with it; **Save for all** shares them (`docs/capture.md`). |
 | **Profiles** | Quick load of a saved profile. |
 | **Revert** | Shown only while something is unsaved: back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
 | **Save** | Keep the current settings after a restart. A dot on it means there are unsaved changes. |
@@ -716,6 +717,7 @@ menu. Turning it off carries on with the film. It is never saved as on.
 | Hardware decoding | auto, cuda, vaapi, vulkan, v4l2request, no | auto | **auto** tries the Nvidia decoder, then VA-API, Vulkan and V4L2 request (ARM boards; needs an FFmpeg built with it, see `docs/build.md`), and falls back to the CPU. |
 | DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
 | V4L2 device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |
+| Virtual inputs | up to 16 | none | Named sources that share a capture port, each with its own picture settings. See "Virtual inputs" in `docs/capture.md`. |
 | Capture signal | auto, sdr, hdr10, hlg | auto | What a capture input carries. **auto:** as the device reports it. Some HDMI receivers do not report HDR; if HDR looks washed out, set **hdr10** (or **hlg**). |
 | Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
 
@@ -963,7 +965,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/settings` | All current settings |
 | `POST /api/settings` | Change settings: body is a partial settings object, merged in. Returns the full settings as applied |
 | `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |
-| `POST /api/save` | Keep the current settings after a restart |
+| `POST /api/save` | Keep the current settings after a restart. `{"scope": "all"}`: the changes made on the virtual input in use become the shared settings |
 | `POST /api/revert` | Back to the saved settings |
 | `GET /api/system` | Services (`unit`, `active`, `enabled`, `since`, `restarts`), `uptime_s`, `hostname`, `allowed` (polkit rule present), `pending`, `error` |
 | `POST /api/system/restart/<unit>` | `kestreld`, `kestrel-ui` or `kestrel-kodi`: restart (or start). 403 when polkit doesn't allow it |
