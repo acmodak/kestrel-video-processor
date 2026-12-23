@@ -190,7 +190,11 @@ class Store:
             self.profiles.save_raw(pname, data)
         if self.room and isinstance(bundle.get("room"), dict):
             self.room.set_config(bundle["room"])
-        return for_restore(bundle["settings"])
+        patch = for_restore(bundle["settings"])
+        inputs = (bundle["settings"].get("input") or {}).get("virtual_inputs")
+        if isinstance(inputs, dict) and inputs:
+            patch["input"] = {"virtual_inputs": inputs}
+        return patch
 
 
 def validate(bundle):

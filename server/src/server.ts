@@ -200,8 +200,11 @@ export class Api {
     if (method === "GET" && head === "schema") return [200, (await this.call("schema")).schema];
     if (method === "GET" && head === "inputs" && n === 1) return [200, (await this.call("inputs")).inputs];
     if (method === "POST" && head === "save") {
-      await this.call("save");
-      slog.info("settings saved");
+      const scope = isObject(body) ? (body.scope ?? "input") : "input";
+      if (scope !== "input" && scope !== "all") return [400, { error: "scope must be input or all" }];
+      // all: the selected virtual input's changes become shared.
+      await this.call("save", scope === "all" ? { scope } : {});
+      slog.info(`settings saved${scope === "all" ? " for all inputs" : ""}`);
       return [200, { saved: true }];
     }
     if (method === "POST" && head === "revert") {

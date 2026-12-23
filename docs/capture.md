@@ -37,6 +37,47 @@ The list is also at `GET /api/inputs`. For an input not in use, the signal is
 read from the card or device without capturing (DeckLink's status interface,
 V4L2's DV timings); where the driver can't tell, it says "signal not known".
 
+## Virtual inputs: several sources on one cable
+
+With a receiver in front of Kestrel, every source arrives on the same capture
+input, so Kestrel cannot tell them apart. A virtual input gives each source a
+name and its own settings. Set them up on the Input page: a name, and the
+capture port it arrives on (or **Kodi and films**).
+
+Choose the input in use at the top of the web UI, on the Input page, in the
+on-screen menu (**Input**) or from a control system (`INPUT Apple TV`,
+docs/automation.md). Choosing one also switches Kestrel to its port. Kestrel
+does not follow or switch the receiver: change that yourself, or let the
+control system do both.
+
+**What an input keeps for itself:** tone mapping, look, fit and bar detection,
+non-linear stretch, scaling, motion, game mode and capture signal. While an
+input is in use, a change to one of these belongs to that input. Everything
+else (display, geometry, screen shape, lens, masks, projector, calibration,
+audio, subtitles, the motion estimator) is shared, so it is set once.
+
+Only the differences are stored, and the Input page lists them under each
+input; click one to go back to the shared value. A shared value changed later
+reaches every input that has no value of its own.
+
+- **Save** keeps the changes with the input in use. **Save for all** makes the
+  changes since the last save on that input the shared settings instead;
+  inputs with a value of their own keep it.
+- With no input chosen, changes go to the shared settings.
+- **Revert** undoes unsaved changes on every input and stays on the one being
+  watched. Switching inputs is not a change that needs saving.
+- **Loading a profile** while an input is in use gives that input the
+  profile's picture settings; the shared ones in it (geometry, display)
+  change for all.
+- Starting a film selects the **Kodi and films** input. Switching to a capture
+  port by hand selects its input. Where several inputs share the port, none is
+  selected until you choose one.
+- Lip sync is set per source on the receiver: its sound does not pass through
+  Kestrel.
+
+In the settings they are `input.virtual_inputs` (id → `name`, `port`,
+`settings`; at most 16) and `input.selected`.
+
 ## No signal
 
 A capture input that sends nothing keeps the last picture for

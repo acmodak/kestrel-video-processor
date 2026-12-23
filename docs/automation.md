@@ -61,6 +61,7 @@ Room tab → **Add a trigger**:
 Messages are text with escapes for control characters and raw bytes:
 `\r`, `\n`, `\t`, `\\` and `\xHH` (one byte in hex). They can hold the current
 values: `{aspect}`, `{ratio}` (e.g. `2.39`), `{hdr}`, `{playback}`, `{input}`,
+`{input_name}` (the virtual input in use),
 `{game}`, `{width}`, `{height}`, `{fps}`. URLs and HTTP bodies take the same
 fields.
 
@@ -93,6 +94,8 @@ connecting, Kestrel sends `OK Kestrel ready`.
 | `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` | `OK` |
 | `PLAY`, `PAUSE` | Playback | `OK` |
 | `PROFILE <name>` | Load a profile | `OK` |
+| `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |
+| `INPUT` | The virtual input in use | `OK Apple TV` (`OK -` for none) |
 | `GET <setting>` | Read a setting, e.g. `GET tonemap.brightness` | `OK 0.5` (JSON) |
 | `SET <setting> <value>` | Change a setting live, e.g. `SET tonemap.brightness 0.5`, `SET aspect.mode nls`, `SET interp.enabled true` | `OK <value as applied>` |
 | `PATTERN <name>` | Show a set-up pattern (`black_clipping`, `framing`, …) | `OK` |

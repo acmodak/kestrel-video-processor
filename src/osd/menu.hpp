@@ -42,7 +42,7 @@ public:
     // Changes whenever what is drawn may change (for redraw decisions).
     uint64_t revision() const { return rev_; }
 
-    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Info, Close };
+    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Input, Info, Close };
     struct Item {
         std::string label;
         Kind kind;

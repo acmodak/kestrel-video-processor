@@ -165,9 +165,21 @@ private:
     void note_compare_change(const Settings &before);
 
     Settings settings_;            // applied (render thread)
-    Settings pending_;             // latest from control
+    // Latest from control (under settings_m_): the document (shared settings
+    // and each virtual input's own), and what it comes to for the input in use.
+    Settings doc_;
+    Settings pending_;             // = effective_settings(doc_)
+    void set_doc_locked(Settings doc);
+    // A change to a setting that no virtual input has of its own.
+    template <class F> void set_shared_locked(F f)
+    {
+        f(doc_);
+        f(pending_);
+        settings_version_++;
+    }
+    void set_source_locked(const std::string &source);
     Settings saved_;               // as in the config file (under settings_m_)
-    bool unsaved_locked() const;   // pending_ differs from saved_ (hold settings_m_)
+    bool unsaved_locked() const;   // doc_ differs from saved_ (hold settings_m_)
     std::atomic<uint64_t> settings_version_{1};
     // When debug logging was turned on (for log_debug_hours); zero when it is off.
     std::chrono::steady_clock::time_point debug_since_{};

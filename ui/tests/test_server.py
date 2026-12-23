@@ -278,6 +278,33 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.req("/api/backups/..%2Fbase", "GET")[0], 400)
         self.assertEqual(self.req(f"/api/backups/{name}", "DELETE")[0], 200)
 
+    def test_backups_and_base_are_about_the_shared_settings(self):
+        # With a virtual input in use, "settings" has its values, "shared" not.
+        vi = {"in01": {"name": "Apple TV", "port": "decklink:0", "settings": {"tonemap": {"brightness": 0.5}}}}
+        doc = {"tonemap": {"brightness": 0.0}, "input": {"source": "decklink", "virtual_inputs": vi, "selected": "in01"}}
+        calls = []
+
+        class Engine:
+            def call(self, cmd, **kw):
+                calls.append((cmd, kw))
+                if cmd == "get_saved":
+                    return {"ok": True, "settings": doc}
+                return {"ok": True, "settings": dict(doc, tonemap={"brightness": 0.5}), "shared": doc}
+
+        with tempfile.TemporaryDirectory() as d:
+            profiles = Profiles(os.path.join(d, "p"))
+            api = Api(Engine(), profiles, store=bk.Store(d, profiles))
+            api.handle("POST", "/api/base", None)
+            self.assertEqual(api.store.base()["tonemap"]["brightness"], 0.0)
+            self.assertEqual(api.handle("GET", "/api/layers", None)[1]["base_differs"], [])
+            api.handle("POST", "/api/base/restore", None)
+            self.assertEqual(calls[-1], ("set_settings", {"patch": {"tonemap": {"brightness": 0.0}}, "shared": True}))
+            name = api.handle("POST", "/api/backups", None)[1]["backup"]
+            api.handle("POST", f"/api/backups/{name}/restore", None)
+            # The inputs come back; what is being watched is left alone.
+            self.assertEqual(calls[-1], ("set_settings", {"patch": {"tonemap": {"brightness": 0.0},
+                                                                    "input": {"virtual_inputs": vi}}, "shared": True}))
+
     def test_daily_backup_only_when_due_and_changed(self):
         self.assertIsNotNone(self.api.backup_if_due())
         self.assertIsNone(self.api.backup_if_due())        # not due yet

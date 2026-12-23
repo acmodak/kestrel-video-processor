@@ -597,6 +597,62 @@ then pass "status over the socket"; else fail "control socket"; tail -5 "$WORK/s
 kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+say "Virtual inputs: own settings per source"
+VSOCK="$WORK/v.sock"; VCONF="$WORK/v.json"
+"$K" -c /dev/null --print-settings -s "{$SMALL}" 2>/dev/null >"$VCONF"
+"$K" -c "$VCONF" --socket "$VSOCK" -i testcapture -o null-paced >"$WORK/vin.log" 2>&1 &
+VPID=$!
+for _ in $(seq 50); do [[ -S "$VSOCK" ]] && break; sleep 0.1; done
+if python3 - "$VSOCK" "$VCONF" <<'EOF'
+import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(**req):
+    f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+def change(**patch):
+    r = ask(cmd="set_settings", patch=patch)
+    assert r["ok"], r
+    return r["settings"]
+def game():  # what the render loop really does
+    return ask(cmd="status")["status"]["game_mode"]
+def wait_game(want):
+    for _ in range(100):
+        if game() == want:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"game mode did not become {want}")
+change(input={"game_mode": "off", "virtual_inputs": {
+    "in01": {"name": "Player", "port": "testcapture"}, "in02": {"name": "Console", "port": "testcapture"}}})
+change(input={"selected": "in02"})
+change(input={"game_mode": "on"}, tonemap={"brightness": 0.5})
+wait_game(True)
+v = change(input={"selected": "in01"})
+assert v["input"]["game_mode"] == "off" and v["tonemap"]["brightness"] == 0, v["input"]
+wait_game(False)
+assert ask(cmd="status")["status"]["virtual_input"] == {"id": "in01", "name": "Player"}
+assert ask(cmd="save")["ok"]
+saved = json.load(open(sys.argv[2]))
+assert saved["input"]["virtual_inputs"]["in02"]["settings"] == {"input": {"game_mode": "on"}, "tonemap": {"brightness": 0.5}}, saved["input"]
+assert saved["tonemap"]["brightness"] == 0
+v = change(input={"selected": "in02"})
+assert v["tonemap"]["brightness"] == 0.5
+assert not ask(cmd="get_settings")["unsaved"], "switching inputs counted as a change"
+wait_game(True)
+# Undo stays on the input being watched; saving for all inputs shares the change.
+change(look={"contrast": 0.5})
+r = ask(cmd="revert")
+assert r["settings"]["input"]["selected"] == "in02" and r["settings"]["look"]["contrast"] == 0 and not r["unsaved"], r["settings"]["input"]
+change(look={"contrast": 0.5})
+assert ask(cmd="save", scope="all")["ok"] and not ask(cmd="get_settings")["unsaved"]
+assert change(input={"selected": "in01"})["look"]["contrast"] == 0.5
+assert not ask(cmd="set_settings", patch={"input": {"selected": "in09"}})["ok"]
+print("own settings applied on switching, saved, reverted and shared")
+EOF
+then pass "virtual inputs"; else fail "virtual inputs"; tail -5 "$WORK/vin.log"; fi
+kill "$VPID" 2>/dev/null; wait "$VPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 say "Split-screen compare"
 # Held: turning compare on holds the settings of that moment as the right half;
 # the left keeps following changes. Checked against the same picture tapped

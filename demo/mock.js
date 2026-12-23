@@ -95,6 +95,51 @@
     }
     return target;
   }
+  // Virtual inputs, simplified: `settings` is what is in use; `shared` holds the
+  // values an input has replaced, put back when another input is chosen.
+  let shared = {}, savedShared = {};
+  const at = (o, p) => p.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o);
+  const nest = (p, v) => p.split(".").reduceRight((a, k) => ({ [k]: a }), v);
+  const inputPaths = () => (data.schema["input.virtual_inputs"] || {}).paths || [];
+  function prune(o) {
+    for (const [k, v] of Object.entries(o)) {
+      if (v === null) delete o[k];
+      else if (v && typeof v === "object" && !Array.isArray(v)) prune(v);
+    }
+  }
+  function edit(patch) {
+    const { virtual_inputs, selected, ...input } = patch.input || {}, i = settings.input;
+    const rest = { ...patch, input };
+    if (virtual_inputs !== undefined || selected !== undefined) {
+      for (const [p, v] of Object.entries(shared)) merge(settings, nest(p, v));
+      shared = {};
+      merge(i.virtual_inputs, virtual_inputs || {});
+      prune(i.virtual_inputs);
+      if (selected !== undefined) i.selected = selected;
+      const cur = i.virtual_inputs[i.selected];
+      if (!cur) i.selected = "";
+      else {
+        const own = inputPaths().filter((p) => at(cur.settings, p) !== undefined);
+        for (const p of own) { shared[p] = at(settings, p); merge(settings, nest(p, at(cur.settings, p))); }
+        if (selected !== undefined && cur.port === "kodi" && i.source !== "file") i.source = "kodi";
+        if (selected !== undefined && cur.port.startsWith("decklink:")) Object.assign(i, { source: "decklink", decklink_device: +cur.port.slice(9) });
+        if (selected !== undefined && cur.port.startsWith("v4l2:")) Object.assign(i, { source: "v4l2", v4l2_device: cur.port.slice(5) });
+      }
+    }
+    const before = clone(settings);
+    sanitize(merge(settings, rest));
+    const cur = i.virtual_inputs[i.selected];
+    if (!cur) return;
+    for (const p of inputPaths()) {
+      const now = at(settings, p);
+      if (now === at(before, p)) continue;
+      if (!(p in shared)) shared[p] = at(before, p);
+      const own = now === shared[p] ? null : now;
+      if (own === null) delete shared[p];
+      merge(cur.settings, nest(p, own));
+    }
+    prune(cur.settings);
+  }
   function resample(grid, cols, rows, comps) {
     // nested rows of points -> cols x rows, bilinear (keeps the shape when the density changes)
     const out = [];
@@ -280,6 +325,8 @@
     if (pausedAt == null) { counters.ingested += 6; counters.presented += 6; }
     st.counters = counters;
     st.unsaved = unsaved();
+    const vi = settings.input.virtual_inputs[settings.input.selected];
+    st.virtual_input = { id: vi ? settings.input.selected : "", name: vi ? vi.name : "" };
     st.bypass = bypass;
     st.frozen = pausedAt != null;
     st.histogram = histogram(fr);
@@ -361,7 +408,7 @@
     }
     if (head === "schema") return data.schema;
     if (head === "settings") {
-      if (method === "POST") sanitize(merge(settings, body || {}));
+      if (method === "POST") edit(body || {});
       return settings;
     }
     if (head === "scopes") {
@@ -371,8 +418,19 @@
       if (wf) out.waveform = wf;
       return out;
     }
-    if (head === "save") { saved = clone(settings); return { saved: true }; }
+    if (head === "save") {
+      if (body && body.scope === "all" && settings.input.selected) {
+        const id = settings.input.selected, was = ((saved.input.virtual_inputs || {})[id] || {}).settings;
+        const own = settings.input.virtual_inputs[id].settings;
+        for (const p of inputPaths())
+          if (at(own, p) !== undefined && at(own, p) !== at(was, p)) { merge(own, nest(p, null)); delete shared[p]; }
+        prune(own);
+      }
+      saved = clone(settings); savedShared = clone(shared);
+      return { saved: true };
+    }
     if (head === "revert") {
+      shared = clone(savedShared);
       const live = { geometry: { pattern: settings.geometry.pattern, pattern_focus: settings.geometry.pattern_focus } };
       settings = merge(clone(saved), live);
       return settings;

@@ -67,15 +67,35 @@ bool write_pfm(const std::string &path, int w, int h, const std::vector<float> &
 
 } // namespace
 
-Engine::Engine(const Settings &s, EngineOptions o) : settings_(s), pending_(s), opt_(std::move(o))
+Engine::Engine(const Settings &s, EngineOptions o) : doc_(s), opt_(std::move(o))
 {
+    // A source given on the command line may belong to another virtual input.
+    if (!doc_.input.virtual_inputs.empty())
+        follow_source(doc_);
+    settings_ = pending_ = effective_settings(doc_);
     // What is in the config file now (command-line overrides are not saved).
     Settings file;
     saved_ = !opt_.config_path.empty() && load_settings(opt_.config_path, file) ? persistable(file) : persistable(s);
 }
 
 // Changes since the last save (live-only choices such as patterns do not count).
-bool Engine::unsaved_locked() const { return json(persistable(pending_)) != json(saved_); }
+bool Engine::unsaved_locked() const { return json(persistable(doc_)) != json(keep_watching(saved_, doc_)); }
+
+void Engine::set_doc_locked(Settings doc)
+{
+    if (doc.input.selected != doc_.input.selected) {
+        auto it = doc.input.virtual_inputs.find(doc.input.selected);
+        KLOGI("engine", "input: %s", it == doc.input.virtual_inputs.end() ? "none selected (shared settings)" : it->second.name.c_str());
+    }
+    doc_ = std::move(doc);
+    pending_ = effective_settings(doc_);
+    settings_version_++;
+}
+
+void Engine::set_source_locked(const std::string &source)
+{
+    set_doc_locked(edit_settings(doc_, {{"input", {{"source", source}}}}));
+}
 
 Engine::~Engine()
 {
@@ -236,7 +256,11 @@ bool Engine::init()
         // headless sinks (tests, benchmarks) keep the moving test pattern.
         const char *fallback = out.sink == "null-paced" ? "testpattern" : "idle";
         KLOGW("engine", "input not available; starting with %s", fallback);
-        settings_.input.source = pending_.input.source = fallback;
+        settings_.input.source = fallback;
+        {
+            std::lock_guard<std::mutex> lk(settings_m_); // not held while opening
+            set_source_locked(fallback);
+        }
         if (!open_source())
             return false;
     }
@@ -428,8 +452,8 @@ void Engine::apply_settings_if_changed()
         }
         // A new film: its tracks are chosen afresh.
         if (pending_.input.path != open_input_.path || pending_.input.source != open_input_.source) {
-            pending_.audio.track = settings_.audio.track = -1;
-            pending_.subtitles.track = settings_.subtitles.track = -1;
+            doc_.audio.track = pending_.audio.track = settings_.audio.track = -1;
+            doc_.subtitles.track = pending_.subtitles.track = settings_.subtitles.track = -1;
         }
     }
     applied_version_ = v;
@@ -1067,8 +1091,7 @@ bool Engine::present_one()
         debug_since_ = {};
         KLOGI("engine", "debug logging on for %g h: back to info (log_debug_hours)", settings_.log_debug_hours);
         std::lock_guard<std::mutex> lk(settings_m_);
-        pending_.log_level = "info";
-        settings_version_++;
+        set_shared_locked([](Settings &s) { s.log_level = "info"; });
     }
     apply_settings_if_changed();
     // A capture asked for on the command line (offline runs are too quick for the socket).
@@ -1839,9 +1862,8 @@ void Engine::do_action(const std::string &a)
                 if (!patch.is_null()) {
                     std::lock_guard<std::mutex> lk(settings_m_);
                     const Settings before = pending_;
-                    pending_ = merge_settings(pending_, patch);
+                    set_doc_locked(edit_settings(doc_, patch));
                     note_compare_change(before);
-                    settings_version_++;
                 }
                 return;
             }
@@ -1873,20 +1895,20 @@ void Engine::do_action(const std::string &a)
         if (ids.size() > 1) {
             int next = it == ids.end() || it + 1 == ids.end() ? ids.front() : *(it + 1);
             std::lock_guard<std::mutex> lk(settings_m_);
-            (subs ? pending_.subtitles.track : pending_.audio.track) = next;
-            settings_version_++;
+            set_shared_locked([&](Settings &s) { (subs ? s.subtitles.track : s.audio.track) = next; });
         }
     } else if (a == "stop") {
         // Back / Stop first clears an alignment pattern left on the screen;
         // only the next press stops playback.
         std::lock_guard<std::mutex> lk(settings_m_);
         if (pending_.geometry.pattern != "off") {
-            pending_.geometry.pattern = "off";
-            pending_.geometry.pattern_focus = -1;
+            set_shared_locked([](Settings &s) {
+                s.geometry.pattern = "off";
+                s.geometry.pattern_focus = -1;
+            });
         } else {
-            pending_.input.source = home_source();
+            set_source_locked(home_source());
         }
-        settings_version_++;
     }
 }
 
@@ -2525,6 +2547,9 @@ json Engine::handle(const json &req)
         json st = status_json();
         std::lock_guard<std::mutex> lk(settings_m_);
         st["unsaved"] = unsaved_locked();
+        auto vi = doc_.input.virtual_inputs.find(doc_.input.selected);
+        const bool any = vi != doc_.input.virtual_inputs.end();
+        st["virtual_input"] = {{"id", any ? vi->first : ""}, {"name", any ? vi->second.name : ""}};
         return {{"ok", true}, {"status", st}};
     }
     if (cmd == "inputs") {
@@ -2583,7 +2608,8 @@ json Engine::handle(const json &req)
     }
     if (cmd == "get_settings") {
         std::lock_guard<std::mutex> lk(settings_m_);
-        return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};
+        // shared: without the selected virtual input's own values.
+        return {{"ok", true}, {"settings", pending_}, {"shared", doc_}, {"unsaved", unsaved_locked()}};
     }
     if (cmd == "get_saved") {
         std::lock_guard<std::mutex> lk(settings_m_);
@@ -2591,18 +2617,18 @@ json Engine::handle(const json &req)
     }
     if (cmd == "revert") {
         // Back to the saved settings. Live-only choices (an alignment or
-        // calibration pattern on screen, the film's tracks) stay as they are.
+        // calibration pattern on screen, the film's tracks) stay as they are,
+        // and with virtual inputs so does the input being watched.
         std::lock_guard<std::mutex> lk(settings_m_);
-        Settings back = saved_;
+        Settings back = keep_watching(saved_, doc_);
         back.geometry.pattern = pending_.geometry.pattern;
         back.geometry.pattern_focus = pending_.geometry.pattern_focus;
         back.calibration.generator = pending_.calibration.generator;
         back.audio.track = pending_.audio.track;
         back.subtitles.track = pending_.subtitles.track;
         back.compare = pending_.compare; // a comparison stays up (B as held)
-        pending_ = back;
-        pending_.sanitize();
-        settings_version_++;
+        back.sanitize();
+        set_doc_locked(back);
         return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};
     }
     if (cmd == "scopes") {
@@ -2623,9 +2649,10 @@ json Engine::handle(const json &req)
             return {{"ok", false}, {"error", "missing patch object"}};
         std::lock_guard<std::mutex> lk(settings_m_);
         const Settings before = pending_;
-        pending_ = merge_settings(pending_, req["patch"]);
+        // shared: for the shared settings, not the selected input's own
+        // (restoring a backup or the base).
+        set_doc_locked(edit_settings(doc_, req["patch"], req.value("shared", false)));
         note_compare_change(before);
-        settings_version_++;
         return {{"ok", true}, {"settings", pending_}};
     }
     if (cmd == "compare_hold") {
@@ -2635,7 +2662,7 @@ json Engine::handle(const json &req)
         held_ = pending_;
         held_valid_ = true;
         if (pending_.compare.mode != "held")
-            pending_.compare.mode = "held";
+            doc_.compare.mode = pending_.compare.mode = "held";
         settings_version_++;
         KLOGI("engine", "compare: current settings held as B");
         return {{"ok", true}, {"compare", json(pending_)["compare"]}};
@@ -2644,16 +2671,22 @@ json Engine::handle(const json &req)
         // Back to the home input (input.home; auto = Kodi's menus when Kodi
         // is connected): what kestrel-play does when its film ends.
         std::lock_guard<std::mutex> lk(settings_m_);
-        pending_.input.source = home_source();
-        settings_version_++;
+        set_source_locked(home_source());
         return {{"ok", true}, {"source", pending_.input.source}};
     }
     if (cmd == "save") {
         std::string err;
         std::lock_guard<std::mutex> lk(settings_m_);
-        if (opt_.config_path.empty() || !save_settings(opt_.config_path, pending_, &err))
+        const std::string scope = req.value("scope", std::string("input"));
+        if (scope != "input" && scope != "all")
+            return {{"ok", false}, {"error", "scope: input | all"}};
+        // all: the selected input's changes since the last save become shared.
+        const Settings next = scope == "all" ? share_input_changes(doc_, saved_) : doc_;
+        if (opt_.config_path.empty() || !save_settings(opt_.config_path, next, &err))
             return {{"ok", false}, {"error", err.empty() ? "no config path" : err}};
-        saved_ = persistable(pending_);
+        saved_ = persistable(next);
+        if (scope == "all")
+            set_doc_locked(next);
         return {{"ok", true}};
     }
     if (cmd == "timings") {

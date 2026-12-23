@@ -119,9 +119,11 @@
   "pattern_signal": "sdr",
   "port_names": {},
   "remote": "auto",
+  "selected": "",
   "signal_grace_s": 2.0,
   "source": "testpattern",
-  "v4l2_device": "/dev/video0"
+  "v4l2_device": "/dev/video0",
+  "virtual_inputs": {}
  },
  "interp": {
   "adapt_seconds": 0.0,
