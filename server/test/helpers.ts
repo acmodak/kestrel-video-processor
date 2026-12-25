@@ -3,7 +3,7 @@
 // server (Node or Python) started against it as a child process.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as netServer, type Server as NetServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,8 @@ export class FakeEngine {
   };
   saved = clone(this.settings);
   calls: Req[] = [];
+  private capture = "";
+  captureError = "";
   readonly path: string;
   private srv: NetServer;
   private clients = new Set<Socket>();
@@ -100,6 +102,13 @@ export class FakeEngine {
         return { ok: true, paused: req.on ?? true };
       case "compare_hold":
         return { ok: true, compare: { mode: "held", split: 0.5, line: true } };
+      case "compare_capture":
+        if (this.captureError) return { ok: false, error: this.captureError };
+        this.capture = String(req.path);
+        writeFileSync(this.capture, "PNG!");
+        return { ok: true, state: "waiting" };
+      case "compare_capture_status":
+        return { ok: true, state: "done", path: this.capture, error: "", mode: "original", hdr: true };
       case "projector":
         return { ok: true, memory: req.memory ?? 0, picture_mode: req.picture_mode ?? "", error: "" };
       case "log": {

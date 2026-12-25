@@ -217,6 +217,14 @@ memory. Also on the Motion page and in the on-screen Picture menu.
 | Line position | 0.05 to 0.95 | 0.5 | Split layout only. Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
 | Show the line | on / off | on | A 2-pixel grey line between the two (4 pixels at 4K). |
 
+**Save as a picture** downloads the comparison as a PNG at the output's size:
+both halves as they are at that moment, without subtitles, the menu or
+geometry correction. Pause the film first to pick the frame. An SDR signal is
+saved as an ordinary sRGB picture that looks right anywhere. With HDR10 the
+file is 16-bit and keeps the HDR levels (BT.2020 / PQ, marked in the file), so
+it needs a viewer that knows HDR PNG; others show it grey and flat. It is
+sent to the browser, not kept on the box.
+
 A comparison is never saved: a restart, a saved profile or Revert never
 brings one up, and Revert keeps one that is showing. It renders the picture a
 second time while it is on, so leave it off for normal watching. Subtitles
@@ -1033,6 +1041,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/seek` | `{"to": seconds}` jumps to that point of the film playing; `{"by": seconds}` jumps from where it is (negative goes back). Returns `{"to": seconds}` |
 | `POST /api/pause` | `{"on": true}` pauses, `{"on": false}` plays, `{}` toggles. Returns `{"paused": bool}` |
 | `POST /api/compare/hold` | Holds the settings as they are now as the right half of the split-screen comparison, and shows it. Returns `{"compare": {...}}` |
+| `POST /api/compare/capture` | The comparison on the screen as a PNG file (`image/png`). 400 with the reason when Compare is off or nothing is playing |
 | `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, slowed}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |

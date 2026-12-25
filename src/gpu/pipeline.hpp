@@ -53,6 +53,9 @@ public:
                 const Placement &p, const pl_frame &target, const CompareView *cmp = nullptr);
     // Free the comparison's textures (call when it is turned off).
     void drop_compare();
+    // The two pictures joined, as last rendered with a comparison: before
+    // geometry correction, subtitles and the menu, in the output's encoding.
+    pl_tex compared() const { return inter_; }
     // CPU ms the last render() spent on the warp/overlay pass (0 when it had none).
     double last_post_ms() const { return last_post_ms_; }
 

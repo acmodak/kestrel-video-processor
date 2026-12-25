@@ -783,9 +783,26 @@ o = settled("cmp_original")
 for x, y in SPOTS:
     want = a(x, y) if x < 320 else b(x, y)
     assert near(o(x, y), want), ("original", x, y, o(x, y), want)
+# Saved as a picture: the same two halves, as an ordinary PNG.
+def capture(name):
+    p = os.path.join(sys.argv[2], name)
+    if os.path.exists(p): os.unlink(p)
+    r = ask({"cmd": "compare_capture", "path": p})
+    assert r["ok"], r
+    for _ in range(200):
+        r = ask({"cmd": "compare_capture_status"})
+        if r["state"] in ("done", "failed"): break
+        time.sleep(0.05)
+    return r
+r = capture("cmp_saved.png")
+assert r["state"] == "done" and r["mode"] == "original", r
+assert open(r["path"], "rb").read(8) == b"\x89PNG\r\n\x1a\n"
 r = ask({"cmd": "compare_hold"})
 assert r["ok"] and r["compare"]["mode"] == "held", r
 assert ask({"cmd": "get_saved"})["settings"]["compare"]["mode"] == "off", "compare must never be saved"
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "off"}}})
+r = ask({"cmd": "compare_capture", "path": os.path.join(sys.argv[2], "no.png")})
+assert not r["ok"] and "Compare" in r["error"], r
 print("split: left = current, right = held, line at the split; whole: both pictures complete; hold command; never saved")
 EOF
 then pass "compare held"; else fail "compare held"; tail -5 "$WORK/cmp.log"; fi

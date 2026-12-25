@@ -510,6 +510,8 @@
       settings.compare = { ...settings.compare, mode: "held" };
       return { compare: settings.compare };
     }
+    if (head === "compare" && parts[1] === "capture")
+      throw new Error("the demo has no video engine to take a picture from; a real box saves a PNG");
     if (head === "pause") {
       setPaused(body && typeof body.on === "boolean" ? body.on : pausedAt == null);
       return { paused: pausedAt != null };

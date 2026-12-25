@@ -47,6 +47,7 @@ add_library(kestrel_core STATIC
   src/core/color.cpp
   src/core/realtime.cpp
   src/core/cpu_work.cpp
+  src/core/capture_image.cpp
   src/analysis/frame_stats.cpp
   src/analysis/peak_tracker.cpp
   src/analysis/tone_curve.cpp
@@ -122,7 +123,7 @@ endif()
 
 if(KESTREL_WITH_FFMPEG)
   pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
-  list(APPEND KESTREL_APP_SOURCES src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c src/io/spdif.cpp)
+  list(APPEND KESTREL_APP_SOURCES src/io/png_writer.cpp src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c src/io/spdif.cpp)
   list(APPEND KESTREL_APP_LIBS PkgConfig::LIBAV)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_FFMPEG=1)
   if(KESTREL_WITH_ALSA)
@@ -318,6 +319,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_clock.cpp
     tests/test_realtime.cpp
     tests/test_cpu_work.cpp
+    tests/test_capture_image.cpp
     tests/test_v4l2.cpp
     tests/test_kodi.cpp
   )

@@ -44,6 +44,7 @@
     POST /api/pause             {"on": true | false}, or {} to toggle
     POST /api/compare/hold      hold the settings as they are now as the right half of
                                 the split-screen comparison (and show it) -> {"compare"}
+    POST /api/compare/capture   the comparison on the screen as a PNG file (needs Compare on)
     GET  /api/remote-debug      what Claude's kestrel-debug tools may do on the box, and
                                 their recent control commands
     POST /api/remote-debug      {"access": "off"|"read"|"control", "for": "1h"|"4h"|"restart"}
@@ -71,9 +72,11 @@ Standard library only, so it runs on a minimal system.
 """
 
 import base64
+import contextlib
 import json
 import mimetypes
 import os
+import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -227,6 +230,32 @@ class Api:
         if not r.get("ok"):
             raise ValueError(r.get("error", "engine error"))
         return r
+
+    def capture_compare(self, wait=20.0):
+        """The comparison on the screen as a PNG: (file name, bytes). The engine
+        writes it next to its socket, a folder both may use; it is not kept."""
+        path = os.path.join(os.path.dirname(os.path.abspath(self.engine.path)),
+                            f"compare-{secrets.token_hex(8)}.png")
+        self._engine("compare_capture", path=path)
+        end = time.monotonic() + wait
+        while True:
+            st = self._engine("compare_capture_status")
+            if st.get("state") == "done" and st.get("path") == path:
+                break
+            if st.get("state") == "failed":
+                raise ValueError(st.get("error") or "the picture could not be saved")
+            if st.get("path") != path or time.monotonic() > end:
+                raise ValueError("saving the picture took too long; try again")
+            time.sleep(0.1)
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+        mode = st.get("mode") if st.get("mode") in ("original", "held", "motion") else "compare"
+        hdr = "-hdr10" if st.get("hdr") else ""
+        return time.strftime(f"kestrel-compare-{mode}{hdr}-%Y%m%d-%H%M%S.png"), data
 
     def handle(self, method, path, body, query=None):
         query = query or {}
@@ -493,6 +522,10 @@ def make_handler(api):
                 return self._send(200, api.logs_text().encode(), "text/plain; charset=utf-8",
                                   [("Content-Disposition", f'attachment; filename="{name}"')])
             try:
+                if method == "POST" and u.path == "/api/compare/capture":
+                    name, png = api.capture_compare()
+                    return self._send(200, png, "image/png",
+                                      [("Content-Disposition", f'attachment; filename="{name}"')])
                 code, out = api.handle(method, u.path, body, parse_qs(u.query))
             except EngineError as e:
                 code, out = 503, {"error": str(e)}
