@@ -133,13 +133,18 @@ TEST(settings_compare_is_live_only)
     CHECK(m.compare.mode == "held");
     CHECK_NEAR(m.compare.split, 0.95, 1e-6); // clamped
     CHECK(!m.compare.line);
+    CHECK(m.compare.layout == "whole");
+    m = merge_settings(m, {{"compare", {{"layout", "split"}}}});
+    CHECK(m.compare.layout == "split");
     CHECK(merge_settings(s, {{"compare", {{"mode", "sideways"}}}}).compare.mode == "off");
     // Never saved: a restart never comes up split.
     Settings p = persistable(m);
     CHECK(p.compare.mode == "off");
     CHECK(p.compare.line);
+    CHECK(p.compare.layout == "whole");
     auto sc = settings_schema();
     CHECK(sc["compare.mode"]["type"] == "choice");
+    CHECK(sc["compare.layout"]["type"] == "choice");
     CHECK(sc["compare.split"]["type"] == "float");
     CHECK(sc["compare.line"]["type"] == "bool");
 }

@@ -2,8 +2,9 @@
 // Names and one-line help for every setting the pages show.
 export const LABELS: Record<string, [string, string?]> = {
   "compare.mode": ["Compare", "Off; held: right half keeps earlier settings; motion: right half shows the real frame"],
-  "compare.split": ["Line position", "Where the line sits across the picture"],
-  "compare.line": ["Show the line", "A thin grey line at the split"],
+  "compare.layout": ["Layout", "Whole: the full picture in each half, smaller; split: one full-size picture, cut at the line"],
+  "compare.split": ["Line position", "Split layout: where the line sits across the picture"],
+  "compare.line": ["Show the line", "A thin grey line between the two"],
   "look.shadows": ["Shadow detail", "Spreads the darkest steps apart (or deepens them); black stays black, mid grey stays put"],
   "look.contrast": ["Contrast", "Around mid grey: darks down and brights up (or the reverse); black and white stay put"],
   "look.saturation": ["Saturation", "Colour strength, x0.5 to x1.5; hue is kept"],

@@ -1405,7 +1405,11 @@ bool Engine::present_one()
         pin.out_w = sink_->mode().width;
         pin.out_h = sink_->mode().height;
         pin.active = shown;
-        placement_ = compute_placement(pin, settings_.aspect, settings_.geometry);
+        AspectSettings aspect = settings_.aspect;
+        // Whole pictures side by side: all of the picture, never cropped or stretched.
+        if (settings_.compare.mode != "off" && settings_.compare.layout == "whole")
+            aspect.mode = "fit";
+        placement_ = compute_placement(pin, aspect, settings_.geometry);
         // Always kept current: subtitles can need the post pass at any time.
         pipeline_->update_warp(placement_, settings_.geometry, pin.out_w, pin.out_h);
         placed_area_ = shown;
@@ -1514,6 +1518,7 @@ bool Engine::present_one()
         cmp.b = pipeline_.get();
         cmp.b_src = &nearest->working; // the real frame, where the left shows the made one
     }
+    cmp.whole = settings_.compare.layout == "whole";
     cmp.split = settings_.compare.split;
     cmp.line = settings_.compare.line;
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target, cmp.b ? &cmp : nullptr);

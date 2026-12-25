@@ -25,13 +25,14 @@ namespace kestrel {
 
 class Pipeline;
 
-// Split-screen comparison for one render: left of the line the normal
-// picture, right of it `b_src` rendered by `b` (another pipeline with other
+// Side-by-side comparison for one render: on the left the normal picture, on
+// the right `b_src` rendered by `b` (another pipeline with other
 // settings, or this one for a different frame).
 struct CompareView {
     const Pipeline *b = nullptr;
     const WorkingFrame *b_src = nullptr;
-    float split = 0.5f; // across the picture area (placement dst), 0..1
+    bool whole = false; // the whole picture in each half; else one picture, cut
+    float split = 0.5f; // cut: across the picture area (placement dst), 0..1
     bool line = true;
 };
 
@@ -84,7 +85,7 @@ private:
     // Tone map + scale + LUT of `src` into `dst` (dst.crop is set from p).
     bool draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d, const Placement &p,
               pl_frame dst, bool dither, bool timed) const;
-    bool join_compare(const Placement &p, const CompareView &cmp, int ow, int oh);
+    bool join_compare(const Placement &p, const CompareLine &l, int ow, int oh);
 
     pl_frame inter_frame(const pl_frame &target_in) const;
     bool warp_to_target(const pl_frame &target_in, const Placement &p);

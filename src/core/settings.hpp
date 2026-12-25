@@ -279,15 +279,18 @@ struct OutputSettings {
     int queue_frames = 3;
 };
 
-// Split-screen comparison: the picture left of the line is the current
-// settings, right of it something to compare with. Live only (never saved).
+// Side-by-side comparison: on the left the current settings, on the right
+// something to compare with. Live only (never saved).
 struct CompareSettings {
     // off | held: the settings held when compare was turned on (or "hold" was
     //            last pressed): curve, look, scaling and calibration LUT
     //     | motion: the nearest real film frame (no interpolation)
     std::string mode = "off";
-    float split = 0.5f;    // 0.05..0.95: where the line sits, across the picture
-    bool line = true;      // draw a thin line at the split
+    // whole: the whole picture twice, one in each half of the screen (smaller)
+    // split: one full-size picture, cut at the line
+    std::string layout = "whole";
+    float split = 0.5f;    // 0.05..0.95: where the line sits, across the picture (split)
+    bool line = true;      // draw a thin line between the two
 };
 
 struct ServerSettings {

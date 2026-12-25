@@ -296,13 +296,12 @@ void Pipeline::drop_compare()
 }
 
 // inter_ (side A) and cmp_b_ (side B) -> cmp_out_, which then becomes inter_.
-bool Pipeline::join_compare(const Placement &p, const CompareView &cmp, int ow, int oh)
+bool Pipeline::join_compare(const Placement &p, const CompareLine &l, int ow, int oh)
 {
     pl_gpu gpu = ctx_.gpu();
     if (!tex_ensure(gpu, &cmp_out_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
         return false;
-    const CompareLine l = compare_line(p, cmp.split, ow);
-    float line[4] = {l.x, cmp.line ? l.half_width : 0.0f, p.dst.y0, p.dst.y1};
+    float line[4] = {l.x, l.half_width, p.dst.y0, p.dst.y1};
     // Mid grey in whatever the output encodes (SDR gamma or PQ: ~18 % / ~90 nits).
     float grey = 0.5f;
     pl_shader_desc descs[2] = {};
@@ -360,8 +359,22 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
     const int ow = tgt_tex->params.w, oh = tgt_tex->params.h;
     if (!tex_ensure(gpu, &inter_, tex_desc(ow, oh, ctx_.fmt_working(), true, true)))
         return false;
+    // Where each side goes: both the full-size picture (cut at the line), or
+    // each whole in its half of the screen.
+    Placement pa = p, pb = p;
+    CompareLine line;
+    if (split) {
+        line = compare_line(p, cmp->split, ow);
+        if (!cmp->line)
+            line.half_width = 0;
+        if (cmp->whole) {
+            line.x = (p.screen.x0 + p.screen.x1) / 2;
+            pa = compare_half(p, false, line.half_width);
+            pb = compare_half(p, true, line.half_width);
+        }
+    }
     // Dither once, at the end.
-    if (!draw(src, source_is_hdr, d, p, inter_frame(target_in), false, true))
+    if (!draw(src, source_is_hdr, d, pa, inter_frame(target_in), false, true))
         return false;
     const auto t_post = std::chrono::steady_clock::now();
     if (split) {
@@ -369,8 +382,8 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
             return false;
         pl_frame b = inter_frame(target_in);
         b.planes[0].texture = cmp_b_;
-        if (!cmp->b->draw(*cmp->b_src, source_is_hdr, d, p, b, false, false) ||
-            !join_compare(p, *cmp, ow, oh))
+        if (!cmp->b->draw(*cmp->b_src, source_is_hdr, d, pb, b, false, false) ||
+            !join_compare(pa, line, ow, oh))
             return false;
     }
     const bool ok = warp_to_target(target_in, p);

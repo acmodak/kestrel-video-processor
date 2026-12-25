@@ -754,7 +754,7 @@ def settled(name):
         prev = cur
     raise AssertionError("picture never settled: " + name)
 b = settled("cmp_b")                                # saturation 0
-ask({"cmd": "set_settings", "patch": {"compare": {"mode": "held"}}})
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "held", "layout": "split"}}})
 ask({"cmd": "set_settings", "patch": {"look": {"saturation": -1}}})
 c = settled("cmp_split")
 ask({"cmd": "set_settings", "patch": {"compare": {"mode": "off"}}})
@@ -765,15 +765,27 @@ for x, y in SPOTS:
 line = c(320, 180)
 assert all(abs(v - 0.5) < 0.02 for v in line), ("line at the split", line)
 assert not near(a(450, 180), b(450, 180)), "the two settings must differ here"
+# Whole: all of the picture in each half, at half size and centred in height.
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "off"}, "look": {"saturation": 0}}})
+settled("cmp_b2")
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "held", "layout": "whole", "line": False}}})
+ask({"cmd": "set_settings", "patch": {"look": {"saturation": -1}}})
+w = settled("cmp_whole")
+for x, y in [(23, 31), (120, 60), (210, 61), (300, 90), (410, 120), (510, 60), (600, 300)]:
+    lx, wy = x // 2, 90 + y // 2
+    assert near(w(lx, wy), a(x, y)), ("left picture", x, y, w(lx, wy), a(x, y))
+    assert near(w(320 + lx, wy), b(x, y)), ("right picture", x, y, w(320 + lx, wy), b(x, y))
+for x in (40, 300, 340, 600):
+    assert max(w(x, 40)) < 0.01 and max(w(x, 320)) < 0.01, ("black above and below", x)
 r = ask({"cmd": "compare_hold"})
 assert r["ok"] and r["compare"]["mode"] == "held", r
 assert ask({"cmd": "get_saved"})["settings"]["compare"]["mode"] == "off", "compare must never be saved"
-print("left = current, right = held, line at the split; hold command; never saved")
+print("split: left = current, right = held, line at the split; whole: both pictures complete; hold command; never saved")
 EOF
 then pass "compare held"; else fail "compare held"; tail -5 "$WORK/cmp.log"; fi
 kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null || true
 if run cmp_motion_off -i "file:$CLIP" -o "y4m:$WORK/cmp_mo_off.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true}}" &&
-   run cmp_motion -i "file:$CLIP" -o "y4m:$WORK/cmp_mo.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true},\"compare\":{\"mode\":\"motion\",\"line\":false}}"; then
+   run cmp_motion -i "file:$CLIP" -o "y4m:$WORK/cmp_mo.y4m" -n 8 -s "{$BASE,\"interp\":{\"enabled\":true},\"compare\":{\"mode\":\"motion\",\"layout\":\"split\",\"line\":false}}"; then
     # Right half: the real frame where the left is made (frame 2 is made), so
     # only the right differs from the run without a comparison.
     half_psnr() { # crop

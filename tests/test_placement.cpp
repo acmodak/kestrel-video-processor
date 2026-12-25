@@ -298,3 +298,31 @@ TEST(compare_line_sits_across_the_picture)
     CHECK_NEAR(compare_line(p, 7.0f, 3840).x, 3360, 1e-3); // held inside the picture
     CHECK_NEAR(compare_line(p, 0.5f, 1280).half_width, 1, 1e-6);
 }
+
+TEST(compare_half_shows_the_whole_picture_on_each_side)
+{
+    // 16:9 on a 16:9 4K output: exactly half size, centred in height.
+    Placement p;
+    p.src = {0, 0, 1920, 1080};
+    p.screen = p.dst = {0, 0, 3840, 2160};
+    Placement a = compare_half(p, false, 0), b = compare_half(p, true, 0);
+    CHECK_NEAR(a.dst.x0, 0, 1e-2);
+    CHECK_NEAR(a.dst.x1, 1920, 1e-2);
+    CHECK_NEAR(a.dst.y0, 540, 1e-2);
+    CHECK_NEAR(a.dst.y1, 1620, 1e-2);
+    CHECK_NEAR(b.dst.x0, 1920, 1e-2);
+    CHECK_NEAR(b.dst.x1, 3840, 1e-2);
+    CHECK_NEAR(b.src.w(), 1920, 1e-3); // nothing cut off
+    // The line's width stays free of picture, and the shape is kept.
+    a = compare_half(p, false, 2);
+    b = compare_half(p, true, 2);
+    CHECK(a.dst.x1 <= 1918.01f);
+    CHECK(b.dst.x0 >= 1921.99f);
+    CHECK_NEAR(a.dst.w() / a.dst.h(), 16.0f / 9.0f, 1e-3);
+    // 16:9 on a 2.40 screen: stays inside the screen.
+    p.screen = {0, 280, 3840, 1880};
+    p.dst = {498, 280, 3342, 1880};
+    a = compare_half(p, false, 0);
+    CHECK_NEAR(a.dst.w(), 1920, 1e-1);
+    CHECK(a.dst.y0 >= 280 && a.dst.y1 <= 1880);
+}

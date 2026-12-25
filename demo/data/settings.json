@@ -38,6 +38,7 @@
   "lut_on_patterns": false
  },
  "compare": {
+  "layout": "whole",
   "line": true,
   "mode": "off",
   "split": 0.5

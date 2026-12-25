@@ -284,4 +284,16 @@ CompareLine compare_line(const Placement &p, float split, int out_w)
     return l;
 }
 
+Placement compare_half(const Placement &p, bool right, float gap)
+{
+    Placement h = p;
+    const RectF &S = p.screen;
+    if (p.dst.empty() || S.w() / 2 - gap < 1.0f)
+        return h;
+    const float mid = (S.x0 + S.x1) / 2;
+    const RectF half = right ? RectF{mid + gap, S.y0, S.x1, S.y1} : RectF{S.x0, S.y0, mid - gap, S.y1};
+    h.dst = fit_rect(p.dst.w() / p.dst.h(), half);
+    return h;
+}
+
 } // namespace kestrel

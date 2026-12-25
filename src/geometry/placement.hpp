@@ -82,4 +82,9 @@ struct CompareLine {
 };
 CompareLine compare_line(const Placement &p, float split, int out_w);
 
+// Whole-picture comparison: all of `p`'s picture, shrunk to fit the left or
+// right half of the screen, its shape kept. `gap`: pixels kept free on this
+// side of the middle, for the line.
+Placement compare_half(const Placement &p, bool right, float gap);
+
 } // namespace kestrel

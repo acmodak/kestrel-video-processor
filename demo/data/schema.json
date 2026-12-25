@@ -151,6 +151,13 @@
  "calibration.lut_on_patterns": {
   "type": "bool"
  },
+ "compare.layout": {
+  "options": [
+   "whole",
+   "split"
+  ],
+  "type": "choice"
+ },
  "compare.line": {
   "type": "bool"
  },

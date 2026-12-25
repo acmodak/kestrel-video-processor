@@ -48,7 +48,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, language
                                                 placement, margin)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
                                                 max_frames, queue_frames)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CompareSettings, mode, split, line)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CompareSettings, mode, layout, split, line)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
 
 bool GeometrySettings::any_correction() const
@@ -381,6 +381,7 @@ const std::vector<Choice> &choices()
         {"input.kodi_host", {"kestrel", "sway"}, [](Settings &s) { return &s.input.kodi_host; }},
         {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
         {"compare.mode", {"off", "held", "motion"}, [](Settings &s) { return &s.compare.mode; }},
+        {"compare.layout", {"whole", "split"}, [](Settings &s) { return &s.compare.layout; }},
     };
     return c;
 }
