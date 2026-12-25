@@ -10,6 +10,7 @@
 // waits in real-time mode: anything not ready falls back and is counted.
 #pragma once
 
+#include "analysis/aspect_lock.hpp"
 #include "analysis/bars.hpp"
 #include "analysis/peak_tracker.hpp"
 #include "analysis/waveform.hpp"
@@ -203,6 +204,15 @@ private:
 
     PeakTracker tracker_;
     BarDetector bars_;
+    AspectLock aspect_lock_;
+    std::atomic<float> shown_ratio_{0}; // the picture's shape on the screen (0: none), for "hold"
+    std::string locked_selected_;       // input.selected the lock was last applied for
+    bool locked_selected_seen_ = false;
+    std::string shown_lock_ = "Aspect: auto"; // last said on the screen
+    std::string toast_drawn_;
+    std::string toast_;                 // short message on the screen, menu closed
+    double toast_until_ = 0;
+    bool toast_shown_ = false;
     ClockSync clock_;
     double out_hz_ = 60;
     double phase_off_ = 0; // phase lock: seconds added to the clock for the cadence
@@ -273,7 +283,9 @@ private:
     } counters_;
     ToneDecision last_tone_;
     pl_hdr_metadata src_meta_{}; // the source's own HDR10 metadata, last seen (under status_m_)
-    ActiveArea last_area_;
+    ActiveArea last_area_;       // as shown (after the aspect lock)
+    float detected_ratio_ = 0;
+    std::string shown_lock_mode_ = "auto";
     FrameStats last_stats_;
     AnalysisImage last_img_;
     // The web UI's picture: rendered by the ingest lane only while someone
@@ -338,6 +350,7 @@ private:
     bool keys_to_kodi() const;
     void route_remote_key(const RemoteKey &k);
     void update_osd();
+    RectF osd_area() const;
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
     void tap_final(const pl_frame &target);
     bool tap_cli_done_ = false;

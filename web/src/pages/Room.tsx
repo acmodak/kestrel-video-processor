@@ -7,7 +7,7 @@ import { clone, errMsg } from "../util";
 
 type Action = { type: "tcp" | "udp"; host: string; port: number; data: string } | { type: "http"; method: string; url: string; body: string };
 interface Trigger { name: string; enabled: boolean; on: string; is: string; delay: number; action: Action }
-interface RoomConfig { automation: { enabled: boolean; port: number }; triggers: Trigger[] }
+interface RoomConfig { automation: { enabled: boolean; port: number }; aspect_hold?: number; triggers: Trigger[] }
 interface RoomState {
   config: RoomConfig;
   state: Record<string, string>;
@@ -87,6 +87,9 @@ export function Room() {
             );
           })}
         </div>
+        <Row name="Film shape must last" help="Seconds before a new shape (or a lock) moves the masking: 0 to 10">
+          <NumberBox value={cfg.aspect_hold ?? 2} min={0} max={10} step={0.5} label="Film shape must last" onCommit={(s) => withCfg((n) => (n.aspect_hold = s))} />
+        </Row>
         {!edit && (
           <div className="buttons">
             <button type="button" className="btn"

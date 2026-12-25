@@ -267,7 +267,8 @@ int LensFollower::update(const ProjectorSettings &p, float aspect, double now)
         return 0;
     current_ = want;
     candidate_ = 0;
-    widest_ = std::max(widest_, aspect);
+    // Moved narrower (a locked shape): widening again starts from there.
+    widest_ = aspect;
     return want;
 }
 

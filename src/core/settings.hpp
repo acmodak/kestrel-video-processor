@@ -70,6 +70,12 @@ struct AspectSettings {
     int detect_hold_frames = 6;          // a narrower shape must persist this long (wider: at once)
     float dark_frame_nits = 8.0f;        // frames with nothing brighter than this keep the shape (0 off)
     bool keep_subtitles = true;          // move subtitles in the bars into the visible picture
+    // Aspect lock. auto: follow the detected shape; ratio: always lock_ratio;
+    // widen: only ever wider within a film. "hold" is a request: the engine
+    // turns it into the ratio on the screen at that moment.
+    std::string lock = "auto";
+    float lock_ratio = 2.39f;
+    bool lock_keep = false;              // stay locked for the next film or source (and when saved)
 };
 
 struct GeometrySettings {

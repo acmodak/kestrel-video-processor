@@ -5,7 +5,8 @@ Events come from the engine's state (polled a few times a second):
 
     hdr       hdr | sdr                  the content (source), not the output signal
     aspect    narrow | medium | wide     the film's shape: below 1.9, 1.9 to 2.2,
-                                         2.2 and wider (held 2 s before it counts)
+                                         2.2 and wider (held aspect_hold seconds,
+                                         default 2, before it counts)
     playback  playing | paused | ended | menu | idle   (menu: Kodi's menus shown)
     input     file | decklink | v4l2 | kodi | patterns | testpattern | idle
     game      on | off                   game mode in effect
@@ -44,7 +45,7 @@ EVENTS = {
 }
 ACTIONS = ("tcp", "udp", "http")
 DEFAULT_PORT = 44077
-ASPECT_HOLD_S = 2.0
+ASPECT_HOLD_S = 2.0  # default for "aspect_hold": seconds a film shape must last
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back"}
 
 
@@ -88,7 +89,8 @@ def fill(text, state):
 
 
 def default_config():
-    return {"automation": {"enabled": True, "port": DEFAULT_PORT}, "triggers": []}
+    return {"automation": {"enabled": True, "port": DEFAULT_PORT}, "aspect_hold": ASPECT_HOLD_S,
+            "triggers": []}
 
 
 def validate(cfg):
@@ -104,6 +106,10 @@ def validate(cfg):
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise ValueError("automation port must be 1024 to 65535")
     out["automation"]["port"] = port
+    hold = cfg.get("aspect_hold", ASPECT_HOLD_S)
+    if isinstance(hold, bool) or not isinstance(hold, (int, float)) or not 0 <= hold <= 10:
+        raise ValueError("aspect_hold must be 0 to 10 seconds")
+    out["aspect_hold"] = hold
     trig = cfg.get("triggers", [])
     if not isinstance(trig, list) or len(trig) > 100:
         raise ValueError("triggers must be a list (at most 100)")
@@ -191,7 +197,8 @@ class Room:
         self.cfg = self._load()
         self.state = {}             # current event values (and fields for templates)
         self.results = {}           # trigger index -> {"at", "error"}
-        self._aspect_seen = ("", 0.0)
+        self._aspect_seen = ("", "", 0.0)  # shape, locked ratio, since when
+        self._aspect_locked = ""    # the locked ratio last reported
         self._settings_at = -1e9
         self._input = ""
         self.listeners = []         # callables(name, value, state)
@@ -237,15 +244,21 @@ class Room:
             "input": self._input or ("idle" if play == "idle" else ""),
             "game": "on" if status.get("game_mode") else "off",
         }
-        ratio = float((status.get("aspect") or {}).get("ratio") or 0)
+        asp = status.get("aspect") or {}
+        ratio = float(asp.get("ratio") or 0)
         band = aspect_band(ratio) if play in ("playing", "paused") else ""
         # The shape has to stay for a moment: bars detected while a film
         # starts, or a logo, should not move the masking.
-        seen, since = self._aspect_seen
-        if band != seen:
-            self._aspect_seen = (band, now)
-        elif band and now - since >= ASPECT_HOLD_S:
+        locked = f"{ratio:.2f}" if band and asp.get("lock") == "ratio" else ""
+        if (band, locked) != self._aspect_seen[:2]:
+            self._aspect_seen = (band, locked, now)
+        relocked = False
+        if band and now - self._aspect_seen[2] >= self.cfg["aspect_hold"]:
             new["aspect"] = band
+            # Locked to another ratio of the same kind (1.78 -> 1.85), or let
+            # go: news for a controller that takes the number.
+            relocked = locked != self._aspect_locked
+            self._aspect_locked = locked
         fields = {"ratio": f"{ratio:.2f}", "width": src.get("width", 0), "height": src.get("height", 0),
                   "fps": f"{float(src.get('fps') or 0):.3f}",
                   "input_name": (status.get("virtual_input") or {}).get("name", "")}
@@ -255,10 +268,14 @@ class Room:
                 if v and self.state.get(k) != v:
                     events.append((k, v))
                     self.state[k] = v
+            if relocked and ("aspect", band) not in events:
+                events.append(("aspect", band))
+            else:
+                relocked = False
             self.state.update(fields)
             state = dict(self.state)
         for name, value in events:
-            self._fire(name, value, state)
+            self._fire(name, value, state, any_only=relocked and name == "aspect")
             for fn in list(self.listeners):
                 try:
                     fn(name, value, state)
@@ -266,9 +283,10 @@ class Room:
                     pass
         return events
 
-    def _fire(self, name, value, state):
+    def _fire(self, name, value, state, any_only=False):
+        """any_only: only the ratio changed, so "becomes scope" and the like have nothing to do."""
         for i, t in enumerate(self.config()["triggers"]):
-            if t["enabled"] and t["on"] == name and t["is"] in ("", value):
+            if t["enabled"] and t["on"] == name and (not t["is"] or (t["is"] == value and not any_only)):
                 threading.Thread(target=self._run, args=(i, t, state), daemon=True).start()
 
     def _run(self, i, t, state):
@@ -383,6 +401,23 @@ class Room:
                     self._engine("set_settings", patch={"input": {"selected": vid}})
                     return "OK"
             raise ValueError("no such input; there are: " + (", ".join(v["name"] for v in inputs.values()) or "none"))
+        if cmd == "ASPECT":
+            if not args:
+                a = self._engine("status")["status"].get("aspect", {})
+                return f"OK {a.get('lock', 'auto')} {float(a.get('ratio') or 0):.2f}"
+            what = args[0].lower()
+            if what in ("auto", "hold", "widen"):
+                patch = {"lock": what}
+            else:
+                try:
+                    ratio = float(what[:-2] if what.endswith(":1") else what)
+                except ValueError:
+                    ratio = 0
+                if not 1 <= ratio <= 3:
+                    raise ValueError("ASPECT AUTO, HOLD, WIDEN or a ratio from 1 to 3, e.g. ASPECT 2.39")
+                patch = {"lock": "ratio", "lock_ratio": ratio}
+            a = self._engine("set_settings", patch={"aspect": patch})["settings"]["aspect"]
+            return "OK " + (f"ratio {a['lock_ratio']:.2f}" if a["lock"] == "ratio" else a["lock"])
         if cmd == "GET":
             if not args:
                 raise ValueError("GET <setting>, e.g. GET tonemap.brightness")
@@ -438,7 +473,7 @@ class Room:
             self._engine("revert")
             return "OK"
         if cmd == "HELP":
-            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE INPUT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE INPUT ASPECT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
                     "events: " + " ".join(EVENTS))
         raise ValueError(f"unknown command {cmd} (HELP lists them)")
 

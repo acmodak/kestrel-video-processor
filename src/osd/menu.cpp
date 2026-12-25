@@ -77,6 +77,8 @@ Menu::Menu()
             {"Fit", K::Choice, "aspect.mode"},
             {"Screen shape", K::Presets, "aspect.screen_aspect", 0, {1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40}, "", 2},
             {"Vertical position", K::Choice, "aspect.vertical_anchor"},
+            {"Aspect lock", K::Lock, "aspect.lock"},
+            {"Keep lock for next film", K::Bool, "aspect.lock_keep"},
             {"Detect black bars", K::Bool, "aspect.auto_detect"},
             {"Keep subtitles in view", K::Bool, "aspect.keep_subtitles"},
             {"NLS strength", K::Number, "aspect.nls_strength", 0.05, {}, "", 2},
@@ -214,6 +216,14 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
             const json *vi = json_at(settings, "input.virtual_inputs");
             const std::string id = cur && cur->is_string() ? cur->get<std::string>() : "";
             l.value = !vi || vi->empty() ? "none set up" : vi->contains(id) ? (*vi)[id].value("name", id) : "–";
+            break;
+        }
+        case Kind::Lock: {
+            const std::string m = cur && cur->is_string() ? cur->get<std::string>() : "auto";
+            const json *r = json_at(settings, "aspect.lock_ratio");
+            l.value = m == "ratio" && r && r->is_number() ? fmt_num(r->get<double>(), 2, "") + " locked"
+                      : m == "widen"                      ? "Widen only"
+                                                          : "Auto";
             break;
         }
         case Kind::Info: break;
@@ -385,6 +395,35 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
             const int ni = f == ids.end() ? 0 : (int(f - ids.begin()) + dir + m) % m;
             *patch = patch_for(it.path, ids[size_t(ni)]);
         }
+        break;
+    }
+    case Kind::Lock: {
+        // Left / right: auto, widen only, then the usual shapes. OK: lock the
+        // shape on the screen now, or let go.
+        static const std::vector<double> shapes = {1.78, 1.85, 2.00, 2.20, 2.35, 2.39, 2.40};
+        const std::string m = cur && cur->is_string() ? cur->get<std::string>() : "auto";
+        if (k == "ok") {
+            *patch = patch_for(it.path, m == "ratio" ? "auto" : "hold");
+            break;
+        }
+        const int n_all = 2 + int(shapes.size());
+        int i = ((m == "widen" ? 1 : 0) + dir + n_all) % n_all;
+        if (m == "ratio") {
+            // The next shape that way, also from one in between.
+            const json *r = json_at(settings, "aspect.lock_ratio");
+            const double v = r && r->is_number() ? r->get<double>() : 0;
+            i = dir > 0 ? 0 : 1;
+            for (int j = 0; j < int(shapes.size()); j++) {
+                if (dir > 0 && i == 0 && shapes[size_t(j)] > v + 0.004)
+                    i = j + 2;
+                if (dir < 0 && shapes[size_t(j)] < v - 0.004)
+                    i = j + 2;
+            }
+        }
+        if (i < 2)
+            *patch = patch_for(it.path, i == 0 ? "auto" : "widen");
+        else
+            *patch = json{{"aspect", {{"lock", "ratio"}, {"lock_ratio", shapes[size_t(i - 2)]}}}};
         break;
     }
     default:

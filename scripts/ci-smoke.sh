@@ -653,6 +653,62 @@ then pass "virtual inputs"; else fail "virtual inputs"; tail -5 "$WORK/vin.log";
 kill "$VPID" 2>/dev/null; wait "$VPID" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+say "Aspect lock"
+# The clip fills its 16:9 frame. Locked to 2.39 its top and bottom go; "hold"
+# locks what is on the screen; the lock ends with the film unless it is kept.
+LSOCK="$WORK/lock.sock"
+"$K" -c /dev/null --socket "$LSOCK" -i "file:$CLIP" -o null-paced \
+    -s "{$BASE,\"input\":{\"loop\":true},\"interp\":{\"enabled\":false}}" >"$WORK/lock.log" 2>&1 &
+LPID=$!
+for _ in $(seq 100); do [[ -S "$LSOCK" ]] && break; sleep 0.1; done
+if python3 - "$LSOCK" "$CLIP" "$WORK/lock_film2.mkv" <<'EOF'
+import json, shutil, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(cmd, **kw):
+    f.write(json.dumps(dict(kw, cmd=cmd)) + "\n"); f.flush()
+    r = json.loads(f.readline())
+    assert r["ok"], r
+    return r
+def lock(**a):
+    return ask("set_settings", patch={"aspect": a})["settings"]["aspect"]
+def until(what, test):
+    for _ in range(300):
+        st = ask("status")["status"]
+        if test(st):
+            return st
+        time.sleep(0.1)
+    raise AssertionError((what, st["aspect"], st["aspect_lock"]))
+near = lambda a, b: abs(a - b) < 0.02
+st = until("film on", lambda st: st["counters"]["presented"] > 5 and st["aspect"]["ratio"] > 1)
+free = st["aspect"]["ratio"]
+lock(lock="ratio", lock_ratio=2.39)
+st = until("locked", lambda st: st["aspect"]["lock"] == "ratio")
+assert near(st["aspect"]["ratio"], 2.39) and near(st["aspect"]["detected"], free), st["aspect"]
+assert not st["unsaved"], "one film's lock is not a change to save"
+ask("revert")
+assert ask("get_settings")["settings"]["aspect"]["lock"] == "ratio", "revert keeps this film's lock"
+lock(lock="auto")
+until("auto", lambda st: near(st["aspect"]["ratio"], free) and st["aspect"]["lock"] == "auto")
+a = lock(lock="hold")
+assert a["lock"] == "ratio" and near(a["lock_ratio"], free), a
+ask("key", code=0x174)  # the Aspect / Zoom button lets go...
+until("button off", lambda st: st["aspect_lock"]["lock"] == "auto")
+ask("key", code=0x174)  # ...and locks
+until("button on", lambda st: st["aspect_lock"]["lock"] == "ratio")
+shutil.copy(sys.argv[2], sys.argv[3])
+ask("set_settings", patch={"input": {"path": sys.argv[3]}})
+until("next film: auto", lambda st: st["aspect_lock"]["lock"] == "auto" and st["playback"].get("path") == sys.argv[3])
+lock(lock="ratio", lock_ratio=2.0, lock_keep=True)
+ask("set_settings", patch={"input": {"path": sys.argv[2]}})
+st = until("kept", lambda st: st["playback"].get("path") == sys.argv[2] and near(st["aspect"]["ratio"], 2.0))
+assert st["unsaved"]
+print("locked, held, let go by the button, over with the film, kept when asked")
+EOF
+then pass "aspect lock"; else fail "aspect lock"; tail -5 "$WORK/lock.log"; fi
+kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 say "Split-screen compare"
 # Held: turning compare on holds the settings of that moment as the right half;
 # the left keeps following changes. Checked against the same picture tapped

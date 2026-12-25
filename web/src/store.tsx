@@ -133,6 +133,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [inUse, shown]);
 
+  // The same for an aspect lock, and when it ends with the film.
+  const lk = status?.aspect_lock, set = settings.aspect;
+  const lockDiffers = !!lk && !!set && (lk.lock !== set.lock || Math.abs(lk.ratio - set.lock_ratio) > 0.0005);
+  useEffect(() => {
+    if (!lockDiffers) return;
+    const t = window.setTimeout(() => api<Obj>("settings").then(setSettings).catch(() => {}), 600);
+    return () => clearTimeout(t);
+  }, [lockDiffers]);
+
   const value = useMemo<Store | null>(
     () => (schema ? { schema, settings, status, connected, setSettings, change, patch, toast, toastMsg } : null),
     [schema, settings, status, connected, change, patch, toast, toastMsg],

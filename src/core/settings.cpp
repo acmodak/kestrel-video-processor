@@ -28,7 +28,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, scr
                                                 nls_strength, nls_center, nls_squeeze, nls_crop, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
                                                 mask_right, detect_threshold, detect_hold_frames,
-                                                dark_frame_nits, keep_subtitles)
+                                                dark_frame_nits, keep_subtitles, lock, lock_ratio, lock_keep)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscale, upscaler, downscaler, antiringing,
                                                 deband)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
@@ -292,6 +292,7 @@ const std::vector<Range<float>> &float_ranges()
         {"aspect.mask_right", 0, 0.45f, [](Settings &s) { return &s.aspect.mask_right; }},
         {"aspect.detect_threshold", 0.005f, 0.2f, [](Settings &s) { return &s.aspect.detect_threshold; }},
         {"aspect.dark_frame_nits", 0, 50, [](Settings &s) { return &s.aspect.dark_frame_nits; }},
+        {"aspect.lock_ratio", 1.0f, 3.0f, [](Settings &s) { return &s.aspect.lock_ratio; }},
         {"geometry.barrel", -0.5f, 0.5f, [](Settings &s) { return &s.geometry.barrel; }},
         {"subtitles.scale", 0.5f, 2.0f, [](Settings &s) { return &s.subtitles.scale; }},
         {"projector.hold_seconds", 0, 120, [](Settings &s) { return &s.projector.hold_seconds; }},
@@ -354,6 +355,7 @@ const std::vector<Choice> &choices()
         {"tonemap.curve", {"kestrel", "spline", "bt2390", "bt2446a", "st2094_40", "reinhard", "mobius", "hable", "clip"},
          [](Settings &s) { return &s.tonemap.curve; }},
         {"aspect.mode", {"fit", "fill_height", "fill_width", "nls", "crop_fill"}, [](Settings &s) { return &s.aspect.mode; }},
+        {"aspect.lock", {"auto", "hold", "widen", "ratio"}, [](Settings &s) { return &s.aspect.lock; }},
         {"aspect.vertical_anchor", {"center", "top", "bottom"}, [](Settings &s) { return &s.aspect.vertical_anchor; }},
         {"scaling.upscaler", {"ewa_lanczossharp", "ewa_lanczos", "lanczos", "spline36", "bicubic", "mitchell", "bilinear"},
          [](Settings &s) { return &s.scaling.upscaler; }},
@@ -766,6 +768,11 @@ Settings persistable(const Settings &s)
     keep.subtitles.track = -1;
     // A comparison is a live look: never start up split.
     keep.compare = CompareSettings{};
+    // An aspect lock is for one film, unless it is to stay.
+    if (!keep.aspect.lock_keep || keep.aspect.lock == "auto" || keep.aspect.lock == "hold") {
+        keep.aspect.lock = "auto";
+        keep.aspect.lock_ratio = AspectSettings{}.lock_ratio;
+    }
     return keep;
 }
 
@@ -822,7 +829,7 @@ json settings_schema()
         opts.erase(std::remove(opts.begin(), opts.end(), "testcapture"), opts.end());
         out[c.path] = {{"type", "choice"}, {"options", opts}};
     }
-    for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles",
+    for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep",
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};

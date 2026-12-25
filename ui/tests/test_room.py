@@ -37,6 +37,8 @@ class FakeEngine:
             if self.settings["input"].get("pattern") not in ("black_clipping", "framing"):
                 self.settings["input"]["pattern"] = "black_clipping"  # as the engine sanitises
             return {"ok": True, "settings": self.settings}
+        if cmd == "status":
+            return {"ok": True, "status": status(ratio=2.39)}
         if cmd == "projector":
             return {"ok": True, "memory": kw.get("memory", 0), "error": ""}
         return {"ok": True}
@@ -118,6 +120,47 @@ class EventsTest(unittest.TestCase):
         self.room.observe(status(ratio=2.39))
         self.clock.t += 2.1
         self.assertEqual(self.room.observe(status(ratio=2.39, hdr=True)), [("hdr", "hdr"), ("aspect", "wide")])
+
+    def test_aspect_hold_setting(self):
+        self.assertEqual(rm.validate({})["aspect_hold"], 2.0)  # a file from before the setting
+        for bad in (-1, 11, "2", True):
+            with self.assertRaises(ValueError):
+                rm.validate({"aspect_hold": bad})
+        self.room.set_config({"aspect_hold": 5, "triggers": []})
+        self.room.observe(status(ratio=2.39))
+        self.clock.t += 4.5
+        self.assertEqual(self.room.observe(status(ratio=2.39)), [])
+        self.clock.t += 1
+        self.assertEqual(self.room.observe(status(ratio=2.39)), [("aspect", "wide")])
+
+    def test_locked_ratio_reaches_number_triggers_only(self):
+        self.room.set_config({"triggers": [
+            {"on": "aspect", "is": "narrow", "action": {"type": "tcp", "host": "h", "port": 1, "data": "FLAT"}},
+            {"on": "aspect", "action": {"type": "tcp", "host": "h", "port": 1, "data": "MASK {ratio}"}},
+        ]})
+
+        def locked(ratio, lock="ratio"):
+            st = status(ratio=ratio)
+            st["aspect"]["lock"] = lock
+            return st
+        self.room.observe(status())
+        self.clock.t += 3
+        self.room.observe(status())
+        self.wait_sent(2)
+        self.assertEqual(sorted(d for d, _ in self.sent), ["FLAT", "MASK 1.78"])
+        # 1.78 -> locked to 1.85: the same kind of shape, another number.
+        self.room.observe(locked(1.85))
+        self.clock.t += 3
+        self.assertEqual(self.room.observe(locked(1.85)), [("aspect", "narrow")])
+        self.assertEqual(self.room.observe(locked(1.85)), [])  # once
+        self.wait_sent(3)
+        # Let go again.
+        self.room.observe(locked(1.78, "auto"))
+        self.clock.t += 3
+        self.room.observe(locked(1.78, "auto"))
+        self.wait_sent(4)
+        time.sleep(0.05)
+        self.assertEqual([d for d, _ in self.sent][2:], ["MASK 1.85", "MASK 1.78"])
 
     def test_triggers_fire_on_their_value_with_fields(self):
         self.room.set_config({"triggers": [
@@ -239,6 +282,14 @@ class AutomationTest(unittest.TestCase):
         self.assertTrue(self.ask("LENS 30").startswith("ERROR"))
         self.assertEqual(self.ask("PICTUREMODE 0C"), "OK")
         self.assertEqual(self.engine.calls[-1], {"cmd": "projector", "picture_mode": "0C"})
+        self.assertEqual(self.ask("ASPECT 2.39"), "OK ratio 2.39")
+        self.assertEqual(self.engine.settings["aspect"], {"lock": "ratio", "lock_ratio": 2.39})
+        self.assertEqual(self.ask("aspect 1.85:1"), "OK ratio 1.85")
+        self.assertEqual(self.ask("ASPECT WIDEN"), "OK widen")
+        self.assertEqual(self.ask("ASPECT AUTO"), "OK auto")
+        self.assertEqual(self.ask("ASPECT"), "OK auto 2.39")
+        for bad in ("9", "nan", "scope"):
+            self.assertTrue(self.ask("ASPECT " + bad).startswith("ERROR"))
         self.assertEqual(self.ask("PAUSE"), "OK")
         self.assertEqual(self.engine.calls[-1], {"cmd": "pause", "on": True})
         self.assertTrue(self.ask("FLY").startswith("ERROR unknown command"))

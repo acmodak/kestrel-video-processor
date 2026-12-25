@@ -23,6 +23,7 @@ inline std::string kestrel_action_for_key(int code)
     case KEY_BACKSPACE: case KEY_ESC: case KEY_BACK: case KEY_EXIT: return "key:back";
     case KEY_MENU: case KEY_COMPOSE: case KEY_CONTEXT_MENU: case KEY_C: case KEY_M: return "key:menu";
     case KEY_INFO: case KEY_I: return "key:info";
+    case KEY_ZOOM: return "aspect:hold"; // the Aspect / Zoom button
     case KEY_PLAYPAUSE: case KEY_PLAY: case KEY_PAUSE: case KEY_SPACE: case KEY_P: return "pause";
     case KEY_STOP: case KEY_STOPCD: case KEY_X: return "stop";
     case KEY_FASTFORWARD: case KEY_F: return "seek:+10";

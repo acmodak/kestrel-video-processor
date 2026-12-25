@@ -54,6 +54,13 @@ std::string OsdRenderer::script(const MenuView &v, int W, int H)
                  alpha, w, w, h, h);
         return std::string(b);
     };
+    if (!v.toast.empty()) { // a short message at the bottom, in the middle
+        const int tw = 760, th = 84, tx = (W - tw) / 2, ty = H - th - 70;
+        ev(0, box(tx, ty, tw, th, kPanel, "&H20&"));
+        snprintf(b, sizeof b, "{\\an5\\pos(%d,%d)\\fs42\\1c%s}", W / 2, ty + th / 2, kInk);
+        ev(2, b + clean(v.toast));
+        return s;
+    }
     ev(0, box(x0, y0, pw, ph, kPanel, "&H06&"));
     ev(1, box(x0, y0 + title_h - 4, pw, 3, kAccent, "&H00&"));
     snprintf(b, sizeof b, "{\\an4\\pos(%d,%d)\\fs46\\b1\\1c%s}", x0 + pad, y0 + title_h / 2, kInk);
