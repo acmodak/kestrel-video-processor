@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Names and one-line help for every setting the pages show.
 export const LABELS: Record<string, [string, string?]> = {
-  "compare.mode": ["Compare", "Off; held: right half keeps earlier settings; motion: right half shows the real frame"],
+  "compare.mode": ["Compare", "Right half: original = the film with all processing off; held = earlier settings; motion = the real frame"],
   "compare.layout": ["Layout", "Whole: the full picture in each half, smaller; split: one full-size picture, cut at the line"],
   "compare.split": ["Line position", "Split layout: where the line sits across the picture"],
   "compare.line": ["Show the line", "A thin grey line between the two"],

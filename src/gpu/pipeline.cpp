@@ -382,6 +382,12 @@ bool Pipeline::render(const WorkingFrame &src, bool source_is_hdr, const ToneDec
             return false;
         pl_frame b = inter_frame(target_in);
         b.planes[0].texture = cmp_b_;
+        if (cmp->unprocessed && b.color.transfer == PL_COLOR_TRC_PQ) {
+            // Sending HDR10: pass the film's levels on as they are, not clipped
+            // to this display's peak or gamut.
+            b.color.hdr = {};
+            b.color.hdr.max_luma = 10000.0f;
+        }
         if (!cmp->b->draw(*cmp->b_src, source_is_hdr, d, pb, b, false, false) ||
             !join_compare(pa, line, ow, oh))
             return false;

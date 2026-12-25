@@ -380,7 +380,7 @@ const std::vector<Choice> &choices()
         {"input.home", {"auto", "idle", "kodi"}, [](Settings &s) { return &s.input.home; }},
         {"input.kodi_host", {"kestrel", "sway"}, [](Settings &s) { return &s.input.kodi_host; }},
         {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
-        {"compare.mode", {"off", "held", "motion"}, [](Settings &s) { return &s.compare.mode; }},
+        {"compare.mode", {"off", "original", "held", "motion"}, [](Settings &s) { return &s.compare.mode; }},
         {"compare.layout", {"whole", "split"}, [](Settings &s) { return &s.compare.layout; }},
     };
     return c;
@@ -792,6 +792,19 @@ Settings compare_side_b(const Settings &applied, const Settings &held)
     b.calibration.enabled = held.calibration.enabled;
     b.calibration.lut3d_path = held.calibration.lut3d_path;
     b.calibration.lut3d_path_hdr = held.calibration.lut3d_path_hdr;
+    return b;
+}
+
+Settings compare_original(const Settings &applied)
+{
+    Settings b = applied;
+    b.tonemap.enabled = false;
+    b.tonemap.contrast_recovery = 0.0f;
+    b.look = LookSettings{};
+    b.scaling.upscaler = b.scaling.downscaler = "bicubic"; // it still has to fit the screen
+    b.scaling.antiringing = 0.0f;
+    b.scaling.deband = false;
+    b.calibration.enabled = false;
     return b;
 }
 

@@ -164,6 +164,7 @@
  "compare.mode": {
   "options": [
    "off",
+   "original",
    "held",
    "motion"
   ],

@@ -182,6 +182,24 @@ TEST(settings_compare_side_b_takes_picture_settings_only)
     CHECK(b.aspect.mode == "nls");
 }
 
+TEST(settings_compare_original_has_all_processing_off)
+{
+    Settings a;
+    a.display.peak_nits = 120;
+    a.look.contrast = 0.3f;
+    a.look.saturation = 0.2f;
+    a.calibration.enabled = true;
+    Settings b = compare_original(a);
+    CHECK(!b.tonemap.enabled);
+    CHECK_NEAR(b.tonemap.contrast_recovery, 0, 1e-6);
+    CHECK(!b.look.any_adjust());
+    CHECK(!b.scaling.deband);
+    CHECK_NEAR(b.scaling.antiringing, 0, 1e-6);
+    CHECK(!b.calibration.enabled);
+    CHECK_NEAR(b.display.peak_nits, 120, 1e-6); // the same display
+    CHECK(merge_settings(a, {{"compare", {{"mode", "original"}}}}).compare.mode == "original");
+}
+
 // ---- virtual inputs ----
 
 static Settings with_inputs()

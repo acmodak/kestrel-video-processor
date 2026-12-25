@@ -31,6 +31,7 @@ class Pipeline;
 struct CompareView {
     const Pipeline *b = nullptr;
     const WorkingFrame *b_src = nullptr;
+    bool unprocessed = false; // HDR10 output: B keeps the film's own levels
     bool whole = false; // the whole picture in each half; else one picture, cut
     float split = 0.5f; // cut: across the picture area (placement dst), 0..1
     bool line = true;

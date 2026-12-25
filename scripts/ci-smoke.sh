@@ -777,6 +777,12 @@ for x, y in [(23, 31), (120, 60), (210, 61), (300, 90), (410, 120), (510, 60), (
     assert near(w(320 + lx, wy), b(x, y)), ("right picture", x, y, w(320 + lx, wy), b(x, y))
 for x in (40, 300, 340, 600):
     assert max(w(x, 40)) < 0.01 and max(w(x, 320)) < 0.01, ("black above and below", x)
+# Original: the right half has none of the look; the left keeps it.
+ask({"cmd": "set_settings", "patch": {"compare": {"mode": "original", "layout": "split", "line": False}}})
+o = settled("cmp_original")
+for x, y in SPOTS:
+    want = a(x, y) if x < 320 else b(x, y)
+    assert near(o(x, y), want), ("original", x, y, o(x, y), want)
 r = ask({"cmd": "compare_hold"})
 assert r["ok"] and r["compare"]["mode"] == "held", r
 assert ask({"cmd": "get_saved"})["settings"]["compare"]["mode"] == "off", "compare must never be saved"

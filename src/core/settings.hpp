@@ -285,6 +285,7 @@ struct CompareSettings {
     // off | held: the settings held when compare was turned on (or "hold" was
     //            last pressed): curve, look, scaling and calibration LUT
     //     | motion: the nearest real film frame (no interpolation)
+    //     | original: the film with all of Kestrel's picture processing off
     std::string mode = "off";
     // whole: the whole picture twice, one in each half of the screen (smaller)
     // split: one full-size picture, cut at the line
@@ -336,6 +337,9 @@ Settings persistable(const Settings &s);
 // go to the same display in the same signal and share the measured scene
 // (the tracker's measuring, look-ahead and timing stay A's).
 Settings compare_side_b(const Settings &applied, const Settings &held);
+// Side B of compare.mode original: no tone mapping, look, contrast recovery,
+// debanding or 3D LUT, and plain bicubic scaling.
+Settings compare_original(const Settings &applied);
 
 // Merge a partial JSON object (e.g. from the web UI) into settings.
 Settings merge_settings(const Settings &base, const nlohmann::json &patch);
