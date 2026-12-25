@@ -28,7 +28,8 @@ export function Compare() {
       </div>
       <Note>
         Whole shows the full picture in both halves; split cuts one full-size picture. Left: the settings as you
-        change them. Held: the right half keeps the settings from when compare
+        change them. Original: the right half is the film with tone mapping, look, debanding, 3D LUT and motion all off
+        (on an SDR signal, highlights above the display peak then clip to white). Held: the right half keeps the settings from when compare
         was turned on (or Hold was pressed) for the tone curve, look, scaling and 3D LUT; both halves share the
         measured scene brightness and its timing. Motion: the right half shows the nearest real film frame instead of
         the made one (needs Motion on). A comparison is never saved and costs a second picture render while it is on.

@@ -410,7 +410,8 @@ void Engine::note_compare_change(const Settings &before)
 
 void Engine::configure_compare(const Settings &held)
 {
-    if (settings_.compare.mode != "held") {
+    const bool original = settings_.compare.mode == "original";
+    if (settings_.compare.mode != "held" && !original) {
         cmp_pipe_.reset();
         if (settings_.compare.mode == "off")
             pipeline_->drop_compare();
@@ -418,7 +419,7 @@ void Engine::configure_compare(const Settings &held)
     }
     if (!cmp_pipe_)
         cmp_pipe_ = std::make_unique<Pipeline>(*ctx_);
-    Settings b = compare_side_b(settings_, held);
+    Settings b = original ? compare_original(settings_) : compare_side_b(settings_, held);
     // The same debug bypasses and per-source rules as side A.
     if (bypass_.tonemap) b.tonemap.enabled = false;
     if (bypass_.lut) b.calibration.enabled = false;
@@ -1514,6 +1515,10 @@ bool Engine::present_one()
     if (settings_.compare.mode == "held" && cmp_pipe_) {
         cmp.b = cmp_pipe_.get();
         cmp.b_src = show;
+    } else if (settings_.compare.mode == "original" && cmp_pipe_) {
+        cmp.b = cmp_pipe_.get();
+        cmp.b_src = &nearest->working; // the film's own frame, never a made one
+        cmp.unprocessed = true;
     } else if (settings_.compare.mode == "motion") {
         cmp.b = pipeline_.get();
         cmp.b_src = &nearest->working; // the real frame, where the left shows the made one
