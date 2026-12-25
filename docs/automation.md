@@ -23,7 +23,7 @@ used both by triggers and by the automation server:
 | Event | Values | Meaning |
 |---|---|---|
 | `hdr` | `hdr`, `sdr` | The content (the film or the source), not the signal Kestrel sends out. |
-| `aspect` | `narrow`, `medium`, `wide` | The film's shape from black-bar detection: below 1.9 (16:9, 1.85), 1.9 to 2.2 (2.00, 2.20), 2.2 and wider (scope). Only while something plays, and only once a shape has lasted 2 seconds, so a studio logo or the first frames of a film do not move anything. |
+| `aspect` | `narrow`, `medium`, `wide` | The picture's shape, from black-bar detection or the aspect lock: below 1.9 (16:9, 1.85), 1.9 to 2.2 (2.00, 2.20), 2.2 and wider (scope). Only while something plays, and only once a shape has lasted 2 seconds (**Film shape must last** on the Room tab, 0 to 10), so a studio logo or the first frames of a film do not move anything. While a ratio is locked, locking another one of the same kind (1.78 to 1.85) also sends the event, to triggers on any change only: use those for controllers that take `{ratio}`. |
 | `playback` | `playing`, `paused`, `ended`, `menu`, `idle` | `menu`: Kodi's menus are shown (input `kodi`), nothing is playing. |
 | `input` | `file`, `decklink`, `v4l2`, `kodi`, `patterns`, `testpattern`, `idle` | What Kestrel is showing. |
 | `game` | `on`, `off` | Game mode in effect. |
@@ -96,6 +96,9 @@ connecting, Kestrel sends `OK Kestrel ready`.
 | `PROFILE <name>` | Load a profile | `OK` |
 | `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |
 | `INPUT` | The virtual input in use | `OK Apple TV` (`OK -` for none) |
+| `ASPECT <ratio>` | Lock the picture's shape, e.g. `ASPECT 2.39` (1 to 3) | `OK ratio 2.39` |
+| `ASPECT HOLD`, `WIDEN`, `AUTO` | Lock the shape on the screen now / only ever go wider / follow the film | `OK ratio 1.85`, `OK widen`, `OK auto` |
+| `ASPECT` | The lock and the shape shown | `OK auto 2.39` |
 | `GET <setting>` | Read a setting, e.g. `GET tonemap.brightness` | `OK 0.5` (JSON) |
 | `SET <setting> <value>` | Change a setting live, e.g. `SET tonemap.brightness 0.5`, `SET aspect.mode nls`, `SET interp.enabled true` | `OK <value as applied>` |
 | `PATTERN <name>` | Show a set-up pattern (`black_clipping`, `framing`, …) | `OK` |

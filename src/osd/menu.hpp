@@ -25,6 +25,7 @@ struct MenuView {
     std::string title;
     std::string hint;       // bottom line: what the keys do here
     std::vector<MenuLine> lines;
+    std::string toast;      // not empty: only this short message, no menu
 };
 
 class Menu {
@@ -42,7 +43,7 @@ public:
     // Changes whenever what is drawn may change (for redraw decisions).
     uint64_t revision() const { return rev_; }
 
-    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Input, Info, Close };
+    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Input, Lock, Info, Close };
     struct Item {
         std::string label;
         Kind kind;

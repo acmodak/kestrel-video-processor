@@ -25,6 +25,23 @@
  "aspect.keep_subtitles": {
   "type": "bool"
  },
+ "aspect.lock": {
+  "options": [
+   "auto",
+   "hold",
+   "widen",
+   "ratio"
+  ],
+  "type": "choice"
+ },
+ "aspect.lock_keep": {
+  "type": "bool"
+ },
+ "aspect.lock_ratio": {
+  "max": 3.0,
+  "min": 1.0,
+  "type": "float"
+ },
  "aspect.mask_bottom": {
   "max": 0.44999998807907104,
   "min": 0.0,

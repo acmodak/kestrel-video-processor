@@ -247,6 +247,31 @@ non-linear stretch and masks.
 | Ignore dark frames | 0 to 50 nits | 8 | Frames with nothing brighter than this keep the current shape: in a night scene the picture's edges can't be told from the bars. 0 judges every frame. |
 | Keep subtitles in view | on / off | on | When subtitles sit in the lower bar of a scope film, shrink the picture just enough to keep them on the screen. |
 
+### Aspect lock
+
+Holds the picture to one shape whatever the film does. The zoom, the lens
+memory and the masking triggers all use the locked shape, so nothing moves.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Auto | | on | Follow the film, as detected. |
+| Widen only | | | The picture can go wider during a film but never narrower again. A wider shape counts after 2 seconds; logos, titles on black and shapes beyond 2.80 don't. |
+| Lock current | | | Lock the shape on the screen now. |
+| 1.78 to 2.40, Locked shape | 1.0 to 3.0 | 2.39 | Lock that shape. |
+| Keep for the next film | on / off | off | Off: the lock ends when another film starts or you change input, and is never saved. On: it stays, and **Save** keeps it. For HDMI sources, where Kestrel can't always tell that a new film has started, turn it off by hand. |
+
+Locked to a wide shape, IMAX scenes that open up are cut at the top and bottom.
+To see all of such a film, lock its taller shape: the scope scenes are then
+smaller, with black above and below. The lock works with **Detect black bars**
+off too. **Keep subtitles in view** still makes room for subtitles in a bar.
+Brightness is measured on the detected picture, so locking does not change
+the tone mapping.
+
+Also: **Aspect lock** in the on-screen menu (left / right steps through the
+shapes, OK locks the current one or lets go), the remote's Aspect or Zoom
+button (`KEY_ZOOM`: locks the current shape, or lets go), and `ASPECT` on the
+automation server. A change shows on the screen for a moment.
+
 ### Non-linear stretch
 
 Used with Fit = nls. It works in both directions:

@@ -181,3 +181,52 @@ TEST(menu_steps_through_virtual_inputs)
     r.key("right");
     CHECK(r.view().lines[5].value == "Apple TV");
 }
+
+TEST(menu_aspect_lock)
+{
+    Rig r;
+    r.key("menu");
+    r.key("down");
+    r.key("ok"); // Picture shape
+    while (!(r.view().lines[3].selected))
+        r.key("down");
+    auto line = [&] { return r.view().lines[3]; };
+    CHECK(line().label == "Aspect lock" && line().value == "Auto");
+    CHECK(r.key("ok")["aspect"]["lock"] == "hold"); // the engine turns this into a ratio
+    r.settings["aspect"]["lock"] = "auto";
+    r.key("right");
+    CHECK(line().value == "Widen only");
+    r.key("right");
+    CHECK(line().value == "1.78 locked");
+    r.key("left");
+    CHECK(line().value == "Widen only");
+    r.key("left");
+    r.key("left");
+    CHECK(line().value == "2.40 locked"); // round the end
+    r.key("right");
+    CHECK(line().value == "Auto");
+    // From a shape in between, to its neighbours.
+    r.settings["aspect"]["lock"] = "ratio";
+    r.settings["aspect"]["lock_ratio"] = 2.1;
+    r.key("right");
+    CHECK(line().value == "2.20 locked");
+    r.settings["aspect"]["lock_ratio"] = 2.1;
+    r.key("left");
+    CHECK(line().value == "2.00 locked");
+    CHECK(r.key("ok")["aspect"]["lock"] == "auto"); // let go
+}
+
+TEST(osd_short_message)
+{
+    MenuView v;
+    v.toast = "Aspect: locked to 2.39";
+    const std::string s = OsdRenderer::script(v, 2592, 1080);
+    CHECK(s.find("locked to 2.39") != std::string::npos);
+#ifdef KESTREL_WITH_LIBASS
+    OsdRenderer o;
+    SubImage img = o.render(v, RectF{0, 280, 3840, 1880}, 1.0f);
+    CHECK(!img.empty());
+    CHECK(img.y > 1500 && img.y + img.h <= 1880); // at the bottom of the screen, inside it
+    CHECK(img.x > 1000 && img.x + img.w < 2840);
+#endif
+}

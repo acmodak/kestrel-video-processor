@@ -229,3 +229,21 @@ TEST(picture_mode_codes_checked_per_projector)
     CHECK(s.projector.picture_mode_hdr == "0B"); // made upper case
     CHECK(s.projector.picture_mode_sdr.empty()); // invalid: leave the projector alone
 }
+
+TEST(lens_follows_a_locked_shape_and_back)
+{
+    ProjectorSettings p;
+    p.type = "jvc";
+    p.memory_narrow = 1;
+    p.memory_wide = 2;
+    p.hold_seconds = 0;
+    LensFollower f;
+    f.update(p, 2.39f, 0);
+    CHECK(f.update(p, 2.39f, 1) == 2);
+    p.follow = "always"; // what the engine passes while a ratio is locked
+    f.update(p, 1.85f, 2);
+    CHECK(f.update(p, 1.85f, 3) == 1);
+    p.follow = "film"; // unlocked: the film is wider than where the lens is
+    f.update(p, 2.39f, 4);
+    CHECK(f.update(p, 2.39f, 5) == 2);
+}

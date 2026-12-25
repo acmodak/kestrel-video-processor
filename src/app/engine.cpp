@@ -65,6 +65,18 @@ bool write_pfm(const std::string &path, int w, int h, const std::vector<float> &
     return true;
 }
 
+// What the screen says when the aspect lock changes.
+std::string lock_text(const AspectSettings &a)
+{
+    if (a.lock == "widen")
+        return "Aspect: widen only";
+    if (a.lock != "ratio")
+        return "Aspect: auto";
+    char b[48];
+    std::snprintf(b, sizeof b, "Aspect: locked to %.2f", a.lock_ratio);
+    return b;
+}
+
 } // namespace
 
 Engine::Engine(const Settings &s, EngineOptions o) : doc_(s), opt_(std::move(o))
@@ -86,6 +98,13 @@ void Engine::set_doc_locked(Settings doc)
     if (doc.input.selected != doc_.input.selected) {
         auto it = doc.input.virtual_inputs.find(doc.input.selected);
         KLOGI("engine", "input: %s", it == doc.input.virtual_inputs.end() ? "none selected (shared settings)" : it->second.name.c_str());
+    }
+    if (doc.aspect.lock == "hold") {
+        // Lock the shape on the screen now: kept as a ratio.
+        const float r = shown_ratio_.load();
+        doc.aspect.lock = r > 0 ? "ratio" : "auto";
+        if (r > 0)
+            doc.aspect.lock_ratio = std::clamp(std::round(r * 1000.0f) / 1000.0f, 1.0f, 3.0f);
     }
     doc_ = std::move(doc);
     pending_ = effective_settings(doc_);
@@ -437,6 +456,7 @@ void Engine::apply_settings_if_changed()
         // (a black background is not a letterbox) and no detail enhancement.
         if (settings_.input.source == "patterns") {
             settings_.aspect.auto_detect = false;
+            settings_.aspect.lock = "auto";
             settings_.tonemap.contrast_recovery = 0.0f;
         }
         // Kodi's menus: shown whole and as they are drawn. No bar detection
@@ -444,6 +464,7 @@ void Engine::apply_settings_if_changed()
         // no motion, no look-ahead (menus must answer the remote at once).
         if (settings_.input.source == "kodi") {
             settings_.aspect.auto_detect = false;
+            settings_.aspect.lock = "auto";
             settings_.aspect.mode = "fit";
             settings_.tonemap.contrast_recovery = 0.0f;
             settings_.tonemap.lookahead_frames = 0;
@@ -451,12 +472,37 @@ void Engine::apply_settings_if_changed()
             interp_wanted = false;
         }
         // A new film: its tracks are chosen afresh.
-        if (pending_.input.path != open_input_.path || pending_.input.source != open_input_.source) {
+        const bool new_film = pending_.input.path != open_input_.path || pending_.input.source != open_input_.source;
+        // ...and an aspect lock ends, unless it is to stay. Another virtual
+        // input on the same port counts too.
+        if (new_film || pending_.input.selected != locked_selected_) {
+            const bool first = !locked_selected_seen_;
+            locked_selected_ = pending_.input.selected;
+            locked_selected_seen_ = true;
+            if (!first || new_film) {
+                aspect_lock_.reset();
+                if (!pending_.aspect.lock_keep && pending_.aspect.lock != "auto") {
+                    KLOGI("engine", "aspect lock off (another film or input)");
+                    doc_.aspect.lock = pending_.aspect.lock = settings_.aspect.lock = "auto";
+                }
+                shown_lock_ = lock_text(settings_.aspect); // no message for this
+            }
+        }
+        if (new_film) {
             doc_.audio.track = pending_.audio.track = settings_.audio.track = -1;
             doc_.subtitles.track = pending_.subtitles.track = settings_.subtitles.track = -1;
         }
     }
     applied_version_ = v;
+    // Say so on the screen when the lock changed (a remote button, a control system).
+    if (std::string lt = lock_text(settings_.aspect); lt != shown_lock_) {
+        if (source_ && settings_.input.source != "patterns" && settings_.input.source != "kodi") {
+            KLOGI("engine", "%s", lt.c_str());
+            toast_ = lt;
+            toast_until_ = now() + 2.5;
+        }
+        shown_lock_ = lt;
+    }
     update_remote();
     update_kodi_host();
     // Game mode: no look-ahead and no interpolation, so the picture leaves as
@@ -1348,17 +1394,21 @@ bool Engine::present_one()
     }
 
     // Placement (only recomputed when the picture shape or settings change).
-    if (!placed_ || !(nearest->area == placed_area_) || placed_version_ != applied_version_) {
+    const float frame_aspect = show->height > 0 ? float(show->width) / float(show->height) : 16.0f / 9.0f;
+    const ActiveArea shown = aspect_lock_.update(settings_.aspect.lock, settings_.aspect.lock_ratio, nearest->area,
+                                                 frame_aspect, nearest->pts);
+    shown_ratio_ = shown.aspect(frame_aspect);
+    if (!placed_ || !(shown == placed_area_) || placed_version_ != applied_version_) {
         PlacementInput pin;
         pin.src_w = show->width;
         pin.src_h = show->height;
         pin.out_w = sink_->mode().width;
         pin.out_h = sink_->mode().height;
-        pin.active = nearest->area;
+        pin.active = shown;
         placement_ = compute_placement(pin, settings_.aspect, settings_.geometry);
         // Always kept current: subtitles can need the post pass at any time.
         pipeline_->update_warp(placement_, settings_.geometry, pin.out_w, pin.out_h);
-        placed_area_ = nearest->area;
+        placed_area_ = shown;
         placed_version_ = applied_version_;
         placed_ = true;
     }
@@ -1424,9 +1474,15 @@ bool Engine::present_one()
     update_subtitles(t);
     update_osd();
     // Lens memory for the film's shape (sent on another thread).
-    if (realtime && settings_.projector.type != "none")
-        if (int mem = lens_.update(settings_.projector, placement_.content_aspect, now()))
+    if (realtime && settings_.projector.type != "none") {
+        // Locked: the locked shape, narrower too, and subtitles in a bar don't count.
+        const bool locked = settings_.aspect.lock != "auto";
+        ProjectorSettings pp = settings_.projector;
+        if (settings_.aspect.lock == "ratio" && pp.follow == "film")
+            pp.follow = "always";
+        if (int mem = lens_.update(pp, locked ? shown_ratio_.load() : placement_.content_aspect, now()))
             projector_.recall(mem);
+    }
     // Picture mode for the content: SDR or HDR, sent when the content type,
     // the choice or the projector changes (not again for every film).
     if (realtime && settings_.projector.type != "none") {
@@ -1511,7 +1567,9 @@ bool Engine::present_one()
         times_.flow = flow_ms_;
         last_tone_ = tone;
         position_ = nearest->pts;
-        last_area_ = nearest->area;
+        last_area_ = shown;
+        detected_ratio_ = nearest->area.aspect(frame_aspect);
+        shown_lock_mode_ = settings_.aspect.lock;
         last_step_ = step;
     }
     if (trace_)
@@ -1575,6 +1633,7 @@ void Engine::restart_source()
     if (source_)
         source_->release_gpu(gpu);
     source_.reset();
+    shown_ratio_ = 0;
     pipeline_->set_subtitles({});
     lens_.reset();
     tracker_.reset();
@@ -1876,7 +1935,11 @@ void Engine::do_action(const std::string &a)
             do_action(it->second);
         return;
     }
-    if (a == "pause") {
+    if (a == "aspect:hold") {
+        // One button: lock the shape on the screen, or let go of any lock.
+        std::lock_guard<std::mutex> lk(settings_m_);
+        set_doc_locked(edit_settings(doc_, {{"aspect", {{"lock", pending_.aspect.lock == "auto" ? "hold" : "auto"}}}}));
+    } else if (a == "pause") {
         pause_req_ = !pause_req_.load();
     } else if (a.rfind("seek:", 0) == 0) {
         seek_to_ = std::max(0.0, position_.load() + std::stod(a.substr(5)));
@@ -1919,6 +1982,22 @@ void Engine::update_osd()
     const double t = now();
     if (menu_.open() && t - osd_last_key_ > 30.0)
         menu_.close();
+    if (!menu_.open() && t < toast_until_ && !toast_.empty()) {
+        if (!toast_shown_ || toast_drawn_ != toast_) {
+            MenuView v;
+            v.toast = toast_;
+            pipeline_->set_osd(osd_.render(v, osd_area(), std::max(settings_.aspect.anamorphic_factor, 1.0f)));
+            osd_shown_ = toast_shown_ = true;
+            toast_drawn_ = toast_;
+        }
+        return;
+    }
+    if (toast_shown_) { // gone, or the menu takes its place
+        toast_shown_ = false;
+        toast_until_ = 0;
+        pipeline_->set_osd({});
+        osd_shown_ = false;
+    }
     if (!menu_.open()) {
         if (osd_shown_) {
             pipeline_->set_osd({});
@@ -1936,6 +2015,16 @@ void Engine::update_osd()
     }
     json st = status_json();
     MenuView v = menu_.view(cur, settings_schema(), st);
+    pipeline_->set_osd(osd_.render(v, osd_area(), std::max(settings_.aspect.anamorphic_factor, 1.0f)));
+    osd_shown_ = true;
+    osd_drawn_rev_ = menu_.revision();
+    osd_drawn_settings_ = settings_version_.load();
+    osd_drawn_at_ = t;
+}
+
+// The part of the screen the menu may use: never under a mask.
+RectF Engine::osd_area() const
+{
     const DisplayMode m = sink_->mode();
     RectF area = placement_.screen;
     const auto &as = settings_.aspect;
@@ -1945,11 +2034,7 @@ void Engine::update_osd()
     area.y1 = std::min({area.y1, float(m.height), m.height - as.mask_bottom * m.height});
     if (area.empty())
         area = {0, 0, float(m.width), float(m.height)};
-    pipeline_->set_osd(osd_.render(v, area, std::max(settings_.aspect.anamorphic_factor, 1.0f)));
-    osd_shown_ = true;
-    osd_drawn_rev_ = menu_.revision();
-    osd_drawn_settings_ = settings_version_.load();
-    osd_drawn_at_ = t;
+    return area;
 }
 
 void Engine::show_black()
@@ -2333,6 +2418,7 @@ json Engine::status_json()
         {"aspect", {{"top", last_area_.top}, {"bottom", last_area_.bottom}, {"left", last_area_.left},
                     {"right", last_area_.right},
                     {"ratio", last_area_.aspect(src_info_.height ? float(src_info_.width) / src_info_.height : 1.78f)},
+                    {"detected", detected_ratio_}, {"lock", shown_lock_mode_},
                     {"subtitles", last_area_.has_subtitles}}},
         {"cadence", {{"a", last_step_.a}, {"b", last_step_.b}, {"t", last_step_.t}}},
         {"timings_ms", {{"ingest", times_.ingest}, {"analysis", times_.analysis}, {"flow", times_.flow},
@@ -2550,6 +2636,8 @@ json Engine::handle(const json &req)
         auto vi = doc_.input.virtual_inputs.find(doc_.input.selected);
         const bool any = vi != doc_.input.virtual_inputs.end();
         st["virtual_input"] = {{"id", any ? vi->first : ""}, {"name", any ? vi->second.name : ""}};
+        // As chosen (aspect.lock is as applied to the frame on the screen).
+        st["aspect_lock"] = {{"lock", pending_.aspect.lock}, {"ratio", pending_.aspect.lock_ratio}};
         return {{"ok", true}, {"status", st}};
     }
     if (cmd == "inputs") {
@@ -2627,6 +2715,10 @@ json Engine::handle(const json &req)
         back.audio.track = pending_.audio.track;
         back.subtitles.track = pending_.subtitles.track;
         back.compare = pending_.compare; // a comparison stays up (B as held)
+        if (!back.aspect.lock_keep && !pending_.aspect.lock_keep) { // and this film's aspect lock
+            back.aspect.lock = pending_.aspect.lock;
+            back.aspect.lock_ratio = pending_.aspect.lock_ratio;
+        }
         back.sanitize();
         set_doc_locked(back);
         return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};

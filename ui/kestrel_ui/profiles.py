@@ -36,6 +36,9 @@ class Profiles:
         # Alignment patterns are a live aid, never part of a profile.
         if isinstance(data.get("geometry"), dict):
             data["geometry"] = {k: v for k, v in data["geometry"].items() if k not in ("pattern", "pattern_focus")}
+        # An aspect lock belongs to the film being watched.
+        if isinstance(data.get("aspect"), dict):
+            data["aspect"] = {k: v for k, v in data["aspect"].items() if k not in ("lock", "lock_ratio")}
         path = self._path(name)
         tmp = path + ".tmp"
         with open(tmp, "w") as f:

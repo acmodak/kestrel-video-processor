@@ -55,6 +55,7 @@
     };
     room = {
       automation: { enabled: true, port: 44077 },
+      aspect_hold: 2,
       triggers: [
         { name: "Masking to scope", enabled: true, on: "aspect", is: "wide", delay: 0,
           action: { type: "tcp", host: "192.168.1.60", port: 23, data: "SCOPE\\r" } },
@@ -76,12 +77,14 @@
     ["input", "output", "server", "log_level"].forEach((k) => delete p[k]);
     ["audio", "subtitles"].forEach((k) => p[k] && delete p[k].track);
     if (p.geometry) { delete p.geometry.pattern; delete p.geometry.pattern_focus; }
+    if (p.aspect) { delete p.aspect.lock; delete p.aspect.lock_ratio; }
     return p;
   }
   function persistable(s) {
     const p = clone(s);
     p.geometry.pattern = "off"; p.geometry.pattern_focus = -1; p.calibration.generator = "off";
     p.audio.track = -1; p.subtitles.track = -1;
+    if (!p.aspect.lock_keep || p.aspect.lock === "auto") { p.aspect.lock = "auto"; p.aspect.lock_ratio = 2.39; }
     return p;
   }
   const unsaved = () => JSON.stringify(persistable(settings)) !== JSON.stringify(persistable(saved));
@@ -324,6 +327,11 @@
     const fr = currentFrame(), st = clone(fr.status);
     if (pausedAt == null) { counters.ingested += 6; counters.presented += 6; }
     st.counters = counters;
+    const lock = settings.aspect;
+    st.aspect.detected = st.aspect.ratio;
+    st.aspect.lock = lock.lock;
+    if (lock.lock === "ratio") st.aspect.ratio = lock.lock_ratio;
+    st.aspect_lock = { lock: lock.lock, ratio: lock.lock_ratio };
     st.unsaved = unsaved();
     const vi = settings.input.virtual_inputs[settings.input.selected];
     st.virtual_input = { id: vi ? settings.input.selected : "", name: vi ? vi.name : "" };
@@ -408,7 +416,11 @@
     }
     if (head === "schema") return data.schema;
     if (head === "settings") {
-      if (method === "POST") edit(body || {});
+      if (method === "POST") {
+        const r = status().aspect.ratio;
+        edit(body || {});
+        if (settings.aspect.lock === "hold") Object.assign(settings.aspect, { lock: "ratio", lock_ratio: Math.round(r * 1000) / 1000 });
+      }
       return settings;
     }
     if (head === "scopes") {
@@ -483,7 +495,7 @@
     if (head === "room") {
       if (parts[1] === "test") return { error: "the demo sends nothing; on a real box this goes to the device" };
       if (method === "POST") { room = clone(body); return { config: room, automation: { running: true, port: room.automation.port, clients: 0, error: "" } }; }
-      return { config: room, state: roomState(currentFrame().status), results: {},
+      return { config: room, state: roomState(status()), results: {},
                events: { hdr: ["hdr", "sdr"], aspect: ["narrow", "medium", "wide"], playback: ["playing", "paused", "ended", "idle"],
                          input: ["file", "decklink", "v4l2", "patterns", "testpattern", "idle"], game: ["on", "off"] },
                automation: room.automation.enabled ? { running: true, port: room.automation.port, clients: 0, error: "" } : { running: false } };

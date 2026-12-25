@@ -313,3 +313,17 @@ TEST(virtual_inputs_are_checked)
         CHECK(all.at(p.substr(0, dot)).contains(p.substr(dot + 1)));
     }
 }
+
+TEST(settings_aspect_lock)
+{
+    Settings s = merge_settings(Settings{}, {{"aspect", {{"lock", "ratio"}, {"lock_ratio", 9}}}});
+    CHECK(s.aspect.lock == "ratio");
+    CHECK_NEAR(s.aspect.lock_ratio, 3.0, 1e-6);
+    CHECK(merge_settings(s, {{"aspect", {{"lock", "sideways"}}}}).aspect.lock == "auto");
+    // One film's lock is not saved; one that is to stay is.
+    CHECK(persistable(s).aspect.lock == "auto");
+    CHECK(nlohmann::json(persistable(s)) == nlohmann::json(persistable(Settings{})));
+    s.aspect.lock_keep = true;
+    CHECK(persistable(s).aspect.lock == "ratio");
+    CHECK_NEAR(persistable(s).aspect.lock_ratio, 3.0, 1e-6);
+}

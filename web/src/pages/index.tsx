@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every settings page, grouped as the rail shows them.
 import type { ReactNode } from "react";
+import { AspectLock } from "./AspectLock";
 import { Calibration } from "./Calibration";
 import { Compare } from "./Compare";
 import { Debug } from "./Debug";
@@ -40,7 +41,9 @@ export const PAGES: Page[] = [
       ["Detection", ["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits", "aspect.keep_subtitles"]],
       ["Non-linear stretch", ["aspect.nls_strength", "aspect.nls_center", "aspect.nls_squeeze", "aspect.nls_crop"]],
       ["Masks", ["aspect.mask_top", "aspect.mask_bottom", "aspect.mask_left", "aspect.mask_right"]],
-    ]} />) },
+    ]}>
+      <AspectLock />
+    </GroupsPage>) },
   { id: "motion", title: "Motion", section: "Picture", render: () => (
     <GroupsPage groups={[
       ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.adapt_seconds"]],

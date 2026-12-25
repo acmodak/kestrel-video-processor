@@ -138,7 +138,11 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
 
     // Active picture in source pixels.
     const float sw = float(in.src_w), sh = float(in.src_h);
-    ActiveArea act = a.auto_detect ? in.active : ActiveArea{};
+    ActiveArea act = a.auto_detect || a.lock != "auto" ? in.active : ActiveArea{};
+    if (a.mode == "nls") { // stretching black bars of the picture's own makes no sense
+        act.top = std::max(act.top, 0.0f);
+        act.bottom = std::max(act.bottom, 0.0f);
+    }
     RectF src{act.left * sw, act.top * sh, (1 - act.right) * sw, (1 - act.bottom) * sh};
     if (src.empty())
         src = {0, 0, sw, sh};
@@ -243,6 +247,15 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     csrc.x1 = lerp(content.x0, content.x1, (vis.x1 - dst.x0) / dst.w());
     csrc.y0 = lerp(content.y0, content.y1, (vis.y0 - dst.y0) / dst.h());
     csrc.y1 = lerp(content.y0, content.y1, (vis.y1 - dst.y0) / dst.h());
+    // Locked to a shape taller than the frame: nothing to draw above and below it.
+    if (csrc.y0 < 0 || csrc.y1 > sh) {
+        const float per = vis.h() / csrc.h();
+        const float y0 = std::max(csrc.y0, 0.0f), y1 = std::min(csrc.y1, sh);
+        vis.y1 -= (csrc.y1 - y1) * per;
+        vis.y0 += (y0 - csrc.y0) * per;
+        csrc.y0 = y0;
+        csrc.y1 = y1;
+    }
     p.src = csrc;
     p.dst = vis;
 

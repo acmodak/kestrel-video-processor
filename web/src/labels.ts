@@ -38,6 +38,8 @@ export const LABELS: Record<string, [string, string?]> = {
   "aspect.detect_hold_frames": ["Hold before shrinking", "A smaller picture must last this many frames"],
   "aspect.dark_frame_nits": ["Ignore dark frames", "Frames with nothing brighter than this (nits) keep the shape (0 off)"],
   "aspect.keep_subtitles": ["Keep subtitles in view", "Shrink slightly so subtitles in a bar stay visible"],
+  "aspect.lock_ratio": ["Locked shape", "1.85, 2.39, … or your own"],
+  "aspect.lock_keep": ["Keep for the next film", "Off: the lock ends with the film or when you change input"],
   "aspect.nls_strength": ["NLS strength", "0 uniform stretch, 1 centre undistorted"],
   "aspect.nls_center": ["Protected centre", "Part of the picture kept (almost) unstretched, on both axes"],
   "aspect.nls_squeeze": ["Squeeze share", "0 only widen (or heighten) the picture, higher shares the change with squeezing the other axis"],

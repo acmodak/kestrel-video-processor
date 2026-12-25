@@ -96,7 +96,7 @@ export function Chain({ page, go }: { page: string; go: (id: string) => void }) 
     { id: "tone", name: "Tone mapping", main: tn.target_peak_nits ? `${nits(tn.frame_peak_nits)} → ${nits(tn.target_peak_nits)} nits` : "–",
       sub: tn.target_peak_nits ? `average ${(tn.avg_pq * 100).toFixed(0)}% · ${c.scene_cuts ?? 0} cuts` : "" },
     { id: "shape", name: "Shape", main: s?.aspect?.ratio ? `${s.aspect.ratio.toFixed(2)}:1` : "–",
-      sub: `${(asp.mode || "").replace(/_/g, " ")}${s?.aspect?.subtitles ? " · subtitles in the bar" : ""}` },
+      sub: `${(asp.mode || "").replace(/_/g, " ")}${s?.aspect?.lock === "ratio" ? " · locked" : s?.aspect?.lock === "widen" ? " · widen only" : ""}${s?.aspect?.subtitles ? " · subtitles in the bar" : ""}` },
     { id: "motion", name: "Motion", main: interp.enabled && !s?.game_mode ? `to ${interp.target_hz} Hz` : s?.game_mode ? "game mode" : "off",
       sub: interp.enabled ? `${c.synthesized ?? 0} made · ${c.flow_late ?? 0} late` : `${c.dropped ?? 0} dropped` },
     { id: "geometry", name: "Geometry", main: geo.enabled ? "on" : "off", sub: geo.pattern && geo.pattern !== "off" ? `${geo.pattern} pattern` : "" },
