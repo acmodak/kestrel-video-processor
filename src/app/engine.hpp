@@ -352,6 +352,22 @@ private:
     void update_osd();
     RectF osd_area() const;
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
+    // The pixels of `tex` as they are (float RGBA).
+    bool read_tex(pl_tex tex, int w, int h, std::vector<float> *rgba);
+    // Saving the comparison as a picture: asked for on the control socket, read
+    // back by the present lane, converted and written on its own thread.
+    struct CompareCapture {
+        std::mutex m;
+        std::string state = "idle"; // idle | waiting | writing | done | failed
+        std::string path, error, mode;
+        bool hdr = false;
+        double asked = 0;
+        std::thread writer;
+    } capture_;
+    std::atomic<bool> capture_wanted_{false};
+    void take_capture(const pl_frame &target);
+    nlohmann::json capture_command(const nlohmann::json &req);
+    nlohmann::json capture_status();
     void tap_final(const pl_frame &target);
     bool tap_cli_done_ = false;
     void do_action(const std::string &a);

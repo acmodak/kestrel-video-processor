@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/engine.hpp"
 
+#include "core/capture_image.hpp"
 #include "core/color.hpp"
 #include "core/cpu_work.hpp"
 #include "core/log.hpp"
 #include "io/remote_keys.hpp"
 #ifdef KESTREL_WITH_WAYLAND
 #include "io/kodi_host.hpp"
+#include "io/png_writer.hpp"
 #endif
 
 #include <algorithm>
@@ -125,6 +127,8 @@ Engine::~Engine()
     }
     if (flow_thread_.joinable())
         flow_thread_.join();
+    if (capture_.writer.joinable())
+        capture_.writer.join();
     if (trace_)
         std::fclose(trace_);
     if (ctx_ && ctx_->gpu()) {
@@ -1528,6 +1532,8 @@ bool Engine::present_one()
     cmp.line = settings_.compare.line;
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target, cmp.b ? &cmp : nullptr);
     double t_render = ms_since(t_r);
+    if (ok && cmp.b && capture_wanted_)
+        take_capture(target);
     const CpuWorkTally work = take_cpu_work();
     const double t_post = pipeline_->last_post_ms();
     note_slow_render(t_render, work, t_post);
@@ -2258,29 +2264,112 @@ int Engine::run()
 
 // ---- debug ----------------------------------------------------------------------
 
-bool Engine::save_tex(const std::string &path, pl_tex tex, int w, int h)
+bool Engine::read_tex(pl_tex tex, int w, int h, std::vector<float> *rgba)
 {
     // Copy into a host-readable float texture without any conversion.
     pl_tex rb = ctx_->create_tex(w, h, ctx_->fmt_readback(), false, true, false);
-    bool ok = false;
-    if (rb) {
-        WorkingFrame src{tex, w, h};
-        pl_frame a = working_pl_frame(src), b = working_pl_frame({rb, w, h});
-        a.color = b.color = pl_color_space{PL_COLOR_PRIM_BT_2020, PL_COLOR_TRC_PQ};
-        pl_render_params rp = pl_render_default_params;
-        rp.dither_params = nullptr;
-        rp.deband_params = nullptr;
-        std::vector<float> rgba(size_t(w) * h * 4);
-        if (pl_render_image(ctx_->renderer(), &a, &b, &rp) && tex_download(ctx_->gpu(), rb, rgba.data())) {
-            std::vector<float> rgb(size_t(w) * h * 3);
-            for (size_t i = 0; i < size_t(w) * h; i++)
-                for (int c = 0; c < 3; c++)
-                    rgb[i * 3 + c] = rgba[i * 4 + c];
-            ok = write_pfm(path, w, h, rgb);
-        }
-        pl_tex_destroy(ctx_->gpu(), &rb);
-    }
+    if (!rb)
+        return false;
+    WorkingFrame src{tex, w, h};
+    pl_frame a = working_pl_frame(src), b = working_pl_frame({rb, w, h});
+    a.color = b.color = pl_color_space{PL_COLOR_PRIM_BT_2020, PL_COLOR_TRC_PQ};
+    pl_render_params rp = pl_render_default_params;
+    rp.dither_params = nullptr;
+    rp.deband_params = nullptr;
+    rgba->resize(size_t(w) * h * 4);
+    const bool ok = pl_render_image(ctx_->renderer(), &a, &b, &rp) && tex_download(ctx_->gpu(), rb, rgba->data());
+    pl_tex_destroy(ctx_->gpu(), &rb);
     return ok;
+}
+
+bool Engine::save_tex(const std::string &path, pl_tex tex, int w, int h)
+{
+    std::vector<float> rgba;
+    if (!read_tex(tex, w, h, &rgba))
+        return false;
+    std::vector<float> rgb(size_t(w) * h * 3);
+    for (size_t i = 0; i < size_t(w) * h; i++)
+        for (int c = 0; c < 3; c++)
+            rgb[i * 3 + c] = rgba[i * 4 + c];
+    return write_pfm(path, w, h, rgb);
+}
+
+nlohmann::json Engine::capture_command(const nlohmann::json &req)
+{
+#ifdef KESTREL_WITH_FFMPEG
+    const std::string path = req.value("path", "");
+    if (path.empty() || path[0] != '/')
+        return {{"ok", false}, {"error", "a full path is needed"}};
+    std::string mode;
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        mode = pending_.compare.mode;
+    }
+    if (mode == "off")
+        return {{"ok", false}, {"error", "turn Compare on first"}};
+    std::lock_guard<std::mutex> lk(capture_.m);
+    if (capture_.state == "writing" || (capture_.state == "waiting" && now() - capture_.asked < 5.0))
+        return {{"ok", false}, {"error", "a picture is being saved already"}};
+    if (capture_.writer.joinable())
+        capture_.writer.join(); // finished: only its end is waited for
+    capture_.state = "waiting";
+    capture_.path = path;
+    capture_.error.clear();
+    capture_.asked = now();
+    capture_wanted_ = true;
+    return {{"ok", true}, {"state", "waiting"}};
+#else
+    return {{"ok", false}, {"error", "saving pictures needs an engine built with FFmpeg"}};
+#endif
+}
+
+nlohmann::json Engine::capture_status()
+{
+    std::lock_guard<std::mutex> lk(capture_.m);
+    if (capture_.state == "waiting" && now() - capture_.asked > 5.0) {
+        capture_wanted_ = false;
+        capture_.state = "failed";
+        capture_.error = "no comparison on the screen: is a film playing?";
+    }
+    return {{"ok", true}, {"state", capture_.state}, {"path", capture_.path}, {"error", capture_.error},
+            {"mode", capture_.mode}, {"hdr", capture_.hdr}};
+}
+
+// Present lane, right after a comparison was rendered.
+void Engine::take_capture(const pl_frame &target)
+{
+#ifdef KESTREL_WITH_FFMPEG
+    std::lock_guard<std::mutex> lk(capture_.m);
+    capture_wanted_ = false;
+    if (capture_.state != "waiting")
+        return;
+    pl_tex tex = pipeline_->compared();
+    auto rgba = std::make_shared<std::vector<float>>();
+    if (!tex || !read_tex(tex, tex->params.w, tex->params.h, rgba.get())) {
+        capture_.state = "failed";
+        capture_.error = "the picture could not be read back from the GPU";
+        return;
+    }
+    CaptureColor c;
+    c.pq = target.color.transfer == PL_COLOR_TRC_PQ;
+    c.bt2020 = target.color.primaries == PL_COLOR_PRIM_BT_2020;
+    c.gamma = target.color.transfer == PL_COLOR_TRC_GAMMA22 ? 2.2f : 2.4f;
+    capture_.hdr = c.pq;
+    capture_.mode = settings_.compare.mode;
+    capture_.state = "writing";
+    const int w = tex->params.w, h = tex->params.h;
+    capture_.writer = std::thread([this, rgba, w, h, c, path = capture_.path] {
+        std::string err;
+        const bool ok = write_png(path, capture_image(*rgba, w, h, c), &err);
+        if (ok)
+            KLOGI("engine", "compare: saved the picture (%dx%d%s) -> %s", w, h, c.pq ? ", HDR10" : "", path.c_str());
+        else
+            KLOGW("engine", "compare: the picture was not saved: %s", err.c_str());
+        std::lock_guard<std::mutex> l(capture_.m);
+        capture_.state = ok ? "done" : "failed";
+        capture_.error = err;
+    });
+#endif
 }
 
 // The picture as sent to the output. A display's swapchain images usually
@@ -2769,6 +2858,10 @@ json Engine::handle(const json &req)
         KLOGI("engine", "compare: current settings held as B");
         return {{"ok", true}, {"compare", json(pending_)["compare"]}};
     }
+    if (cmd == "compare_capture")
+        return capture_command(req);
+    if (cmd == "compare_capture_status")
+        return capture_status();
     if (cmd == "home") {
         // Back to the home input (input.home; auto = Kodi's menus when Kodi
         // is connected): what kestrel-play does when its film ends.

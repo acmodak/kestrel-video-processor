@@ -5,14 +5,15 @@
 // test suite against both servers.
 //
 // Ported so far: sign-in and password, status, scopes, settings, schema, save,
-// revert, layers (without the base), remote keys, seek and pause, compare hold, projector,
+// revert, layers (without the base), remote keys, seek and pause, compare hold and capture, projector,
 // debug commands, logs and the log download, and the web UI's files. Still only in the Python
 // server (answered here with 501): base settings, backups, profiles, LUTs, room
 // control and the automation server, daily log files, remote-debugging access.
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join, sep } from "node:path";
+import { randomBytes } from "node:crypto";
+import { readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { Auth, type Headers } from "./auth.ts";
 import { EngineClient, EngineError, type Reply } from "./engine.ts";
 import * as logs from "./logs.ts";
@@ -154,6 +155,33 @@ export class Api {
     out.push("Log (engine and web UI, oldest first):", ...merged.map((m) => m[1]));
     if (r.engine_error) out.push(`(engine log not available: ${r.engine_error})`);
     return out.join("\n") + "\n";
+  }
+
+  /** The comparison on the screen as a PNG. The engine writes it next to its
+   *  socket, a folder both may use; it is not kept. */
+  async captureCompare(waitMs = 20000): Promise<{ name: string; png: Buffer }> {
+    const file = join(dirname(resolve(this.engine.path)), `compare-${randomBytes(8).toString("hex")}.png`);
+    await this.call("compare_capture", { path: file });
+    const end = Date.now() + waitMs;
+    let st: Reply;
+    for (;;) {
+      st = await this.call("compare_capture_status");
+      if (st.state === "done" && st.path === file) break;
+      if (st.state === "failed") throw new EngineRefused(st.error || "the picture could not be saved");
+      if (st.path !== file || Date.now() > end) throw new EngineRefused("saving the picture took too long; try again");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    let png: Buffer;
+    try {
+      png = readFileSync(file);
+    } finally {
+      rmSync(file, { force: true });
+    }
+    const mode = ["original", "held", "motion"].includes(String(st.mode)) ? st.mode : "compare";
+    const d = new Date();
+    const name = `kestrel-compare-${mode}${st.hdr ? "-hdr10" : ""}-${d.getFullYear()}${p2(d.getMonth() + 1)}` +
+      `${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
+    return { name, png };
   }
 
   async handle(method: string, path: string, body: unknown, query: Query = new URLSearchParams()): Promise<Result> {
@@ -383,6 +411,10 @@ export function makeServer({ api, webDir }: Options): Server {
     }
     let code: number, out: Json;
     try {
+      if (method === "POST" && path === "/api/compare/capture") {
+        const { name, png } = await api.captureCompare();
+        return send(res, 200, png, "image/png", [["Content-Disposition", `attachment; filename="${name}"`]]);
+      }
       [code, out] = await api.handle(method, path, body, url.searchParams);
     } catch (e) {
       if (e instanceof EngineError) {

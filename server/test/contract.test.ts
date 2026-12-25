@@ -3,6 +3,7 @@
 // Python kestrel-ui (KESTREL_SERVERS=node,python; default both when python3 is
 // there). Covers what the Node server has ported so far; see server.ts.
 
+import { existsSync } from "node:fs";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { kinds, req, sessionCookie, setup, startServer, type FakeEngine, type Running } from "./helpers.ts";
@@ -190,6 +191,23 @@ for (const kind of kinds()) {
       r = await req(base, `/api/logs?engine_after=1&ui_after=${r.body.ui_last}`);
       assert.deepEqual(r.body.engine.map((l: { seq: number }) => l.seq), [2]);
       assert.equal(engine.last("log")!.after, 1);
+    });
+
+    test("compare/capture: the picture as a file, not kept on the box", async () => {
+      let r = await req(base, "/api/compare/capture", { body: {} });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get("content-type"), "image/png");
+      assert.match(r.headers.get("content-disposition")!,
+        /^attachment; filename="kestrel-compare-original-hdr10-\d{8}-\d{6}\.png"$/);
+      assert.equal(r.body, "PNG!");
+      const file = String(engine.last("compare_capture")!.path);
+      assert.match(file, /\/compare-[0-9a-f]{16}\.png$/);
+      assert.equal(existsSync(file), false);
+      engine.captureError = "turn Compare on first";
+      r = await req(base, "/api/compare/capture", { body: {} });
+      engine.captureError = "";
+      assert.deepEqual([r.status, r.body], [400, { error: "turn Compare on first" }]);
+      assert.equal((await req(base, "/api/compare/capture")).status, 404);
     });
 
     test("logs: download as text, without settings", async () => {
