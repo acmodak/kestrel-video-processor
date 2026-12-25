@@ -204,22 +204,24 @@ can really show. SDR sources are not tone mapped.
 everything here depends on it. Watch Peak over time while changing Smoothing:
 the teal line should follow scenes without visibly pumping.
 
-### Compare (split screen)
+### Compare (side by side)
 
-Shows two versions of the picture side by side on the screen, split by a thin
-grey line, so a change can be judged on the real display rather than from
+Shows two versions of the picture side by side on the screen, live, with a thin
+grey line between them, so a change can be judged on the real display rather than from
 memory. Also on the Motion page and in the on-screen Picture menu.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | Compare | off, held, motion | off | **held:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Hold current settings as the right half** takes a new snapshot. **motion:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. |
-| Line position | 0.05 to 0.95 | 0.5 | Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
-| Show the line | on / off | on | A 2-pixel grey line at the split (4 pixels at 4K). |
+| Layout | whole, split | whole | **whole:** the full picture twice, one in each half of the screen, each smaller and complete (Fit is taken as *fit* meanwhile: nothing cropped or stretched). **split:** one full-size picture, cut at the line; better for judging fine detail and sharpness. |
+| Line position | 0.05 to 0.95 | 0.5 | Split layout only. Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
+| Show the line | on / off | on | A 2-pixel grey line between the two (4 pixels at 4K). |
 
 A comparison is never saved: a restart, a saved profile or Revert never
 brings one up, and Revert keeps one that is showing. It renders the picture a
-second time while it is on, so leave it off for normal watching. Subtitles,
-the menu and geometry correction are drawn over both halves alike.
+second time while it is on, so leave it off for normal watching. Subtitles
+and the menu are drawn once, over both; geometry correction applies to the
+whole screen.
 
 ## Picture shape
 
@@ -931,7 +933,7 @@ when you press Save there.
 
 | Page | What is on it |
 |---|---|
-| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off, split-screen compare and its line position |
+| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off, side-by-side compare, its layout and line position |
 | Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength, NLS squeeze, NLS crop |
 | Motion | Interpolation on/off, method, smoothness, game mode |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |

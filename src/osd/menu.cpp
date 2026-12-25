@@ -70,7 +70,8 @@ Menu::Menu()
             {"Highlight desat", K::Number, "look.highlight_desat", 0.05, {}, "", 2},
             {"Display peak", K::Number, "display.peak_nits", 5, {}, " nits", 0},
             {"3D LUT", K::Bool, "calibration.enabled"},
-            {"Compare (split screen)", K::Choice, "compare.mode"},
+            {"Compare", K::Choice, "compare.mode"},
+            {"Compare layout", K::Choice, "compare.layout"},
             {"Compare line", K::Number, "compare.split", 0.05, {}, "", 2},
         }},
         {"shape", "Picture shape", {

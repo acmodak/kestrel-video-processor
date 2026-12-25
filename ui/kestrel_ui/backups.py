@@ -28,7 +28,7 @@ LIVE_ONLY = {
     "audio": ("track",),
     "subtitles": ("track",),
     "aspect": ("lock", "lock_ratio"),  # one film's; lock_keep is a preference
-    "compare": ("mode", "split", "line"),
+    "compare": ("mode", "layout", "split", "line"),
 }
 # Restoring never switches what is playing.
 NOT_RESTORED = ("input",)
