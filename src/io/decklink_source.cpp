@@ -147,6 +147,8 @@ public:
             input_->SetCallback(nullptr);
             input_->Release();
         }
+        if (config_)
+            config_->Release();
         if (card_)
             card_->Release();
     }
@@ -168,6 +170,7 @@ public:
             KLOGE("decklink", "no DeckLink input %d", index_);
             return false;
         }
+        select_hdmi();
         input_->SetCallback(this);
         // Start with 2160p23.98 YUV; format detection switches to whatever arrives.
         if (input_->EnableVideoInput(bmdMode4K2160p2398, bmdFormat10BitYUV,
@@ -298,8 +301,38 @@ public:
     ULONG Release() override { return --refs_; }
 
 private:
+    // Cards with SDI and HDMI capture from one connector at a time, and the
+    // driver's choice may be SDI: take HDMI where this input has it. Not written
+    // to the driver's preferences, so the configuration object is kept while
+    // capturing.
+    void select_hdmi()
+    {
+        IDeckLinkProfileAttributes *attr = nullptr;
+        int64_t conns = 0;
+        if (card_->QueryInterface(IID_IDeckLinkProfileAttributes, (void **)&attr) == S_OK) {
+            if (attr->GetInt(BMDDeckLinkVideoInputConnections, &conns) != S_OK)
+                conns = 0;
+            attr->Release();
+        }
+        if (!(conns & bmdVideoConnectionHDMI)) {
+            KLOGW("decklink", "input %d has no HDMI connector (connectors 0x%llx): using the driver's choice",
+                  index_, (unsigned long long)conns);
+            return;
+        }
+        if (card_->QueryInterface(IID_IDeckLinkConfiguration, (void **)&config_) != S_OK) {
+            config_ = nullptr;
+            KLOGW("decklink", "cannot choose the HDMI connector: no configuration interface");
+            return;
+        }
+        if (config_->SetInt(bmdDeckLinkConfigVideoInputConnection, bmdVideoConnectionHDMI) == S_OK)
+            KLOGI("decklink", "input %d: HDMI connector", index_);
+        else
+            KLOGW("decklink", "input %d: the driver refused the HDMI connector", index_);
+    }
+
     int index_;
     IDeckLink *card_ = nullptr;
+    IDeckLinkConfiguration *config_ = nullptr;
     IDeckLinkInput *input_ = nullptr;
     mutable std::mutex m_;
     std::condition_variable cv_;
