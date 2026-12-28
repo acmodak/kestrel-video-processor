@@ -21,6 +21,10 @@ capture device work:
    `sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include`.
 3. In the web UI's Input tab choose `decklink` (device 0 is the first card).
 
+On a card with both SDI and HDMI (DeckLink 8K Pro G2), Kestrel captures from
+the HDMI connector. An input not in use shows the signal of whichever connector
+the driver has selected, so it can say "no signal" until you press **Use**.
+
 The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
 luminance) is read per frame.
