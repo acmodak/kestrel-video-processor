@@ -334,6 +334,7 @@ private:
 
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
+    double frozen_t_ = 0; // source time held while paused or frozen
     // Capture signal: when the last frame arrived (or the input opened), and
     // whether the grace time (input.signal_grace_s) has run out since.
     // From start-up too, so "no signal for N s" counts from when Kestrel started.
