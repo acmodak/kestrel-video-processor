@@ -709,6 +709,71 @@ then pass "aspect lock"; else fail "aspect lock"; tail -5 "$WORK/lock.log"; fi
 kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
+say "Opening a file and seeking while paused"
+# The new picture holds: the engine must not race on toward the time it was
+# paused at in the old file, and playback resumes from the picture shown, not
+# from where a clock left running would be.
+PSOCK="$WORK/paused.sock"
+for n in 1 2; do
+    ffmpeg -loglevel error -y -f lavfi -i "testsrc2=s=320x180:r=24:d=30" -c:v mpeg4 -q:v 5 -g 24 "$WORK/paused$n.mkv"
+done
+"$K" -c /dev/null --socket "$PSOCK" -i "file:$WORK/paused1.mkv" -o null-paced \
+    -s "{$BASE,\"interp\":{\"enabled\":false}}" >"$WORK/paused.log" 2>&1 &
+PPID_K=$!
+for _ in $(seq 100); do [[ -S "$PSOCK" ]] && break; sleep 0.1; done
+if python3 - "$PSOCK" "$WORK/paused2.mkv" <<'EOF'
+import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(cmd, **kw):
+    f.write(json.dumps(dict(kw, cmd=cmd)) + "\n"); f.flush()
+    r = json.loads(f.readline())
+    assert r["ok"], r
+    return r
+def status():
+    st = ask("status")["status"]
+    return st, st["playback"].get("position", -1), st["counters"]
+def until(what, test):
+    for _ in range(300):
+        got = status()
+        if test(*got):
+            return got
+        time.sleep(0.05)
+    raise AssertionError((what, got[1], got[2]))
+def holds_then_plays(what, at):
+    # Let the first pictures through, then nothing may move for 2 s.
+    shown = status()[2]["presented"]
+    until(what + ": shown", lambda st, p, c: c["presented"] > shown + 10)
+    _, p0, c0 = status()
+    assert abs(p0 - at) < 0.1, (what, "wrong picture", p0)
+    time.sleep(2)
+    _, p1, c1 = status()
+    assert p1 == p0, (what, "moved while paused", p0, p1)
+    assert c1["ingested"] - c0["ingested"] < 24, (what, "took frames while paused", c0, c1)
+    ask("pause", on=False)
+    # The first picture after resuming follows the one held.
+    _, p2, _ = until(what + ": resumed", lambda st, p, c: p != p1)
+    assert 0 < p2 - p1 < 1, (what, "jumped on resuming", p1, p2)
+    until(what + ": plays on", lambda st, p, c: p > p2 + 0.5)
+ask("seek", to=20)
+until("playing", lambda st, p, c: p > 20.2)
+ask("pause", on=True)
+until("paused", lambda st, p, c: st["playback"]["state"] == "paused")
+ask("set_settings", patch={"input": {"path": sys.argv[2]}})
+until("next film", lambda st, p, c: st["playback"].get("path") == sys.argv[2] and 0 <= p < 15)
+holds_then_plays("file opened while paused", 0)
+for to in (15, 5):  # forward, then back
+    ask("pause", on=True)
+    until("paused", lambda st, p, c: st["playback"]["state"] == "paused")
+    ask("seek", to=to)
+    until("seek", lambda st, p, c: abs(p - to) < 0.5)
+    holds_then_plays("seek to %d s while paused" % to, to)
+print("held the new picture and played on from it: file opened, seek forward, seek back")
+EOF
+then pass "open and seek while paused"; else fail "open and seek while paused"; tail -5 "$WORK/paused.log"; fi
+kill "$PPID_K" 2>/dev/null; wait "$PPID_K" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
 say "Split-screen compare"
 # Held: turning compare on holds the settings of that moment as the right half;
 # the left keeps following changes. Checked against the same picture tapped

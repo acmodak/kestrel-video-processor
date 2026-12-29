@@ -1292,7 +1292,19 @@ bool Engine::present_one()
                          : src_info_.has_audio                      ? ClockMode::Audio
                                                                     : ClockMode::Wall;
         double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
-        clock_.reset(mode, f->pts, now(), out_hz_, latency);
+        // Paused (a file opened or a seek made while paused): hold this picture.
+        // The paused time still belongs to what was shown before, unless only
+        // the output changed and it is within the frames kept; and the reset
+        // set the clock going, which would run on under the still picture.
+        double start = f->pts;
+        if (frozen_) {
+            if (frozen_t_ > start && frozen_t_ <= newest_decided()->pts)
+                start = frozen_t_;
+            frozen_t_ = start;
+        }
+        clock_.reset(mode, start, now(), out_hz_, latency);
+        if (paused_)
+            clock_.pause(now());
         refresh_.reset();
         phase_off_ = 0;
         KLOGI("engine", "clock: %s", clock_name(mode));
@@ -1315,15 +1327,14 @@ bool Engine::present_one()
     } else {
         refresh_.reset();
     }
-    static double frozen_t = 0;
     if (frozen_) {
         if (step_requests_ > 0) {
             step_requests_--;
-            frozen_t += 1.0 / out_hz_;
+            frozen_t_ += 1.0 / out_hz_;
         }
-        t = frozen_t;
+        t = frozen_t_;
     } else {
-        frozen_t = t;
+        frozen_t_ = t;
     }
 
     // Keep decided frames ahead of the clock.
@@ -1670,7 +1681,7 @@ bool Engine::present_one()
 
     if (first_present_) {
         first_present_ = false;
-        source_->set_paused(false);
+        source_->set_paused(frozen_); // paused: no sound until playback resumes
     }
     if (!frozen_)
         clock_.advance_frame();
