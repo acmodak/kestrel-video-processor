@@ -327,18 +327,149 @@ TEST(rate_slips_only_for_near_misses)
     CHECK(!rate_slips(0, 60));
 }
 
-TEST(trust_factor_fades_below_flow_fail)
+TEST(shot_latch_turns_a_shot_to_film_and_holds_it)
 {
-    // Off: always trusted.
-    CHECK_NEAR(trust_factor(0.9f, 1.0f), 1.0, 1e-6);
-    // Full trust up to 15 points under the limit, none at or above it.
-    CHECK_NEAR(trust_factor(0.30f, 0.45f), 1.0, 1e-5);
-    CHECK_NEAR(trust_factor(0.10f, 0.45f), 1.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.45f, 0.45f), 0.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.70f, 0.45f), 0.0, 1e-6);
-    CHECK_NEAR(trust_factor(0.375f, 0.45f), 0.5, 1e-5);
-    // A broken measurement is not trusted.
-    CHECK_NEAR(trust_factor(std::nanf(""), 0.45f), 0.0, 1e-6);
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    // Ordinary motion stays smooth.
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth);
+    CHECK(l.feed(false, 0.44f, fail) == V::Smooth);
+    // Within 5 points of the limit, and the next pair not clearly fine: film from here on.
+    CHECK(l.feed(false, 0.47f, fail) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail) == V::Film);
+    // Straddling the limit doesn't flick back.
+    CHECK(l.feed(false, 0.38f, fail) == V::Film);
+    CHECK(l.feed(false, 0.48f, fail) == V::Film);
+    // Nor does a lone bad pair inside a film shot count as a cut.
+    CHECK(l.feed(false, 0.20f, fail) == V::Film);
+    // Only a long run clearly below the limit lets go, and a borderline pair restarts it.
+    for (int i = 0; i < ShotLatch::release_pairs - 2; i++)
+        CHECK(l.feed(false, 0.20f, fail) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail) == V::Film);
+    for (int i = 0; i < ShotLatch::release_pairs - 1; i++)
+        CHECK(l.feed(false, 0.20f, fail) == V::Film);
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth);
+    // Two bad pairs in a row: film.
+    CHECK(l.feed(false, 0.60f, fail) == V::Film);
+    CHECK(l.feed(false, 0.60f, fail) == V::Film);
+    // A cut starts the next shot smooth.
+    CHECK(l.feed(true, 0.10f, fail) == V::Smooth);
+    // ...unless it starts bad and stays bad. A broken measurement counts as bad.
+    CHECK(l.feed(true, 0.70f, fail) == V::Film);
+    CHECK(l.feed(false, std::nanf(""), fail) == V::Film);
+    CHECK(l.film);
+    // 100 %: off.
+    CHECK(l.feed(false, 0.99f, 1.0f) == V::Smooth);
+}
+
+TEST(shot_latch_takes_a_lone_bad_pair_for_a_cut)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    bool prev_cut = true;
+    CHECK(l.feed(false, 0.03f, fail, &prev_cut) == V::Smooth);
+    CHECK(!prev_cut);
+    // Motion across a cut the brightness check missed: bad for one pair...
+    CHECK(l.feed(false, 0.53f, fail, &prev_cut) == V::Film);
+    CHECK(!prev_cut);
+    // ...then fine at once: that pair was a cut, and the new shot stays smooth.
+    CHECK(l.feed(false, 0.00f, fail, &prev_cut) == V::Smooth);
+    CHECK(prev_cut);
+    for (int i = 0; i < 10; i++)
+        CHECK(l.feed(false, 0.02f, fail, &prev_cut) == V::Smooth);
+    CHECK(!prev_cut);
+    // A bad pair followed by a borderline one is hard motion, not a cut.
+    CHECK(l.feed(false, 0.47f, fail, &prev_cut) == V::Film);
+    CHECK(l.feed(false, 0.41f, fail, &prev_cut) == V::Film);
+    CHECK(!prev_cut);
+    CHECK(l.film);
+}
+
+TEST(shot_latch_shows_mismatched_pairs_as_real_frames_without_film)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    bool prev_cut = false;
+    CHECK(l.feed(false, 0.20f, fail, &prev_cut, 0.95f) == V::Smooth);
+    // Street scene on a traced film: a brightness cut, then two pairs whose
+    // frames don't match (0.21, 0.16) though their motion checks out. Each is a
+    // cut: real frames, and neither starts film...
+    CHECK(l.feed(false, 0.44f, fail, &prev_cut, 0.21f) == V::Cut);
+    CHECK(!prev_cut);
+    CHECK(l.feed(false, 0.33f, fail, &prev_cut, 0.16f) == V::Cut);
+    CHECK(!l.film);
+    // ...so the shot after them stays smooth.
+    CHECK(l.feed(false, 0.32f, fail, &prev_cut, 0.60f) == V::Smooth);
+    for (int i = 0; i < 10; i++)
+        CHECK(l.feed(false, 0.30f, fail, &prev_cut, 0.80f) == V::Smooth);
+    CHECK(!l.film);
+    // Three in a row doesn't start film either.
+    for (int i = 0; i < 3; i++)
+        CHECK(l.feed(false, 0.10f, fail, &prev_cut, 0.05f) == V::Cut);
+    CHECK(l.feed(false, 0.10f, fail, &prev_cut, 0.90f) == V::Smooth);
+    CHECK(!l.film);
+    // A bad pair keeps today's rule whatever its match: film until the next tells.
+    CHECK(l.feed(false, 0.53f, fail, &prev_cut, 0.10f) == V::Film);
+    // A lone bad pair then a clear but mismatched one: the bad pair was a cut,
+    // and this one is shown as real frames too; the shot stays smooth.
+    CHECK(l.feed(false, 0.02f, fail, &prev_cut, 0.20f) == V::Cut);
+    CHECK(prev_cut);
+    CHECK(!l.film);
+    CHECK(l.feed(false, 0.02f, fail, &prev_cut, 0.95f) == V::Smooth);
+}
+
+TEST(shot_latch_low_match_changes_nothing_in_a_film_shot)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    CHECK(l.feed(false, 0.47f, fail, nullptr, 0.90f) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail, nullptr, 0.90f) == V::Film);
+    CHECK(l.film);
+    // Film stays film, never Cut, and the release count isn't disturbed.
+    CHECK(l.feed(false, 0.20f, fail, nullptr, 0.10f) == V::Film);
+    for (int i = 0; i < ShotLatch::release_pairs - 2; i++)
+        CHECK(l.feed(false, 0.20f, fail, nullptr, i % 2 ? 0.10f : 0.90f) == V::Film);
+    CHECK(l.feed(false, 0.20f, fail, nullptr, 0.90f) == V::Smooth);
+    CHECK(!l.film);
+}
+
+TEST(shot_latch_unknown_match_never_counts_as_low)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    CHECK(l.feed(false, 0.20f, fail, nullptr, std::nanf("")) == V::Smooth);
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth); // no match given
+    CHECK(l.feed(false, 0.20f, fail, nullptr, std::numeric_limits<float>::infinity()) == V::Smooth);
+    CHECK(!l.film);
+    // Off (100 %): nothing, low match included.
+    CHECK(l.feed(false, 0.20f, 1.0f, nullptr, 0.05f) == V::Smooth);
+}
+
+TEST(shot_latch_keeps_a_real_fast_pan_smooth)
+{
+    using V = ShotLatch::Verdict;
+    // Street scene on a traced film: 38 pairs in a row
+    // at 1.5-2.9 (speed), {inconsistent, match} as measured.
+    const float pan[][2] = {
+        {0.13f, 0.89f}, {0.14f, 0.88f}, {0.15f, 0.87f}, {0.16f, 0.88f}, {0.15f, 0.89f}, {0.22f, 0.90f},
+        {0.21f, 0.89f}, {0.19f, 0.87f}, {0.22f, 0.85f}, {0.24f, 0.81f}, {0.26f, 0.77f}, {0.25f, 0.78f},
+        {0.21f, 0.78f}, {0.23f, 0.82f}, {0.26f, 0.85f}, {0.21f, 0.86f}, {0.18f, 0.92f}, {0.18f, 0.93f},
+        {0.22f, 0.96f}, {0.20f, 0.96f}, {0.27f, 0.95f}, {0.26f, 0.94f}, {0.28f, 0.93f}, {0.31f, 0.89f},
+        {0.29f, 0.86f}, {0.29f, 0.80f}, {0.29f, 0.76f}, {0.31f, 0.74f}, {0.31f, 0.74f}, {0.31f, 0.75f},
+        {0.38f, 0.76f}, {0.30f, 0.75f}, {0.32f, 0.82f}, {0.34f, 0.78f}, {0.40f, 0.73f}, {0.35f, 0.61f},
+        {0.25f, 0.64f}, {0.34f, 0.61f},
+        // and the lowest-matching fast pairs seen (speed 1.8 and 1.5)
+        {0.44f, 0.53f}, {0.37f, 0.58f},
+    };
+    ShotLatch l;
+    for (const auto &p : pan)
+        CHECK(l.feed(false, p[0], 0.50f, nullptr, p[1]) == V::Smooth);
+    CHECK(!l.film);
 }
 
 TEST(distrust_ramp_spreads_to_neighbours)
@@ -349,7 +480,7 @@ TEST(distrust_ramp_spreads_to_neighbours)
     CHECK_NEAR(distrust_ramp({1, 0, 1, 1, 1}, 2), 1.0 / 3, 1e-6);
     // Two away: two thirds.
     CHECK_NEAR(distrust_ramp({0, 1, 1, 1, 1}, 2), 2.0 / 3, 1e-6);
-    // A run that straddles the limit stays low throughout instead of flicking.
+    // Two film pairs close by keep this one low.
     CHECK(distrust_ramp({0, 1, 0, 1, 0}, 2) < 0.34f);
     CHECK(distrust_ramp({1, 0, 1, 0, 1}, 2) < 0.34f);
     // Unknown pairs count for nothing.
