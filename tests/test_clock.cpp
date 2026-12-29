@@ -103,6 +103,21 @@ TEST(refresh_clock_counts_a_missed_refresh_and_catches_up)
     CHECK(std::fabs(lag) < 0.01 * P); // caught up smoothly, no skip
 }
 
+TEST(refresh_clock_reports_how_far_behind_the_last_refresh_was)
+{
+    const double P = 1.0 / 60;
+    RefreshClock rc;
+    rc.next(0.0, P);
+    CHECK_NEAR(rc.last_error(), 0.0, 1e-9);
+    for (int k = 1; k < 20; k++)
+        rc.next(k * P, P);
+    CHECK_NEAR(rc.last_error(), 0.0, 1e-6);
+    const int64_t before = rc.late();
+    rc.next(21 * P, P); // the display skipped a refresh: one behind
+    CHECK_NEAR(rc.last_error(), 1.0, 1e-6);
+    CHECK(rc.late() == before + 1);
+}
+
 TEST(refresh_clock_jumps_on_a_seek)
 {
     const double P = 1.0 / 60;

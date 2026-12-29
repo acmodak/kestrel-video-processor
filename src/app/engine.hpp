@@ -302,6 +302,29 @@ private:
     int64_t preview_done_ms_ = 0;           // ingest lane only
     CadenceStep last_step_;
     FILE *trace_ = nullptr;      // under status_m_
+    std::atomic<bool> trace_on_{false}; // trace_ is open: the present lane times its stages (pt_)
+    // Per-refresh timings of the present lane, written to the trace as "pt".
+    // Diagnostics only: measured only while a trace is open (pt_on_, taken from
+    // trace_on_ at the start of each refresh); nothing is timed otherwise.
+    struct PresentTimings {
+        double between = 0;       // ms from the end of the previous refresh's work to this one's start
+        double read = 0, map = 0, make_working = 0, starts = 0, ingest = 0; // ingest_one, per stage
+        int ingested = 0;         // film frames ingested this refresh
+        long long bytes = 0;      // their compressed size (-1: the source doesn't say)
+        int queued = -1;          // decoded frames waiting in the source, at the last read (-1: unknown)
+        double take = 0, measure = 0, flow_rgba = 0, analyse = 0; // analyse(), per stage
+        int analysed = 0;
+        double wait_status = 0, wait_flow = 0, wait_settings = 0; // waiting for each lock
+        double begin = 0, render = 0, present = 0, upload_ahead = 0, loop = 0;
+        bool late = false;        // this refresh counted as late (RefreshClock)
+        double behind = 0;        // refreshes the frames were behind the clock (RefreshClock::last_error)
+        double phase = 0;         // phase lock offset, ms
+    } pt_;
+    bool pt_on_ = false;          // present lane only
+    VideoSource *diag_src_ = nullptr; // the source told to record diagnostics (present lane)
+    std::chrono::steady_clock::time_point pt_end_{}; // when the previous refresh's work ended
+    // A lock taken on the present lane; while timing, the wait goes into pt_.*into.
+    std::unique_lock<std::mutex> lock_timed(std::mutex &m, double PresentTimings::*into);
     std::string trace_path_;
     long long trace_bytes_ = 0, trace_max_ = 0; // a trace stops by itself at trace_max_
     std::string tap_stage_, tap_path_;
