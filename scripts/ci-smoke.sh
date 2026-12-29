@@ -91,6 +91,16 @@ if run adapt_slow -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":tru
     (( syn == full )) && pass "fast motion for this setting: $syn synthesised, as without it" \
         || fail "adapt 20 s: $syn synthesised, $full without"
 fi
+# The same two with whole stretches: all film, and all smooth.
+if run whole_fast -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"adapt_seconds\":0.5,\"adapt_whole\":true}}"; then
+    syn=$(counter whole_fast synthesised)
+    (( syn == 0 )) && pass "whole stretches, slow for this setting: none synthesised" || fail "adapt 0.5 s whole: $syn synthesised"
+fi
+if run whole_slow -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"adapt_seconds\":20,\"adapt_whole\":true}}"; then
+    syn=$(counter whole_slow synthesised); full=$(counter interp synthesised)
+    (( syn == full )) && pass "whole stretches, fast for this setting: $syn synthesised, as without it" \
+        || fail "adapt 20 s whole: $syn synthesised, $full without"
+fi
 # Flow failure at 5 % (a strict threshold): the CPU estimate of this clip fails
 # it. Since the fade (#63) such pairs are pulled to the real frame before
 # synthesis, so they show up as few frames made rather than as "flow failed".

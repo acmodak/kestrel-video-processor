@@ -248,6 +248,8 @@ private:
     // its answer per pair, and the next pair to feed it (-1: start over).
     ShotLatch shot_latch_;
     std::map<int64_t, ShotLatch::Verdict> film_pairs_;
+    SpeedLatch speed_latch_; // interp.adapt_whole
+    std::map<int64_t, bool> smooth_pairs_;
     int64_t latch_next_ = -1;
     // Motion the present lane is done with, handed back to the flow worker
     // (under flow_m_). A FlowField is ~18 MB at 960 and comes from the flow

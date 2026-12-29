@@ -1092,6 +1092,8 @@ void Engine::drop_before(int64_t idx)
         it = it->first < idx - 8 ? flow_stats_.erase(it) : std::next(it);
     for (auto it = film_pairs_.begin(); it != film_pairs_.end();)
         it = it->first < idx - 8 ? film_pairs_.erase(it) : std::next(it);
+    for (auto it = smooth_pairs_.begin(); it != smooth_pairs_.end();)
+        it = it->first < idx - 8 ? smooth_pairs_.erase(it) : std::next(it);
 }
 
 double Engine::upload_ahead(int64_t from, bool wanted)
@@ -1156,6 +1158,7 @@ float Engine::adaptive_strength(int64_t a, double fps)
     constexpr int T = 2; // distrust spreads less far: a third of a frame per pair
     const float fail = settings_.interp.flow_fail / 100.0f;
     const bool adapt = settings_.interp.adapt_seconds > 0;
+    const bool whole = adapt && settings_.interp.adapt_whole;
     std::vector<float> f(2 * R + 1, -1.0f), tr(2 * T + 1, -1.0f);
     auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
     // Frame i starts a new shot (pair i - 1 ends on it).
@@ -1179,8 +1182,27 @@ float Engine::adaptive_strength(int64_t a, double fps)
     if (latch_next_ < 0 || latch_next_ > a + T + 2 || latch_next_ < a - 8) {
         shot_latch_.reset();
         film_pairs_.clear();
+        speed_latch_.reset();
+        smooth_pairs_.clear();
         latch_next_ = a;
     }
+    if (!whole) {
+        speed_latch_.reset();
+        smooth_pairs_.clear();
+    }
+    // This pair's speed and those measured after it in the shot (SpeedLatch).
+    // Unknown where the motion failed its check or runs across a cut.
+    auto speeds_from = [&](int64_t p) {
+        std::vector<float> v;
+        for (int64_t q = p; q < p + SpeedLatch::start_pairs && (q == p || !is_cut(q)); q++) {
+            auto it = flow_stats_.find(q);
+            if (it == flow_stats_.end())
+                break;
+            const bool ok = !is_cut(q + 1) && !(fail < 1.0f && it->second.inconsistent > fail);
+            v.push_back(ok ? float(it->second.widths_per_frame * fps) : std::numeric_limits<float>::quiet_NaN());
+        }
+        return v;
+    };
     while (latch_next_ <= a + T + 1) {
         const int64_t p = latch_next_;
         auto it = flow_stats_.find(p);
@@ -1194,6 +1216,12 @@ float Engine::adaptive_strength(int64_t a, double fps)
         film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail, &prev_cut, it->second.match);
         if (prev_cut)
             film_pairs_[p - 1] = ShotLatch::Cut;
+        if (whole) {
+            // A cut found by motion alone (the pair before) starts a shot too.
+            auto before = film_pairs_.find(p - 1);
+            const bool fresh = is_cut(p) || (before != film_pairs_.end() && before->second == ShotLatch::Cut);
+            smooth_pairs_[p] = speed_latch_.feed(fresh, speeds_from(p), 1.0f / settings_.interp.adapt_seconds);
+        }
         latch_next_++;
     }
     auto verdict = [&](int64_t p) {
@@ -1219,6 +1247,12 @@ float Engine::adaptive_strength(int64_t a, double fps)
         f[size_t(R - k)] = factor(a - k);
         if (k <= T)
             tr[size_t(T - k)] = trust(a - k);
+    }
+    if (whole) {
+        auto it = smooth_pairs_.find(a);
+        if (!(it != smooth_pairs_.end() ? it->second : speed_latch_.smooth))
+            return 0.0f;
+        return distrust_ramp(tr, T);
     }
     return (adapt ? ramp_factor(f, R) : 1.0f) * distrust_ramp(tr, T);
 }
@@ -1759,6 +1793,8 @@ void Engine::flush_frames()
     flow_stats_.clear();
     film_pairs_.clear();
     shot_latch_.reset();
+    smooth_pairs_.clear();
+    speed_latch_.reset();
     latch_next_ = -1;
 }
 

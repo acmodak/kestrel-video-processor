@@ -118,6 +118,16 @@ Slow scenes then keep the film's cadence while pans are smoothed. 8 seconds is
 a reasonable first try (a pan across the screen in 8 s is clearly juddery at
 24 fps); larger values smooth more.
 
+`interp.adapt_whole` (off by default) drops the in-between: every stretch is
+either fully smooth or plain film. A part-way strength moves unevenly even
+though it makes frames (at half strength, 24 -> 60 steps by 0.2 and 0.7 of a
+source frame in turn; full strength always by 0.4), and a shot whose speed is
+near the limit spends most of its time there. Each shot is decided at its cut,
+from its first four pairs. Within a shot it turns smooth when two pairs in a
+row reach the full-smoothness speed, and back to film after 24 pairs in a row
+(1 s) below half of it. Pairs whose motion fails its check don't count. Shots
+the motion can't follow still turn to film, with their short easing.
+
 ## Checking what it did
 
 `{"cmd":"trace","path":"/tmp/trace.jsonl"}` on the control socket writes one

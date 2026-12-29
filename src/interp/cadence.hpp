@@ -96,6 +96,26 @@ struct ShotLatch {
     void reset() { film = spike = false, good = 0; }
 };
 
+// Motion-adaptive smoothness without the in-between (interp.adapt_whole):
+// whole stretches are fully smooth or plain film. A part-way strength makes
+// frames and still moves unevenly (steps of 0.2 and 0.7 of a source frame at
+// half strength, 24 -> 60), and a shot whose speed is near the limit wanders
+// through it. Decided at each cut from the shot's first pairs; within a shot,
+// smooth once two pairs in a row reach `on`, film again after `release_pairs`
+// pairs in a row (1 s at 24 fps) below half of it. Feed every pair once, in order.
+struct SpeedLatch {
+    static constexpr int start_pairs = 4, release_pairs = 24;
+    bool smooth = false;
+    bool known = false; // decided for this shot
+    int slow = 0;       // pairs in a row below half of `on` while smooth
+    // `cut`: this pair starts a new shot. `speeds`: this pair's, then those
+    // measured after it in the same shot (up to start_pairs in all), in
+    // picture widths per second; NaN: can't be measured, changes nothing.
+    // Returns whether this pair is smooth.
+    bool feed(bool cut, const std::vector<float> &speeds, float on);
+    void reset() { smooth = known = false, slow = 0; }
+};
+
 // Spread distrust to neighbouring pairs, so smoothing eases out over a few
 // pairs before a shot turns to film and back in after (Film: 0, Smooth: 1). `f` holds
 // 2 * radius + 1 trust factors, the current pair in the middle; a negative

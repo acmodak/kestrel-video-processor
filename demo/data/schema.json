@@ -501,6 +501,7 @@
    "interp.flow_fail",
    "interp.cut_match",
    "interp.adapt_seconds",
+   "interp.adapt_whole",
    "interp.occlusion_mask",
    "input.capture_signal",
    "input.game_mode"
@@ -511,6 +512,9 @@
   "max": 30.0,
   "min": 0.0,
   "type": "float"
+ },
+ "interp.adapt_whole": {
+  "type": "bool"
  },
  "interp.confidence": {
   "max": 1.0,

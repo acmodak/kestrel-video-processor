@@ -155,6 +155,9 @@ struct InterpSettings {
     // as crossing the screen in this many seconds, fading to none at a quarter of
     // that speed; the look-ahead ramps it in before a pan and out after. 0: off.
     float adapt_seconds = 0.0f;
+    // With adapt_seconds: whole stretches either fully smooth or plain film,
+    // never in between (see SpeedLatch). Off: strength follows each pair's speed.
+    bool adapt_whole = false;
     // Use the estimator's occlusion mask where it has one (RIFE): each made
     // pixel comes from the frame where it is visible, not a mix of both (which
     // shows as a double image around anything being covered or uncovered).
