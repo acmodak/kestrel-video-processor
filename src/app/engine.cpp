@@ -1328,6 +1328,13 @@ bool Engine::present_one()
 
     // Keep decided frames ahead of the clock.
     const double need = t + 1.5 / fps;
+    // With more refreshes than frames (24p at 60 Hz), take at most one frame a
+    // refresh unless the frame due now has no decision yet. A frame's decision
+    // comes refreshes later (its GPU copy, then the look-ahead), so without
+    // this the loop kept taking frames until the cap, 3-4 at ~6 ms each, and
+    // that refresh ran past its slot.
+    const bool one_a_refresh = realtime && out_hz_ > 0 && fps < 0.75 * out_hz_;
+    int taken = 0;
     for (int i = 0; !stop_; i++) {
         // Measurements whose GPU copies have arrived. Offline runs take every
         // copy at once (same frames, same order: deterministic); in real time
@@ -1342,8 +1349,10 @@ bool Engine::present_one()
             break;
         if (realtime && i >= 4)
             break; // don't stall the refresh; count it below if we fell behind
-        if (!ingest_one(!realtime || !nd) && !realtime && !eof_)
-            continue;
+        if (one_a_refresh && taken > 0 && nd && nd->pts >= t + 0.5 / fps)
+            break; // ahead of the clock: the next refresh takes the next frame
+        if (ingest_one(!realtime || !nd))
+            taken++;
     }
 
     std::vector<double> times;
