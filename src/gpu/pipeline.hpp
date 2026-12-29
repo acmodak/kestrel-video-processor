@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GPU picture path:
 //   source frame -> working format (BT.2020 / PQ, RGBA16F)        [make_working]
+//           (twice the size when AI upscaling is on: AiUpscaler)
 //   working A,B -> synthesised frame at t                          [Synthesizer]
 //   working -> tone map + scale + 3D LUT into the output space     [render]
 //           -> residual warp (NLS / keystone) + masks              [WarpPass]
@@ -13,6 +14,7 @@
 #include "core/settings.hpp"
 #include "geometry/placement.hpp"
 #include "geometry/warp_map.hpp"
+#include "gpu/ai_upscaler.hpp"
 #include "gpu/gpu_context.hpp"
 #include "gpu/warp_pass.hpp"
 
@@ -45,8 +47,16 @@ public:
     // Apply settings (filters, curve, LUT, output space). Cheap if unchanged.
     void configure(const Settings &s);
 
-    // Convert a decoded/captured frame into the working format.
+    // What AI upscaling needs to know about the film and the output; call before configure().
+    void set_ai_context(const AiContext &c) { ai_context_ = c; }
+    nlohmann::json ai_status() const { return ai_.status(); }
+
+    // Convert a decoded/captured frame into the working format, enlarged by
+    // the AI upscaler when that is on (out.scale = 2).
     bool make_working(const pl_frame &src, WorkingFrame &out);
+    // Resize a working frame to `scale` with the normal scalers: the frames
+    // already waiting when AI upscaling goes on or off, so that all have one size.
+    bool rescale_working(WorkingFrame &w, int scale);
 
     // Final render into `target`. `target.color` must already describe the output.
     bool render(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d,
@@ -89,6 +99,7 @@ private:
     // Tone map + scale + LUT of `src` into `dst` (dst.crop is set from p).
     bool draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecision &d, const Placement &p,
               pl_frame dst, bool dither, bool timed) const;
+    bool make_enlarged(const pl_frame &src, int w, int h, WorkingFrame &out);
     bool join_compare(const Placement &p, const CompareLine &l, int ow, int oh);
 
     pl_frame inter_frame(const pl_frame &target_in) const;
@@ -96,6 +107,8 @@ private:
 
     GpuContext &ctx_;
     Settings s_;
+    AiContext ai_context_;
+    AiUpscaler ai_;
     bool configured_ = false;
     pl_color_space out_color_{};
     const pl_filter_config *upscaler_ = nullptr, *downscaler_ = nullptr;

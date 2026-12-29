@@ -588,7 +588,7 @@ TOOLS = [
     ("kestrel_engine", tool_engine, False,
      "Send one command to kestreld's control socket. Read: status, timings, log (args {after: seq}), get_settings, "
      "get_saved, schema, trace (args {path: '/run/kestrel/x.jsonl', max_mb}; empty path stops), tap (prefer "
-     "kestrel_tap). Control, only if the box allows it: bypass {tonemap|interp|warp|lut: bool}, freeze {on}, step {n}, "
+     "kestrel_tap). Control, only if the box allows it: bypass {tonemap|interp|warp|lut|ai_limit: bool}, freeze {on}, step {n}, "
      "pause, seek, set_settings {patch: {...}} (not saved), revert, key {name}. See docs/debugging.md.",
      {"cmd": {"type": "string"}, "args": {"type": "object", "default": {}}}),
     ("kestrel_journal", tool_journal, True,

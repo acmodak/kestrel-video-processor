@@ -89,6 +89,7 @@ export function Chain({ page, go }: { page: string; go: (id: string) => void }) 
   const { status: s, settings } = useStore();
   const src = s?.source || {}, out = s?.output || {}, tn = s?.tone || {}, c = s?.counters || {};
   const interp = settings.interp || {}, geo = settings.geometry || {}, asp = settings.aspect || {};
+  const ai = s?.ai_upscaling || {};
   const stages: { id: string; name: string; main: string; sub: string }[] = [
     { id: "input", name: "Source", main: src.signal === "none" ? "No signal" : src.height ? `${src.height}p ${src.hdr ? "HDR" : "SDR"}` : "–",
       sub: src.signal === "none" ? src.description || "" :
@@ -101,7 +102,8 @@ export function Chain({ page, go }: { page: string; go: (id: string) => void }) 
       sub: interp.enabled ? `${c.synthesized ?? 0} made · ${c.flow_late ?? 0} late` : `${c.dropped ?? 0} dropped` },
     { id: "geometry", name: "Geometry", main: geo.enabled ? "on" : "off", sub: geo.pattern && geo.pattern !== "off" ? `${geo.pattern} pattern` : "" },
     { id: "display", name: "Output", main: out.height ? `${out.height}p ${(out.refresh || 0).toFixed(2)} Hz` : "–",
-      sub: `${(settings.display?.output || "").replace(/_/g, " ")} · clock ${s?.clock?.mode || "–"}` },
+      sub: `${(settings.display?.output || "").replace(/_/g, " ")} · clock ${s?.clock?.mode || "–"}${
+        ai.state === "active" ? " · AI upscaling" : ai.state === "failed" || ai.state === "too_slow" ? " · AI upscaling off (" + (ai.state === "failed" ? "failed" : "too slow") + ")" : ""}` },
   ];
   return (
     <nav className="chain" aria-label="Signal chain">

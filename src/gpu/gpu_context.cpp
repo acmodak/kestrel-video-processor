@@ -134,6 +134,7 @@ const char *gpu_stage_name(GpuStage s)
 {
     switch (s) {
     case GpuStage::Upload: return "upload";
+    case GpuStage::Upscale: return "upscale";
     case GpuStage::Measure: return "measure";
     case GpuStage::Synth: return "synth";
     case GpuStage::Render: return "render";

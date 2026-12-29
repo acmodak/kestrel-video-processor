@@ -253,7 +253,7 @@ class Api:
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(path)
-        mode = st.get("mode") if st.get("mode") in ("original", "held", "motion") else "compare"
+        mode = st.get("mode") if st.get("mode") in ("original", "held", "motion", "upscaler") else "compare"
         hdr = "-hdr10" if st.get("hdr") else ""
         return time.strftime(f"kestrel-compare-{mode}{hdr}-%Y%m%d-%H%M%S.png"), data
 

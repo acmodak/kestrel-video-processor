@@ -44,6 +44,7 @@ add_compile_options(-Wall -Wextra -Wno-missing-field-initializers -Wno-unused-pa
 add_library(kestrel_core STATIC
   src/core/log.cpp
   src/core/settings.cpp
+  src/core/ai_upscale.cpp
   src/core/color.cpp
   src/core/realtime.cpp
   src/core/cpu_work.cpp
@@ -108,10 +109,15 @@ if(TRUE)
     src/gpu/synth.cpp
     src/gpu/warp_pass.cpp
     src/gpu/pipeline.cpp
+    src/gpu/ai_upscaler.cpp
     src/io/display_vk.cpp
   )
   list(APPEND KESTREL_APP_LIBS PkgConfig::PLACEBO PkgConfig::VULKAN)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_GPU=1)
+  # The AI upscaling shaders (MIT) are built into the program.
+  set_source_files_properties(src/gpu/ai_upscaler.cpp PROPERTIES
+    COMPILE_DEFINITIONS "KESTREL_ARTCNN_DIR=\"${CMAKE_SOURCE_DIR}/third_party/artcnn\""
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/artcnn/ArtCNN_C4F16.glsl;${CMAKE_SOURCE_DIR}/third_party/artcnn/ArtCNN_C4F32.glsl")
 endif()
 
 if(KESTREL_WITH_X11)
@@ -322,6 +328,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_capture_image.cpp
     tests/test_v4l2.cpp
     tests/test_kodi.cpp
+    tests/test_ai_upscale.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)

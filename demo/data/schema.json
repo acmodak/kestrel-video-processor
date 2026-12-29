@@ -166,7 +166,8 @@
    "off",
    "original",
    "held",
-   "motion"
+   "motion",
+   "upscaler"
   ],
   "type": "choice"
  },
@@ -491,6 +492,8 @@
    "scaling.downscaler",
    "scaling.antiringing",
    "scaling.deband",
+   "scaling.ai_upscaler",
+   "scaling.ai_shader_path",
    "interp.enabled",
    "interp.mode",
    "interp.target_hz",
@@ -698,6 +701,18 @@
    "none",
    "jvc",
    "sony"
+  ],
+  "type": "choice"
+ },
+ "scaling.ai_shader_path": {
+  "type": "string"
+ },
+ "scaling.ai_upscaler": {
+  "options": [
+   "off",
+   "artcnn_c4f16",
+   "artcnn_c4f32",
+   "file"
   ],
   "type": "choice"
  },

@@ -177,7 +177,7 @@ export class Api {
     } finally {
       rmSync(file, { force: true });
     }
-    const mode = ["original", "held", "motion"].includes(String(st.mode)) ? st.mode : "compare";
+    const mode = ["original", "held", "motion", "upscaler"].includes(String(st.mode)) ? st.mode : "compare";
     const d = new Date();
     const name = `kestrel-compare-${mode}${st.hdr ? "-hdr10" : ""}-${d.getFullYear()}${p2(d.getMonth() + 1)}` +
       `${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;

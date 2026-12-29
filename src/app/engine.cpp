@@ -136,11 +136,15 @@ Engine::~Engine()
         pl_gpu_finish(gpu);
         for (auto &r : recs_) {
             pl_tex_destroy(gpu, &r->working.tex);
+            pl_tex_destroy(gpu, &r->alt.tex);
             r->gpu_flow.destroy(gpu);
         }
         for (auto &w : pool_)
             pl_tex_destroy(gpu, &w.tex);
+        for (auto &w : alt_pool_)
+            pl_tex_destroy(gpu, &w.tex);
         pl_tex_destroy(gpu, &synth_out_.tex);
+        pl_tex_destroy(gpu, &synth_alt_.tex);
         if (source_)
             source_->release_gpu(gpu);
     }
@@ -414,22 +418,65 @@ void Engine::note_compare_change(const Settings &before)
 
 void Engine::configure_compare(const Settings &held)
 {
-    const bool original = settings_.compare.mode == "original";
-    if (settings_.compare.mode != "held" && !original) {
+    const bool original = settings_.compare.mode == "original", upscaler = settings_.compare.mode == "upscaler";
+    if (settings_.compare.mode != "held" && !original && !upscaler) {
         cmp_pipe_.reset();
+        note_ai_change(nullptr);
         if (settings_.compare.mode == "off")
             pipeline_->drop_compare();
         return;
     }
     if (!cmp_pipe_)
         cmp_pipe_ = std::make_unique<Pipeline>(*ctx_);
-    Settings b = original ? compare_original(settings_) : compare_side_b(settings_, held);
+    Settings b = original ? compare_original(settings_) : upscaler ? compare_upscaler(settings_) : compare_side_b(settings_, held);
     // The same debug bypasses and per-source rules as side A.
     if (bypass_.tonemap) b.tonemap.enabled = false;
     if (bypass_.lut) b.calibration.enabled = false;
     if (settings_.input.source == "patterns" || settings_.input.source == "kodi")
         b.tonemap.contrast_recovery = 0.0f;
+    cmp_pipe_->set_ai_context(ai_context(false));
     cmp_pipe_->configure(b);
+    note_ai_change(&b.scaling);
+}
+
+AiContext Engine::ai_context(bool main) const
+{
+    AiContext c;
+    const auto &in = settings_.input;
+    c.film = in.source + "|" + in.path + "|" + std::to_string(src_info_.width) + "x" + std::to_string(src_info_.height);
+    c.fps = snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0);
+    const DisplayMode m = sink_->mode();
+    c.out_w = m.width;
+    c.out_h = m.height;
+    c.blocked = game_active_ ? "game mode" : in.source == "kodi" ? "not used for Kodi's menus" : in.source == "patterns" ? "not used for set-up patterns" : "";
+    c.deadline = sink_->realtime() && !bypass_.ai_limit;
+    c.main = main;
+    return c;
+}
+
+// After the pipelines took new settings (side_b: the comparison's scaling, if
+// it has a pipeline of its own). Film frames are made as they arrive, so while
+// the picture is held a change would only show later, and a comparison would
+// lack side B: read the held frames again.
+void Engine::note_ai_change(const ScalingSettings *side_b)
+{
+    const std::string a = ai_choice(settings_.scaling), b = side_b ? ai_choice(*side_b) : a;
+    alt_wanted_ = b != a;
+    if (!alt_wanted_) {
+        for (auto &w : alt_pool_)
+            pl_tex_destroy(ctx_->gpu(), &w.tex);
+        alt_pool_.clear();
+        pl_tex_destroy(ctx_->gpu(), &synth_alt_.tex);
+    }
+    const std::string made = a + "\n" + b;
+    if (made == ai_made_)
+        return;
+    ai_made_ = made;
+    if (const FrameRecord *r = find(last_step_.a); r && frozen_ && source_ && source_->can_seek() && !reopen_) {
+        seek_to_ = r->pts;
+        seek_req_ = true;
+        reread_ = true;
+    }
 }
 
 void Engine::apply_settings_if_changed()
@@ -577,6 +624,7 @@ void Engine::apply_settings_if_changed()
              src_info_.width != settings_.display.width || src_info_.height != settings_.display.height))
             reopen_ = true;
     }
+    pipeline_->set_ai_context(ai_context(true));
     pipeline_->configure(settings_);
     sink_->set_color(pipeline_->output_color());
     configure_compare(held);
@@ -623,22 +671,50 @@ void Engine::apply_settings_if_changed()
 
 // ---- ingest lane ---------------------------------------------------------------
 
-WorkingFrame Engine::take_working()
+WorkingFrame Engine::take_working(std::vector<WorkingFrame> &pool)
 {
-    if (pool_.empty())
+    if (pool.empty())
         return {};
-    WorkingFrame w = pool_.back();
-    pool_.pop_back();
+    WorkingFrame w = pool.back();
+    pool.pop_back();
     return w;
 }
 
-void Engine::recycle(WorkingFrame &w)
+// The film frame in the working format, and in the comparison's when that
+// needs its own.
+void Engine::make_frame(const pl_frame &pf, FrameRecord &rec, bool *ok)
 {
-    if (w.tex && pool_.size() < 8)
-        pool_.push_back(w);
+    rec.working = take_working(pool_);
+    *ok = pipeline_->make_working(pf, rec.working);
+    if (*ok && alt_wanted_ && cmp_pipe_) {
+        rec.alt = take_working(alt_pool_);
+        if (!cmp_pipe_->make_working(pf, rec.alt))
+            recycle(rec.alt, alt_pool_);
+    }
+    // AI upscaling went on, off or gave up: the frames waiting take the new
+    // size, so no pair of frames ever mixes two.
+    for (auto &r : recs_)
+        if (*ok && r->working.scale != rec.working.scale && r->working.film_w() == rec.working.film_w() &&
+            r->working.film_h() == rec.working.film_h())
+            pipeline_->rescale_working(r->working, rec.working.scale);
+}
+
+void Engine::recycle(WorkingFrame &w, std::vector<WorkingFrame> &pool)
+{
+    if (w.tex && pool.size() < 8)
+        pool.push_back(w);
     else
         pl_tex_destroy(ctx_->gpu(), &w.tex);
     w = {};
+}
+
+void Engine::recycle(FrameRecord &r)
+{
+    recycle(r.working, pool_);
+    if (alt_wanted_)
+        recycle(r.alt, alt_pool_);
+    else
+        pl_tex_destroy(ctx_->gpu(), &r.alt.tex);
 }
 
 FrameRecord *Engine::find(int64_t idx)
@@ -715,15 +791,15 @@ bool Engine::ingest_one(bool block)
         }
     }
     auto t_mw = clk::now();
-    rec->working = take_working();
-    bool ok = pipeline_->make_working(pf, rec->working);
+    bool ok = false;
+    make_frame(pf, *rec, &ok);
     frame->unmap(ctx_->gpu(), &pf);
     frame.reset();
     if (pt_on_)
         pt_.make_working += ms_since(t_mw);
     if (!ok) {
         counters_.render_errors++;
-        recycle(rec->working);
+        recycle(*rec);
         return true;
     }
     if (is_capture_source(settings_.input.source)) {
@@ -925,7 +1001,7 @@ void Engine::analyse(FrameRecord &r)
         counters_.ingested++;
         avg(times_.ingest, rec->ingest_ms);
         avg(times_.analysis, t_analysis);
-        for (GpuStage g : {GpuStage::Upload, GpuStage::Measure})
+        for (GpuStage g : {GpuStage::Upload, GpuStage::Upscale, GpuStage::Measure})
             avg(times_.gpu[int(g)], ctx_->take_gpu_ns(g) / 1e6);
         last_stats_ = rec->stats;
         last_img_ = img;
@@ -1068,7 +1144,7 @@ void Engine::drop_before(int64_t idx)
     std::unique_lock<std::mutex> lk;
     while (!recs_.empty() && recs_.front()->index < idx) {
         auto &r = recs_.front();
-        recycle(r->working);
+        recycle(*r);
         r->gpu_flow.destroy(ctx_->gpu());
         if (r->flow) {
             if (!lk.owns_lock())
@@ -1332,10 +1408,14 @@ bool Engine::present_one()
         // set the clock going, which would run on under the still picture.
         double start = f->pts;
         if (frozen_) {
-            if (frozen_t_ > start && frozen_t_ <= newest_decided()->pts)
+            // Read again for AI upscaling (note_ai_change): the same moment, also
+            // between two frames when only the first is decided yet.
+            const bool same = reread_ && frozen_t_ - start < 1.0;
+            if (frozen_t_ > start && (same || frozen_t_ <= newest_decided()->pts))
                 start = frozen_t_;
             frozen_t_ = start;
         }
+        reread_ = false;
         clock_.reset(mode, start, now(), out_hz_, latency);
         if (paused_)
             clock_.pause(now());
@@ -1533,6 +1613,8 @@ bool Engine::present_one()
 
     const FrameRecord *nearest = (step.t < 0.5f || !B) ? A : B;
     const WorkingFrame *show = &nearest->working;
+    // The same moment from the comparison's own film frames, when it has them.
+    const WorkingFrame *show_alt = alt_wanted_ && nearest->alt.tex ? &nearest->alt : nullptr;
     ToneDecision tone = nearest->tone ? *nearest->tone : ToneDecision{};
     double t_synth = 0;
     float still_used = 0; // flow pixels, for the synthset capture
@@ -1545,10 +1627,13 @@ bool Engine::present_one()
         sp.use_flow = cp.mode == InterpMode::Flow;
         // Still areas keep the real frame (threshold in flow pixels).
         if (flow_used && A->working.width > 0)
-            sp.still = settings_.interp.still_px * float(A->gpu_flow.width) / float(A->working.width);
+            sp.still = settings_.interp.still_px * float(A->gpu_flow.width) / float(A->working.film_w());
         still_used = sp.still;
         if (synth_->run(A->working, B->working, flow_used ? &A->gpu_flow : nullptr, sp, synth_out_)) {
             show = &synth_out_;
+            if (show_alt && A->alt.tex && B->alt.tex &&
+                synth_->run(A->alt, B->alt, flow_used ? &A->gpu_flow : nullptr, sp, synth_alt_))
+                show_alt = &synth_alt_;
             if (A->tone && B->tone) {
                 tone.target_peak_nits = A->tone->target_peak_nits +
                                         (B->tone->target_peak_nits - A->tone->target_peak_nits) * step.t;
@@ -1572,8 +1657,8 @@ bool Engine::present_one()
     shown_ratio_ = shown.aspect(frame_aspect);
     if (!placed_ || !(shown == placed_area_) || placed_version_ != applied_version_) {
         PlacementInput pin;
-        pin.src_w = show->width;
-        pin.src_h = show->height;
+        pin.src_w = show->film_w(); // film pixels, also when AI upscaling made it larger
+        pin.src_h = show->film_h();
         pin.out_w = sink_->mode().width;
         pin.out_h = sink_->mode().height;
         pin.active = shown;
@@ -1683,12 +1768,12 @@ bool Engine::present_one()
         fit_target_color(target);
     take_cpu_work(); // count only what the render call does
     CompareView cmp;
-    if (settings_.compare.mode == "held" && cmp_pipe_) {
+    if ((settings_.compare.mode == "held" || settings_.compare.mode == "upscaler") && cmp_pipe_) {
         cmp.b = cmp_pipe_.get();
-        cmp.b_src = show;
+        cmp.b_src = show_alt ? show_alt : show;
     } else if (settings_.compare.mode == "original" && cmp_pipe_) {
         cmp.b = cmp_pipe_.get();
-        cmp.b_src = &nearest->working; // the film's own frame, never a made one
+        cmp.b_src = alt_wanted_ && nearest->alt.tex ? &nearest->alt : &nearest->working; // the film's own frame, never a made one
         cmp.unprocessed = true;
     } else if (settings_.compare.mode == "motion") {
         cmp.b = pipeline_.get();
@@ -1779,7 +1864,7 @@ void Engine::flush_frames()
     pl_gpu_finish(gpu);
     std::lock_guard<std::mutex> lk(flow_m_);
     while (!recs_.empty()) {
-        recycle(recs_.front()->working);
+        recycle(*recs_.front());
         recs_.front()->gpu_flow.destroy(gpu);
         retire_flow(recs_.front()->flow);
         recs_.pop_front();
@@ -2668,7 +2753,8 @@ json Engine::gpu_timings() const
     const double share = out_hz_ > 0 ? std::min(1.0, src_fps / out_hz_) : 1.0;
     const double per_refresh = times_.gpu[int(GpuStage::Synth)] + times_.gpu[int(GpuStage::Render)] +
                                times_.gpu[int(GpuStage::Warp)] +
-                               share * (times_.gpu[int(GpuStage::Upload)] + times_.gpu[int(GpuStage::Measure)]);
+                               share * (times_.gpu[int(GpuStage::Upload)] + times_.gpu[int(GpuStage::Upscale)] +
+                                        times_.gpu[int(GpuStage::Measure)]);
     j["per_refresh"] = per_refresh;
     j["budget"] = out_hz_ > 0 ? 1000.0 / out_hz_ : 0.0;
     return j;
@@ -2718,9 +2804,10 @@ json Engine::status_json()
                         {"render_parts", {{"lut", times_.render_lut}, {"shader", times_.render_shader},
                                           {"post", times_.render_post}}}}},
         {"bypass", {{"tonemap", bypass_.tonemap}, {"interp", bypass_.interp}, {"warp", bypass_.warp},
-                    {"lut", bypass_.lut}}},
+                    {"lut", bypass_.lut}, {"ai_limit", bypass_.ai_limit}}},
         {"frozen", frozen_.load()},
         {"game_mode", game_active_},
+        {"ai_upscaling", pipeline_ ? pipeline_->ai_status() : json::object()},
         {"calibration", [&] {
              Patch p = generator_.patch();
              json j = {{"generator", settings_.calibration.generator}, {"connected", generator_.connected()},
@@ -3134,6 +3221,7 @@ json Engine::handle(const json &req)
             bypass_.interp = req.value("interp", bypass_.interp);
             bypass_.warp = req.value("warp", bypass_.warp);
             bypass_.lut = req.value("lut", bypass_.lut);
+            bypass_.ai_limit = req.value("ai_limit", bypass_.ai_limit);
         }
         settings_version_++;
         return {{"ok", true}};

@@ -120,6 +120,11 @@ struct ScalingSettings {
     bool upscale = false;
     std::string upscaler = "ewa_lanczossharp"; // enlarging (e.g. 1080p film on a 4K output)
     std::string downscaler = "mitchell";       // shrinking (e.g. 4K film on a 1080p output)
+    // Enlarge the film with a neural network first (gpu/ai_upscaler): twice the
+    // size, once per film frame; `upscaler` does the rest. Only with `upscale`
+    // on, for films smaller than the output, not in game mode.
+    std::string ai_upscaler = "off";           // off | artcnn_c4f16 | artcnn_c4f32 | file
+    std::string ai_shader_path;                // for "file": an mpv user shader (.glsl) that hooks LUMA
     float antiringing = 0.6f;                  // 0..1: suppresses halos next to sharp edges
     bool deband = true;                        // smooths banding in gradients
 };
@@ -288,6 +293,8 @@ struct CompareSettings {
     // off | held: the settings held when compare was turned on (or "hold" was
     //            last pressed): curve, look, scaling and calibration LUT
     //     | motion: the nearest real film frame (no interpolation)
+    //     | upscaler: the same picture enlarged by ewa_lanczossharp instead of
+    //            the AI upscaler
     //     | original: the film with all of Kestrel's picture processing off
     std::string mode = "off";
     // whole: the whole picture twice, one in each half of the screen (smaller)
@@ -343,6 +350,9 @@ Settings compare_side_b(const Settings &applied, const Settings &held);
 // Side B of compare.mode original: no tone mapping, look, contrast recovery,
 // debanding or 3D LUT, and plain bicubic scaling.
 Settings compare_original(const Settings &applied);
+// Side B of compare.mode upscaler: the same settings without AI upscaling,
+// enlarged by ewa_lanczossharp.
+Settings compare_upscaler(const Settings &applied);
 
 // Merge a partial JSON object (e.g. from the web UI) into settings.
 Settings merge_settings(const Settings &base, const nlohmann::json &patch);
