@@ -135,7 +135,7 @@ float ramp_factor(const std::vector<float> &f, int radius)
     return best;
 }
 
-ShotLatch::Verdict ShotLatch::feed(bool cut, float inconsistent, float fail, bool *prev_cut)
+ShotLatch::Verdict ShotLatch::feed(bool cut, float inconsistent, float fail, bool *prev_cut, float match)
 {
     if (prev_cut)
         *prev_cut = false;
@@ -145,13 +145,16 @@ ShotLatch::Verdict ShotLatch::feed(bool cut, float inconsistent, float fail, boo
         return Smooth;
     const bool bad = !std::isfinite(inconsistent) || inconsistent > fail - on_margin;
     const bool clear = !bad && inconsistent < fail - off_margin;
+    // Frames of different things (std::isless: NaN is never low). Only ever
+    // turns a smooth pair into real frames; the latch's state is left alone.
+    const bool mismatch = std::isless(match, low_match);
     if (spike) {
         spike = false;
         if (clear) {
             // One bad pair, then fine at once: it was a cut.
             if (prev_cut)
                 *prev_cut = true;
-            return Smooth;
+            return mismatch ? Cut : Smooth;
         }
         film = true; // bad again, or borderline: motion this shot can't follow
         good = 0;
@@ -167,7 +170,9 @@ ShotLatch::Verdict ShotLatch::feed(bool cut, float inconsistent, float fail, boo
         if (good >= release_pairs)
             reset();
     }
-    return film ? Film : Smooth;
+    if (film)
+        return Film;
+    return mismatch ? Cut : Smooth;
 }
 
 float distrust_ramp(const std::vector<float> &f, int radius)

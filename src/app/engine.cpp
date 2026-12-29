@@ -1134,7 +1134,7 @@ float Engine::adaptive_strength(int64_t a, double fps)
             continue;
         }
         bool prev_cut = false;
-        film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail, &prev_cut);
+        film_pairs_[p] = shot_latch_.feed(is_cut(p), it->second.inconsistent, fail, &prev_cut, it->second.match);
         if (prev_cut)
             film_pairs_[p - 1] = ShotLatch::Cut;
         latch_next_++;

@@ -60,10 +60,20 @@ sets how readily it falls back.
   out): only that pair is shown as real frames, and the next shot stays
   smooth. Fading strength pair by pair instead gave the worst
   of both: frames held and skipped unevenly (stutter), and made frames that
-  were still broken. Ordinary motion stays below ~30 % with RIFE; the chase at
-  2:35–2:48 in The Fast and the Furious reaches 45–78 %, which is where RIFE's
+  were still broken. Ordinary motion stays below ~30 % with RIFE; a fast car
+  chase on a traced film reaches 45–78 %, which is where RIFE's
   made frames break up into smears and double edges. 50 catches those; 100
   turns it off.
+- **Frames that don't match are shown as they are.** In a smooth shot, a pair
+  whose two frames match below 0.3 once its motion is applied (the same
+  `match` as for `cut_match`) is shown as real frames, like a cut, with no
+  easing across it. Its motion can still check out: in a traced street scene,
+  two pairs after a cut matched 0.21 and 0.16 with 33–45 % of the
+  motion failing, and their made frames were broken. It never turns the shot to
+  film, however many come in a row, and in a shot already shown as film it
+  changes nothing. On the traced films, fast motion that interpolates well
+  stayed above 0.4 (a 38-pair pan at 1.5–2.9: 0.61–0.96). An unknown match
+  never counts. Off with `interp.flow_fail` at 100, like the shot latch.
 - **A jump in light is not a cut** (`interp.cut_match`, default 0.6). The tone
   tracker marks a scene change wherever the average brightness jumps, and
   interpolation used to stop at every one of them, so flashing light (strobes,

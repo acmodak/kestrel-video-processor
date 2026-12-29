@@ -2,6 +2,8 @@
 // Which source frames, and at what point between them, each output refresh shows.
 #pragma once
 
+#include <limits>
+
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -69,18 +71,28 @@ float ramp_factor(const std::vector<float> &f, int radius);
 // under it. A lone bad pair in a smooth shot, with the next pair clearly fine,
 // is a cut the brightness check missed (motion across a cut never checks out),
 // not motion that can't be followed: that pair is shown as real frames and the
-// next shot stays smooth. Feed every pair once, in order.
+// next shot stays smooth. A pair in a smooth shot whose two frames don't match
+// (motion_match below `low_match`, the frames are of different things: a cut
+// or flash both checks missed) is shown as real frames too, like a cut; it
+// never starts film, however many come in a row, and in a film shot it
+// changes nothing. Feed every pair once, in order.
 struct ShotLatch {
     enum Verdict : unsigned char { Smooth, Film, Cut };
     static constexpr float on_margin = 0.05f, off_margin = 0.15f;
     static constexpr int release_pairs = 48;
+    // From traced films: made frames of pairs below this were broken (0.16,
+    // 0.21 across a missed cut), while fast motion that interpolates well
+    // stayed above 0.4 (5th percentile of fast pairs 0.61).
+    static constexpr float low_match = 0.3f;
     bool film = false;
     bool spike = false; // the last pair was bad while smooth: a cut or the start of film?
     int good = 0;       // pairs in a row clearly below the limit while film
     // `cut`: this pair starts a new shot. `fail` >= 1: off. Returns this pair's
     // verdict (a bad pair is Film until the next pair tells); `prev_cut` is set
-    // when this pair shows the one before was a cut.
-    Verdict feed(bool cut, float inconsistent, float fail, bool *prev_cut = nullptr);
+    // when this pair shows the one before was a cut. `match`: the pair's
+    // motion_match; NaN (unknown) never counts as low.
+    Verdict feed(bool cut, float inconsistent, float fail, bool *prev_cut = nullptr,
+                 float match = std::numeric_limits<float>::quiet_NaN());
     void reset() { film = spike = false, good = 0; }
 };
 

@@ -387,6 +387,91 @@ TEST(shot_latch_takes_a_lone_bad_pair_for_a_cut)
     CHECK(l.film);
 }
 
+TEST(shot_latch_shows_mismatched_pairs_as_real_frames_without_film)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    bool prev_cut = false;
+    CHECK(l.feed(false, 0.20f, fail, &prev_cut, 0.95f) == V::Smooth);
+    // Street scene on a traced film: a brightness cut, then two pairs whose
+    // frames don't match (0.21, 0.16) though their motion checks out. Each is a
+    // cut: real frames, and neither starts film...
+    CHECK(l.feed(false, 0.44f, fail, &prev_cut, 0.21f) == V::Cut);
+    CHECK(!prev_cut);
+    CHECK(l.feed(false, 0.33f, fail, &prev_cut, 0.16f) == V::Cut);
+    CHECK(!l.film);
+    // ...so the shot after them stays smooth.
+    CHECK(l.feed(false, 0.32f, fail, &prev_cut, 0.60f) == V::Smooth);
+    for (int i = 0; i < 10; i++)
+        CHECK(l.feed(false, 0.30f, fail, &prev_cut, 0.80f) == V::Smooth);
+    CHECK(!l.film);
+    // Three in a row doesn't start film either.
+    for (int i = 0; i < 3; i++)
+        CHECK(l.feed(false, 0.10f, fail, &prev_cut, 0.05f) == V::Cut);
+    CHECK(l.feed(false, 0.10f, fail, &prev_cut, 0.90f) == V::Smooth);
+    CHECK(!l.film);
+    // A bad pair keeps today's rule whatever its match: film until the next tells.
+    CHECK(l.feed(false, 0.53f, fail, &prev_cut, 0.10f) == V::Film);
+    // A lone bad pair then a clear but mismatched one: the bad pair was a cut,
+    // and this one is shown as real frames too; the shot stays smooth.
+    CHECK(l.feed(false, 0.02f, fail, &prev_cut, 0.20f) == V::Cut);
+    CHECK(prev_cut);
+    CHECK(!l.film);
+    CHECK(l.feed(false, 0.02f, fail, &prev_cut, 0.95f) == V::Smooth);
+}
+
+TEST(shot_latch_low_match_changes_nothing_in_a_film_shot)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    CHECK(l.feed(false, 0.47f, fail, nullptr, 0.90f) == V::Film);
+    CHECK(l.feed(false, 0.40f, fail, nullptr, 0.90f) == V::Film);
+    CHECK(l.film);
+    // Film stays film, never Cut, and the release count isn't disturbed.
+    CHECK(l.feed(false, 0.20f, fail, nullptr, 0.10f) == V::Film);
+    for (int i = 0; i < ShotLatch::release_pairs - 2; i++)
+        CHECK(l.feed(false, 0.20f, fail, nullptr, i % 2 ? 0.10f : 0.90f) == V::Film);
+    CHECK(l.feed(false, 0.20f, fail, nullptr, 0.90f) == V::Smooth);
+    CHECK(!l.film);
+}
+
+TEST(shot_latch_unknown_match_never_counts_as_low)
+{
+    using V = ShotLatch::Verdict;
+    ShotLatch l;
+    const float fail = 0.50f;
+    CHECK(l.feed(false, 0.20f, fail, nullptr, std::nanf("")) == V::Smooth);
+    CHECK(l.feed(false, 0.20f, fail) == V::Smooth); // no match given
+    CHECK(l.feed(false, 0.20f, fail, nullptr, std::numeric_limits<float>::infinity()) == V::Smooth);
+    CHECK(!l.film);
+    // Off (100 %): nothing, low match included.
+    CHECK(l.feed(false, 0.20f, 1.0f, nullptr, 0.05f) == V::Smooth);
+}
+
+TEST(shot_latch_keeps_a_real_fast_pan_smooth)
+{
+    using V = ShotLatch::Verdict;
+    // Street scene on a traced film: 38 pairs in a row
+    // at 1.5-2.9 (speed), {inconsistent, match} as measured.
+    const float pan[][2] = {
+        {0.13f, 0.89f}, {0.14f, 0.88f}, {0.15f, 0.87f}, {0.16f, 0.88f}, {0.15f, 0.89f}, {0.22f, 0.90f},
+        {0.21f, 0.89f}, {0.19f, 0.87f}, {0.22f, 0.85f}, {0.24f, 0.81f}, {0.26f, 0.77f}, {0.25f, 0.78f},
+        {0.21f, 0.78f}, {0.23f, 0.82f}, {0.26f, 0.85f}, {0.21f, 0.86f}, {0.18f, 0.92f}, {0.18f, 0.93f},
+        {0.22f, 0.96f}, {0.20f, 0.96f}, {0.27f, 0.95f}, {0.26f, 0.94f}, {0.28f, 0.93f}, {0.31f, 0.89f},
+        {0.29f, 0.86f}, {0.29f, 0.80f}, {0.29f, 0.76f}, {0.31f, 0.74f}, {0.31f, 0.74f}, {0.31f, 0.75f},
+        {0.38f, 0.76f}, {0.30f, 0.75f}, {0.32f, 0.82f}, {0.34f, 0.78f}, {0.40f, 0.73f}, {0.35f, 0.61f},
+        {0.25f, 0.64f}, {0.34f, 0.61f},
+        // and the lowest-matching fast pairs seen (speed 1.8 and 1.5)
+        {0.44f, 0.53f}, {0.37f, 0.58f},
+    };
+    ShotLatch l;
+    for (const auto &p : pan)
+        CHECK(l.feed(false, p[0], 0.50f, nullptr, p[1]) == V::Smooth);
+    CHECK(!l.film);
+}
+
 TEST(distrust_ramp_spreads_to_neighbours)
 {
     // All good: full strength.
