@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How busy the box is, next to Kestrel's own deadlines. Three things must fit:
+// How busy the box is, next to Kestrel's own deadlines. These must fit:
 // the GPU's work per refresh (one refresh), motion estimation per film frame
 // (one film frame, outside the GPU timer: ncnn/TensorRT run their own work),
 // and the present thread's render step on the CPU (one refresh).
@@ -34,6 +34,10 @@ export function deadlines(status: Record<string, any> | null): Deadline[] {
   if (typeof t.flow === "number" && t.flow > 0 && fps > 0 && status?.interp?.enabled !== false)
     out.push({ name: "Motion per film frame", used: t.flow, budget: 1000 / fps,
                help: "Motion estimation (RIFE or the CPU) for one pair of film frames, against one film frame" });
+  const ai = status?.ai_upscaling;
+  if (ai?.state === "active" && ai.gpu_ms > 0 && ai.limit_ms > 0)
+    out.push({ name: "AI upscaling per film frame", used: ai.gpu_ms, budget: ai.limit_ms,
+               help: "The AI upscaler's GPU time for one film frame, against the most it may take before it is switched off" });
   if (typeof t.render === "number" && hz > 0)
     out.push({ name: "Render step (CPU)", used: t.render, budget: 1000 / hz,
                help: "The present thread's time to render one picture, against one refresh" });

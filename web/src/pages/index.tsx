@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every settings page, grouped as the rail shows them.
 import type { ReactNode } from "react";
+import { AiUpscaling } from "./AiUpscaling";
 import { AspectLock } from "./AspectLock";
 import { Calibration } from "./Calibration";
 import { Compare } from "./Compare";
@@ -56,8 +57,11 @@ export const PAGES: Page[] = [
     <GroupsPage groups={[
       ["Display", ["display.output", "display.peak_nits", "display.black_nits", "display.gamma", "display.primaries"]],
       ["Mode", ["display.width", "display.height", "display.refresh_hz", "output.queue_frames"]],
-      ["Scaling", ["scaling.upscale", "scaling.upscaler", "scaling.downscaler", "scaling.antiringing", "scaling.deband"]],
-    ]} />) },
+      ["Scaling", ["scaling.upscale", "scaling.upscaler", "scaling.ai_upscaler", "scaling.ai_shader_path", "scaling.downscaler", "scaling.antiringing", "scaling.deband"]],
+    ]}>
+      <AiUpscaling />
+      <Compare />
+    </GroupsPage>) },
   { id: "geometry", title: "Geometry", section: "Screen and room", render: () => <Geometry /> },
   { id: "projector", title: "Projector", section: "Screen and room", render: () => <Projector /> },
   { id: "room", title: "Room", section: "Screen and room", render: () => <Room /> },

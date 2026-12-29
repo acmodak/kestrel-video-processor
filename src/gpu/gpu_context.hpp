@@ -15,7 +15,7 @@ namespace kestrel {
 // What the GPU spends its time on, per stage. Results arrive a frame or two
 // after the work (GPU timers are read back later), so the numbers are only
 // meaningful as averages over many frames.
-enum class GpuStage { Upload, Measure, Synth, Render, Warp, Count };
+enum class GpuStage { Upload, Upscale, Measure, Synth, Render, Warp, Count };
 const char *gpu_stage_name(GpuStage s);
 
 class GpuContext {
@@ -59,6 +59,8 @@ public:
     // Main thread only.
     void time_render(pl_render_params &params, GpuStage s);
     pl_timer timer(GpuStage s, int slot = 0);
+    // Time measured by the caller (gpu/ai_upscaler).
+    void add_gpu_ns(GpuStage s, uint64_t ns) { stage_ns_[int(s)] += ns; }
     // GPU nanoseconds recorded for the stage since the last call (0 when the
     // GPU has no timers).
     uint64_t take_gpu_ns(GpuStage s);
@@ -122,7 +124,12 @@ inline bool dispatch_run(pl_dispatch dp, pl_shader *sh, pl_tex target, pl_timer 
 // A frame in the pipeline's working format: RGBA16F, BT.2020 primaries, PQ.
 struct WorkingFrame {
     pl_tex tex = nullptr;
-    int width = 0, height = 0;
+    int width = 0, height = 0; // of the texture
+    // Texture pixels per film pixel: 2 after AI upscaling. Placement, motion
+    // thresholds and subtitles count in film pixels.
+    int scale = 1;
+    int film_w() const { return width / scale; }
+    int film_h() const { return height / scale; }
 };
 
 // Wrap a working texture as a libplacebo frame (BT.2020 / PQ, full range RGB).

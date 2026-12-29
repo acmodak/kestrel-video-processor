@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Names and one-line help for every setting the pages show.
 export const LABELS: Record<string, [string, string?]> = {
-  "compare.mode": ["Compare", "Right half: original = the film with all processing off; held = earlier settings; motion = the real frame"],
+  "compare.mode": ["Compare", "Right half: original = the film with all processing off; held = earlier settings; motion = the real frame; upscaler = without AI upscaling"],
   "compare.layout": ["Layout", "Whole: the full picture in each half, smaller; split: one full-size picture, cut at the line"],
   "compare.split": ["Line position", "Split layout: where the line sits across the picture"],
   "compare.line": ["Show the line", "A thin grey line between the two"],
@@ -78,7 +78,9 @@ export const LABELS: Record<string, [string, string?]> = {
   "display.width": ["Width", "Largest output size; with Upscale off, smaller sources switch the display to their own size"], "display.height": ["Height"],
   "display.refresh_hz": ["Refresh", "Forces this rate; From the source follows each film (with Motion: the Output rate)"],
   "output.queue_frames": ["Frames rendered ahead", "More absorbs slow frames; each adds one refresh of delay"],
-  "scaling.upscale": ["Upscale to display size", "On: every source is enlarged here to Width x Height (with the Upscaler). Off: the display is switched to the source's own resolution and scales it itself"], "scaling.upscaler": ["Upscaler"], "scaling.downscaler": ["Downscaler"],
+  "scaling.upscale": ["Upscale to display size", "On: every source is enlarged here to Width x Height (with the Upscaler). Off: the display is switched to the source's own resolution and scales it itself"], "scaling.upscaler": ["Upscaler"],
+  "scaling.ai_upscaler": ["AI upscaling", "A neural network enlarges the film to twice its size, the Upscaler does the rest. Needs Upscale to display size, and a film smaller than the display. c4f32 is the better and slower one; file: your own shader. Made for animation: judge live-action films by eye"],
+  "scaling.ai_shader_path": ["AI shader file", "For AI upscaling = file: an mpv user shader (.glsl) on the box that hooks LUMA"], "scaling.downscaler": ["Downscaler"],
   "scaling.antiringing": ["Anti-ringing"], "scaling.deband": ["Deband"],
   "calibration.enabled": ["Use 3D LUT", "Correct the output with the calibration LUT below"],
   "calibration.lut3d_path": ["LUT for SDR", "Also used for HDR10 when that has none"],

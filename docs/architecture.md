@@ -191,6 +191,19 @@ motion estimation and synthesis all happen in this perceptual space; tone
 mapping to the display happens last, so each synthesised frame gets the curve
 of its moment.
 
+**AI upscaling** (`scaling.ai_upscaler`, `src/gpu/ai_upscaler.cpp`) happens in
+this conversion, because the network works on the film's own luma plane and must
+run once per film frame, not on every refresh. The working picture is then
+twice the size (`WorkingFrame::scale` = 2), and motion and synthesis use it like
+a larger film. Placement, subtitles and motion thresholds keep counting in film
+pixels; only `Pipeline::draw` turns them into texture pixels. When it goes on,
+off or gives up during a film, the frames already waiting are resized, so no
+pair of frames mixes two sizes. It has a libplacebo renderer of its own: off, the
+picture path is untouched, and an error in a shader stays there. The rules (when
+it is used, when it is too slow) are in `src/core/ai_upscale.cpp`. A comparison
+whose right half needs another upscaler keeps each film frame in both versions
+(`FrameRecord::alt`) while it is on.
+
 ## Tone mapping
 
 `PeakTracker` (`src/analysis/peak_tracker.cpp`) sees `lookahead` frames ahead:
@@ -361,7 +374,7 @@ One JSON object per line on `/run/kestrel/kestreld.sock`:
 | `get_settings` / `schema` | | settings / ranges and choices |
 | `set_settings` | `patch` (partial settings) | applied at the next frame |
 | `save` | | write the config file |
-| `bypass` | `tonemap`, `interp`, `warp`, `lut` (bools) | |
+| `bypass` | `tonemap`, `interp`, `warp`, `lut`, `ai_limit` (bools) | |
 | `trace` | `path` (empty stops) | one JSON line per output frame |
 | `tap` | `stage`: working, flow, synth, final; `path` | PFM file |
 | `freeze` / `step` | `on` / `n` | hold and step the picture |

@@ -70,6 +70,7 @@ Menu::Menu()
             {"Highlight desat", K::Number, "look.highlight_desat", 0.05, {}, "", 2},
             {"Display peak", K::Number, "display.peak_nits", 5, {}, " nits", 0},
             {"3D LUT", K::Bool, "calibration.enabled"},
+            {"AI upscaling", K::Choice, "scaling.ai_upscaler"},
             {"Compare", K::Choice, "compare.mode"},
             {"Compare layout", K::Choice, "compare.layout"},
             {"Compare line", K::Number, "compare.split", 0.05, {}, "", 2},
@@ -257,6 +258,12 @@ std::vector<MenuLine> Menu::info_lines(const json &st) const
     if (const json *o = json_at(st, "output")) {
         snprintf(b, sizeof b, "%dx%d  %.3f Hz", o->value("width", 0), o->value("height", 0), o->value("refresh", 0.0));
         add("Output", b);
+    }
+    if (const json *a = json_at(st, "ai_upscaling"); a && a->value("setting", std::string("off")) != "off") {
+        const std::string state = a->value("state", std::string()), why = a->value("reason", std::string());
+        snprintf(b, sizeof b, ", %.1f ms", a->value("gpu_ms", 0.0));
+        add("AI upscaling", state == "active" ? a->value("model", std::string()) + b
+                                              : (state == "idle" ? "not used" : "off") + (why.empty() ? "" : ": " + why));
     }
     if (const json *t = json_at(st, "tone")) {
         snprintf(b, sizeof b, "%.0f nits, fitted to %.0f", t->value("frame_peak_nits", 0.0),

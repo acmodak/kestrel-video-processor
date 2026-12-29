@@ -65,6 +65,7 @@ licence. Contributions: see `CONTRIBUTING.md`.
 |---|---|
 | Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 78 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
+| AI upscaling for films below the display's resolution (ArtCNN, once per film frame) | done; runs on a software Vulkan driver, speed not yet measured on a real GPU |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
 | Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |

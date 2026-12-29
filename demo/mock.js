@@ -41,7 +41,7 @@
   let settings, saved, base = null, profiles = {}, backups = [], room, pausedAt = null, t0 = performance.now();
   let remoteDebug = "read";
   let counters = { ingested: 0, presented: 0, synthesized: 0, flow_late: 0, flow_failed: 0, cuts_ignored: 0, dropped: 0, scene_cuts: 0, render_errors: 0 };
-  const bypass = { tonemap: false, interp: false, warp: false, lut: false };
+  const bypass = { tonemap: false, interp: false, warp: false, lut: false, ai_limit: false };
 
   function boot() {
     settings = clone(data.defaults);
@@ -339,6 +339,9 @@
     st.frozen = pausedAt != null;
     st.histogram = histogram(fr);
     st.timings_ms = { ingest: 1.9, analysis: 0.8, flow: 0, synth: 0, wait: 14.2, render: 2.6, present: 0.4, frame: 19.9 };
+    st.ai_upscaling = settings.scaling.ai_upscaler === "off"
+      ? { setting: "off", model: "", state: "off", reason: "", gpu_ms: 0, limit_ms: 16.7 }
+      : { setting: settings.scaling.ai_upscaler, model: "", state: "idle", reason: "not in the demo", gpu_ms: 0, limit_ms: 16.7 };
     st.menu_open = false;
     st.projector = { memory: 0, picture_mode: "", error: "" };
     st.calibration = { generator: "off", connected: false, patches: 0, error: "" };

@@ -106,6 +106,8 @@
     "queue_frames": 3
   },
   "scaling": {
+    "ai_shader_path": "",
+    "ai_upscaler": "off",
     "antiringing": 0.6,
     "deband": true,
     "downscaler": "mitchell",

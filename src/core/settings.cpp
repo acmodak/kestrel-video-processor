@@ -30,7 +30,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, scr
                                                 mask_right, detect_threshold, detect_hold_frames,
                                                 dark_frame_nits, keep_subtitles, lock, lock_ratio, lock_keep)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscale, upscaler, downscaler, antiringing,
-                                                deband)
+                                                deband, ai_upscaler, ai_shader_path)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
                                                 model_path, ncnn_model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut, still_px, flow_fail, cut_match, adapt_seconds,
@@ -361,6 +361,8 @@ const std::vector<Choice> &choices()
          [](Settings &s) { return &s.scaling.upscaler; }},
         {"scaling.downscaler", {"mitchell", "hermite", "lanczos", "ewa_lanczos", "bicubic", "bilinear"},
          [](Settings &s) { return &s.scaling.downscaler; }},
+        {"scaling.ai_upscaler", {"off", "artcnn_c4f16", "artcnn_c4f32", "file"},
+         [](Settings &s) { return &s.scaling.ai_upscaler; }},
         {"interp.mode", {"repeat", "blend", "flow"}, [](Settings &s) { return &s.interp.mode; }},
         {"interp.flow_backend", {"auto", "cpu", "tensorrt", "ncnn", "nvof"}, [](Settings &s) { return &s.interp.flow_backend; }},
         {"input.source", {"testpattern", "file", "decklink", "v4l2", "kodi", "idle", "patterns", "testcapture"}, [](Settings &s) { return &s.input.source; }},
@@ -380,7 +382,7 @@ const std::vector<Choice> &choices()
         {"input.home", {"auto", "idle", "kodi"}, [](Settings &s) { return &s.input.home; }},
         {"input.kodi_host", {"kestrel", "sway"}, [](Settings &s) { return &s.input.kodi_host; }},
         {"input.remote", {"auto", "on", "off"}, [](Settings &s) { return &s.input.remote; }},
-        {"compare.mode", {"off", "original", "held", "motion"}, [](Settings &s) { return &s.compare.mode; }},
+        {"compare.mode", {"off", "original", "held", "motion", "upscaler"}, [](Settings &s) { return &s.compare.mode; }},
         {"compare.layout", {"whole", "split"}, [](Settings &s) { return &s.compare.layout; }},
     };
     return c;
@@ -402,6 +404,7 @@ const std::vector<std::string> &per_input_paths()
         "aspect.nls_crop", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits",
         "aspect.keep_subtitles",
         "scaling.upscale", "scaling.upscaler", "scaling.downscaler", "scaling.antiringing", "scaling.deband",
+        "scaling.ai_upscaler", "scaling.ai_shader_path",
         // Not the estimator and its model files: those go with the GPU.
         "interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.confidence",
         "interp.scene_cut", "interp.still_px", "interp.flow_fail", "interp.cut_match", "interp.adapt_seconds",
@@ -804,7 +807,16 @@ Settings compare_original(const Settings &applied)
     b.scaling.upscaler = b.scaling.downscaler = "bicubic"; // it still has to fit the screen
     b.scaling.antiringing = 0.0f;
     b.scaling.deband = false;
+    b.scaling.ai_upscaler = "off";
     b.calibration.enabled = false;
+    return b;
+}
+
+Settings compare_upscaler(const Settings &applied)
+{
+    Settings b = applied;
+    b.scaling.ai_upscaler = "off";
+    b.scaling.upscaler = "ewa_lanczossharp";
     return b;
 }
 
@@ -847,7 +859,7 @@ json settings_schema()
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "interp.model_path", "interp.ncnn_model_path", "calibration.lut3d_path",
+    for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "interp.model_path", "interp.ncnn_model_path", "scaling.ai_shader_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
                           "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})
