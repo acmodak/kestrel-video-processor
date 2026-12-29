@@ -78,6 +78,9 @@ public:
     // Refreshes the display probably showed twice: the reference got a whole
     // refresh ahead of the frames, i.e. the display queue had run dry.
     int64_t late() const { return late_; }
+    // How far the frames were behind the reference at the last next(), in
+    // refreshes (> 0: behind). For diagnostics (the trace).
+    double last_error() const { return last_err_; }
 
     static constexpr double kGain = 0.05;       // share of the difference corrected per refresh
     static constexpr double kLateAt = 0.75;     // refreshes behind that count as one late refresh
@@ -88,6 +91,7 @@ private:
     bool behind_ = false;
     double t_ = 0;
     int64_t late_ = 0;
+    double last_err_ = 0;
 };
 
 } // namespace kestrel

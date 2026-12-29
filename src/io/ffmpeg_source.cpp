@@ -33,6 +33,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <cstring>
 #include <condition_variable>
 #include <deque>
@@ -346,6 +347,16 @@ public:
     }
     void set_hwdec(const std::string &h) { hwdec_ = h; }
 
+    void set_diagnostics(bool on) override
+    {
+        diag_ = on;
+        if (!on) {
+            std::lock_guard<std::mutex> lk(sizes_m_);
+            pkt_sizes_.clear();
+        }
+    }
+    int queued_frames() override { return int(vfq_.size()); }
+
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
     {
         for (;;) {
@@ -372,6 +383,13 @@ public:
             out->index = frame_count_++;
             out->hdr = f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
                        av_frame_get_side_data(f, AV_FRAME_DATA_DOVI_METADATA) != nullptr;
+            if (diag_.load(std::memory_order_relaxed) && f->pts != AV_NOPTS_VALUE) {
+                std::lock_guard<std::mutex> lk(sizes_m_);
+                if (auto it = pkt_sizes_.find(f->pts); it != pkt_sizes_.end()) {
+                    out->packet_bytes = it->second;
+                    pkt_sizes_.erase(it);
+                }
+            }
             position_ = pts;
             return out;
         }
@@ -882,6 +900,12 @@ private:
                 av_packet_free(&p); // from before the seek
                 continue;
             }
+            if (p && diag_.load(std::memory_order_relaxed) && p->pts != AV_NOPTS_VALUE) {
+                std::lock_guard<std::mutex> lk(sizes_m_);
+                pkt_sizes_[p->pts] = p->size;
+                while (pkt_sizes_.size() > 256)
+                    pkt_sizes_.erase(pkt_sizes_.begin());
+            }
             avcodec_send_packet(vctx_, p); // nullptr flushes at the end
             av_packet_free(&p);
             while (!abort_) {
@@ -1033,6 +1057,10 @@ private:
     std::atomic<int64_t> vgen_done_{-1};
     std::atomic<int64_t> eof_gen_{-1};
     std::atomic<double> skip_until_{-1e9};
+    // Diagnostics (set_diagnostics): packet size by pts, recorded only while on.
+    std::atomic<bool> diag_{false};
+    std::mutex sizes_m_;
+    std::map<int64_t, int> pkt_sizes_;
     std::atomic<double> position_{0};
     // tracks and subtitles
     SubtitleSettings subset_;

@@ -440,7 +440,7 @@ void Engine::apply_settings_if_changed()
     bool interp_wanted = false;
     Settings held;
     {
-        std::lock_guard<std::mutex> lk(settings_m_);
+        auto lk = lock_timed(settings_m_, &PresentTimings::wait_settings);
         held = held_valid_ ? held_ : pending_;
         if (pending_.log_level != settings_.log_level) {
             set_log_level(parse_log_level(pending_.log_level));
@@ -610,7 +610,7 @@ void Engine::apply_settings_if_changed()
     bars_.set_params(bp);
 
     {
-        std::lock_guard<std::mutex> lk(flow_m_);
+        auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
         const std::string backend = settings_.interp.flow_backend + "|" + settings_.interp.model_path + "|" +
                                     settings_.interp.ncnn_model_path;
         if (flow_backend_ != backend) {
@@ -649,6 +649,19 @@ FrameRecord *Engine::find(int64_t idx)
     return nullptr;
 }
 
+std::unique_lock<std::mutex> Engine::lock_timed(std::mutex &m, double PresentTimings::*into)
+{
+    if (!pt_on_)
+        return std::unique_lock<std::mutex>(m);
+    std::unique_lock<std::mutex> lk(m, std::try_to_lock);
+    if (!lk.owns_lock()) {
+        auto t0 = clk::now();
+        lk.lock();
+        pt_.*into += ms_since(t0);
+    }
+    return lk;
+}
+
 bool Engine::ingest_one(bool block)
 {
     if (eof_)
@@ -656,6 +669,13 @@ bool Engine::ingest_one(bool block)
     auto t0 = clk::now();
     bool eof = false;
     auto frame = source_->read(block ? 100 : 0, &eof);
+    if (pt_on_) {
+        pt_.read += ms_since(t0);
+        if (frame) {
+            pt_.queued = source_->queued_frames();
+            pt_.bytes = frame->packet_bytes < 0 || pt_.bytes < 0 ? -1 : pt_.bytes + frame->packet_bytes;
+        }
+    }
     if (!frame) {
         if (eof) {
             eof_ = true;
@@ -672,7 +692,11 @@ bool Engine::ingest_one(bool block)
     rec->pts = frame->pts;
     rec->hdr = frame->hdr;
     pl_frame pf{};
-    if (!frame->map(ctx_->gpu(), &pf)) {
+    auto t_map = clk::now();
+    const bool mapped = frame->map(ctx_->gpu(), &pf);
+    if (pt_on_)
+        pt_.map += ms_since(t_map);
+    if (!mapped) {
         KLOGW("engine", "cannot map frame %lld", (long long)rec->index);
         counters_.dropped++;
         return true;
@@ -683,17 +707,20 @@ bool Engine::ingest_one(bool block)
         const pl_hdr_metadata &h = pf.color.hdr;
         if (h.max_luma != src_meta_.max_luma || h.max_cll != src_meta_.max_cll || h.max_fall != src_meta_.max_fall) {
             {
-                std::lock_guard<std::mutex> lk(status_m_);
+                auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
                 src_meta_ = h;
             }
             KLOGI("engine", "HDR metadata: mastering %.0f nits, MaxCLL %.0f, MaxFALL %.0f (for information: "
                             "tone mapping measures each frame)", h.max_luma, h.max_cll, h.max_fall);
         }
     }
+    auto t_mw = clk::now();
     rec->working = take_working();
     bool ok = pipeline_->make_working(pf, rec->working);
     frame->unmap(ctx_->gpu(), &pf);
     frame.reset();
+    if (pt_on_)
+        pt_.make_working += ms_since(t_mw);
     if (!ok) {
         counters_.render_errors++;
         recycle(rec->working);
@@ -713,7 +740,7 @@ bool Engine::ingest_one(bool block)
             const bool rate_changed = std::fabs(si.fps - src_info_.fps) > 0.001;
             const bool size_changed = si.width != src_info_.width || si.height != src_info_.height;
             {
-                std::lock_guard<std::mutex> lk(status_m_);
+                auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
                 src_info_ = si;
                 src_info_.hdr = rec->hdr;
             }
@@ -729,6 +756,7 @@ bool Engine::ingest_one(bool block)
 
     // Small copies for measurement, motion and the web UI's picture. They come
     // back from the GPU while the loop goes on; analyse_pending() uses them.
+    auto t_st = clk::now();
     const int aw = 384, ah = std::max(2, int(std::lround(384.0 * rec->working.height / rec->working.width)));
     analyzer_->start(Analyzer::Kind::Measure, rec->working, aw, ah, rec->rb_measure);
     if (settings_.interp.enabled && settings_.interp.mode == "flow") {
@@ -746,6 +774,11 @@ bool Engine::ingest_one(bool block)
         }
     }
     rec->ingest_ms = ms_since(t0);
+    if (pt_on_) {
+        pt_.starts += ms_since(t_st);
+        pt_.ingest += rec->ingest_ms;
+        pt_.ingested++;
+    }
     recs_.push_back(std::move(rec));
     analyse_pending(false);
     return true;
@@ -778,13 +811,20 @@ void Engine::analyse(FrameRecord &r)
     AnalysisImage img;
     std::vector<float> px;
     const int mw = rec->rb_measure.width(), mh = rec->rb_measure.height(); // take() clears them
-    if (analyzer_->take(rec->rb_measure, px)) {
+    auto t_tk = clk::now();
+    const bool measured = analyzer_->take(rec->rb_measure, px);
+    if (pt_on_)
+        pt_.take += ms_since(t_tk);
+    auto t_ms = clk::now();
+    if (measured) {
         img.width = mw;
         img.height = mh;
         img.rgba = std::move(px);
         rec->stats = measure_frame(img);
         rec->stats.index = uint64_t(rec->index);
     }
+    if (pt_on_)
+        pt_.measure += ms_since(t_ms);
     rec->area = settings_.aspect.auto_detect ? bars_.update(rec->stats) : ActiveArea{};
     // Measure the picture only: black bars (and subtitles in them) would dilute
     // the average and let fewer bright pixels set the peak.
@@ -794,7 +834,10 @@ void Engine::analyse(FrameRecord &r)
         mo.bar_bottom = rec->area.bottom;
         mo.bar_left = rec->area.left;
         mo.bar_right = rec->area.right;
+        auto t_mp = clk::now();
         measure_picture(img, mo, rec->stats);
+        if (pt_on_)
+            pt_.measure += ms_since(t_mp);
     }
     if (tracker_.params().memory_frames != tracker_memory_frames() ||
         tracker_.params().target_speed_stops != tracker_target_speed()) { // the source's rate changed
@@ -818,7 +861,7 @@ void Engine::analyse(FrameRecord &r)
         static thread_local std::vector<float> fpx;
         std::shared_ptr<FlowImage> fi;
         {
-            std::lock_guard<std::mutex> lk(flow_m_);
+            auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
             if (!flow_img_spare_.empty()) {
                 fi = std::move(flow_img_spare_.back());
                 flow_img_spare_.pop_back();
@@ -826,15 +869,22 @@ void Engine::analyse(FrameRecord &r)
         }
         if (!fi)
             fi = std::make_shared<FlowImage>();
-        if (analyzer_->take(rec->rb_flow, fpx)) {
+        auto t_tf = clk::now();
+        const bool took = analyzer_->take(rec->rb_flow, fpx);
+        if (pt_on_)
+            pt_.take += ms_since(t_tf);
+        if (took) {
+            auto t_fr = clk::now();
             Analyzer::flow_from_rgba(fpx, fw, fh, *fi);
+            if (pt_on_)
+                pt_.flow_rgba += ms_since(t_fr);
             rec->flow_img = fi;
             FrameRecord *prev = nullptr;
             for (auto &q : recs_)
                 if (q->index + 1 == rec->index)
                     prev = q.get();
             if (prev && prev->flow_img && !prev->flow_requested) {
-                std::lock_guard<std::mutex> lk(flow_m_);
+                auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
                 if (prev->flow_img->width == fi->width && prev->flow_img->height == fi->height) {
                     flow_jobs_.push_back({prev->index, prev->flow_img, fi});
                     flow_pending_++;
@@ -858,13 +908,20 @@ void Engine::analyse(FrameRecord &r)
     if (rec->rb_preview.pending()) {
         preview.width = rec->rb_preview.width();
         preview.height = rec->rb_preview.height();
+        auto t_tp = clk::now();
         if (!analyzer_->take(rec->rb_preview, preview.rgba)) // after reading the size: take() clears it
             preview = {};
+        if (pt_on_)
+            pt_.take += ms_since(t_tp);
     }
     double t_analysis = ms_since(t1);
+    if (pt_on_) {
+        pt_.analyse += t_analysis;
+        pt_.analysed++;
+    }
 
     {
-        std::lock_guard<std::mutex> lk(status_m_);
+        auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
         counters_.ingested++;
         avg(times_.ingest, rec->ingest_ms);
         avg(times_.analysis, t_analysis);
@@ -1008,20 +1065,20 @@ void Engine::retire_flow(std::shared_ptr<FlowField> &f)
 
 void Engine::drop_before(int64_t idx)
 {
-    std::unique_lock<std::mutex> lk(flow_m_, std::defer_lock);
+    std::unique_lock<std::mutex> lk;
     while (!recs_.empty() && recs_.front()->index < idx) {
         auto &r = recs_.front();
         recycle(r->working);
         r->gpu_flow.destroy(ctx_->gpu());
         if (r->flow) {
             if (!lk.owns_lock())
-                lk.lock();
+                lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
             retire_flow(r->flow);
         }
         recs_.pop_front();
     }
     if (!lk.owns_lock())
-        lk.lock();
+        lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
     for (auto it = flow_done_.begin(); it != flow_done_.end();) {
         if (it->first < idx) {
             retire_flow(it->second);
@@ -1065,7 +1122,7 @@ double Engine::upload_ahead(int64_t from, bool wanted)
         if (!r)
             continue;
         if (!r->flow) {
-            std::lock_guard<std::mutex> lk(flow_m_);
+            auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
             auto it = flow_done_.find(i);
             if (it == flow_done_.end())
                 break; // in order: later pairs aren't ready either
@@ -1100,7 +1157,7 @@ float Engine::adaptive_strength(int64_t a, double fps)
     const float fail = settings_.interp.flow_fail / 100.0f;
     const bool adapt = settings_.interp.adapt_seconds > 0;
     std::vector<float> f(2 * R + 1, -1.0f), tr(2 * T + 1, -1.0f);
-    std::lock_guard<std::mutex> lk(flow_m_);
+    auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
     // Frame i starts a new shot (pair i - 1 ends on it).
     auto is_cut = [&](int64_t i) {
         const FrameRecord *r = find(i);
@@ -1169,12 +1226,30 @@ float Engine::adaptive_strength(int64_t a, double fps)
 bool Engine::present_one()
 {
     auto t_frame = clk::now();
+    // Diagnostics: per-stage timings while a trace is open, nothing otherwise.
+    pt_on_ = trace_on_.load(std::memory_order_relaxed);
+    if (pt_on_) {
+        pt_ = {};
+        if (pt_end_ != clk::time_point{})
+            pt_.between = std::chrono::duration<double, std::milli>(t_frame - pt_end_).count();
+        if (diag_src_ != source_.get() && source_) {
+            source_->set_diagnostics(true);
+            diag_src_ = source_.get();
+        }
+    } else {
+        pt_end_ = {};
+        if (diag_src_) {
+            if (diag_src_ == source_.get())
+                source_->set_diagnostics(false);
+            diag_src_ = nullptr;
+        }
+    }
     // Debug logging left on goes back to info after log_debug_hours.
     if (debug_since_ != clk::time_point{} && settings_.log_debug_hours > 0 &&
         t_frame - debug_since_ > std::chrono::duration<double>(settings_.log_debug_hours * 3600.0)) {
         debug_since_ = {};
         KLOGI("engine", "debug logging on for %g h: back to info (log_debug_hours)", settings_.log_debug_hours);
-        std::lock_guard<std::mutex> lk(settings_m_);
+        auto lk = lock_timed(settings_m_, &PresentTimings::wait_settings);
         set_shared_locked([](Settings &s) { s.log_level = "info"; });
     }
     apply_settings_if_changed();
@@ -1231,7 +1306,12 @@ bool Engine::present_one()
     if (realtime && clock_.mode() != ClockMode::Virtual && !clock_.paused() && !frozen_ && out_hz_ > 0) {
         if (clock_.mode() == ClockMode::Audio && queue_depth_ > 1)
             t += (queue_depth_ - 1) / out_hz_;
+        const int64_t late_before = refresh_.late();
         t = refresh_.next(t, 1.0 / out_hz_);
+        if (pt_on_) {
+            pt_.late = refresh_.late() != late_before;
+            pt_.behind = refresh_.last_error();
+        }
     } else {
         refresh_.reset();
     }
@@ -1353,7 +1433,7 @@ bool Engine::present_one()
     double t_upload_now = 0; // motion uploaded on the spot because it wasn't ahead
     if (synth && cp.mode == InterpMode::Flow) {
         if (!A->flow) {
-            std::unique_lock<std::mutex> lk(flow_m_);
+            auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
             auto ready = [&] { return flow_done_.count(A->index) > 0; };
             if (!realtime)
                 flow_cv_.wait_for(lk, std::chrono::seconds(30), [&] { return ready() || stop_.load(); });
@@ -1377,7 +1457,7 @@ bool Engine::present_one()
     // Motion that could not be followed (a whip pan, a flash): like a cut.
     std::optional<PairMotion> motion;
     if (flow_used) {
-        std::lock_guard<std::mutex> lk(flow_m_);
+        auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
         if (auto it = flow_stats_.find(A->index); it != flow_stats_.end())
             motion = it->second;
     }
@@ -1595,7 +1675,7 @@ bool Engine::present_one()
         flow_needed_from_ = step.a;
 
     {
-        std::lock_guard<std::mutex> lk(status_m_);
+        auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
         counters_.presented++;
         counters_.late_refreshes = refresh_.late();
         if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_step_.a)
@@ -1621,10 +1701,19 @@ bool Engine::present_one()
         shown_lock_mode_ = settings_.aspect.lock;
         last_step_ = step;
     }
+    drop_before(A->index);
+    if (pt_on_) {
+        pt_.begin = t_wait;
+        pt_.render = t_render;
+        pt_.present = t_present;
+        pt_.upload_ahead = t_upload_ahead;
+        pt_.phase = phase_off_ * 1000.0;
+        pt_.loop = ms_since(t_frame);
+    }
     if (trace_)
         trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback, cut_ignored);
-
-    drop_before(A->index);
+    if (pt_on_)
+        pt_end_ = clk::now();
     if (settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
         return false;
     return true;
@@ -2483,6 +2572,16 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
         else
             j["match"] = nullptr;
     }
+    if (pt_on_) {
+        const PresentTimings &p = pt_;
+        j["pt"] = {{"between", p.between}, {"read", p.read}, {"map", p.map}, {"make_working", p.make_working},
+                   {"starts", p.starts}, {"ingest", p.ingest}, {"ingested", p.ingested}, {"bytes", p.bytes},
+                   {"queued", p.queued}, {"take", p.take}, {"measure", p.measure}, {"flow_rgba", p.flow_rgba},
+                   {"analyse", p.analyse}, {"analysed", p.analysed}, {"wait_status", p.wait_status},
+                   {"wait_flow", p.wait_flow}, {"wait_settings", p.wait_settings}, {"begin", p.begin},
+                   {"render", p.render}, {"present", p.present}, {"upload_ahead", p.upload_ahead},
+                   {"loop", p.loop}, {"late", p.late}, {"behind", p.behind}, {"phase", p.phase}};
+    }
     if (cut_ignored)
         j["cut_ignored"] = true; // a brightness cut that was only light: interpolated
     if (fallback)
@@ -2496,6 +2595,7 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
     if (trace_max_ > 0 && trace_bytes_ >= trace_max_) {
         std::fclose(trace_);
         trace_ = nullptr;
+        trace_on_ = false;
         KLOGW("debug", "trace %s stopped at its size limit (%lld MB)", trace_path_.c_str(), trace_max_ >> 20);
     }
 }
@@ -2992,6 +3092,7 @@ json Engine::handle(const json &req)
             std::fclose(trace_);
             trace_ = nullptr;
         }
+        trace_on_ = false;
         if (!path.empty()) {
             trace_ = std::fopen(path.c_str(), "w");
             if (!trace_)
@@ -3001,6 +3102,7 @@ json Engine::handle(const json &req)
             trace_max_ = (long long)(max_mb * 1024 * 1024);
             KLOGI("debug", "trace to %s (stops at %.0f MB)", path.c_str(), max_mb);
         }
+        trace_on_ = trace_ != nullptr;
         return {{"ok", true}, {"tracing", trace_ != nullptr}};
     }
     if (cmd == "tap") {

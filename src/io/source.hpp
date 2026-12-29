@@ -35,6 +35,9 @@ public:
     double pts = 0;          // seconds on the source timeline
     int64_t index = 0;
     bool hdr = false;
+    // Compressed size of the frame's packet, bytes: only while diagnostics are on
+    // (VideoSource::set_diagnostics), else -1.
+    int64_t packet_bytes = -1;
     // Make the frame available to libplacebo. `unmap` is called once it has been
     // converted into the working format.
     virtual bool map(pl_gpu gpu, pl_frame *out) = 0;
@@ -70,6 +73,10 @@ public:
     // Inputs with their own user interface (Kodi): pass a key on (Linux input
     // key code, pressed or released). False when the source takes no keys.
     virtual bool send_key(int, bool) { return false; }
+    // Diagnostics (the engine's trace): record each frame's packet size while
+    // on, and how many decoded frames are waiting. -1: the source can't tell.
+    virtual void set_diagnostics(bool) {}
+    virtual int queued_frames() { return -1; }
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
