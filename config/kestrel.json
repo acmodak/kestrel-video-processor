@@ -82,6 +82,7 @@
   },
   "interp": {
     "adapt_seconds": 0.0,
+    "adapt_whole": false,
     "confidence": 0.5,
     "cut_match": 0.6,
     "enabled": false,

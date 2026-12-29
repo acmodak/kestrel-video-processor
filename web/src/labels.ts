@@ -70,6 +70,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "interp.flow_fail": ["Give up on motion at", "% of the picture whose motion fails the check; a shot that comes within 5 points of it plays as film until the next cut (whip pans, flashes, fast foreground cars). 100 off"],
   "interp.cut_match": ["Ignore light-only cuts", "A brightness jump is still interpolated when the two frames match at least this well once motion is applied (flashes, strobes, lights switched on). 1 off"],
   "interp.adapt_seconds": ["Smooth only fast motion", "Full smoothness for motion crossing the screen in this many seconds or less; slower motion keeps the film's cadence. 0 off"],
+  "interp.adapt_whole": ["Fully smooth or film", "With Smooth only fast motion: each stretch is either fully smooth or plain film, never part-way, which moves unevenly"],
   "display.output": ["Signal sent", "SDR in BT.709 or BT.2020, or HDR10"],
   "display.peak_nits": ["Display peak", "Measured white, in nits"],
   "display.black_nits": ["Display black", "Measured black, in nits"],

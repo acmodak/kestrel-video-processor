@@ -175,6 +175,42 @@ ShotLatch::Verdict ShotLatch::feed(bool cut, float inconsistent, float fail, boo
     return mismatch ? Cut : Smooth;
 }
 
+bool SpeedLatch::feed(bool cut, const std::vector<float> &speeds, float on)
+{
+    if (cut)
+        known = false;
+    if (!known) {
+        std::vector<float> v;
+        for (size_t i = 0; i < speeds.size() && i < size_t(start_pairs); i++)
+            if (std::isfinite(speeds[i]))
+                v.push_back(speeds[i]);
+        if (v.empty())
+            return smooth; // nothing to go by yet: as before
+        std::sort(v.begin(), v.end());
+        const float median = 0.5f * (v[(v.size() - 1) / 2] + v[v.size() / 2]);
+        smooth = median >= 0.75f * on; // half-way between the two limits
+        known = true;
+        slow = 0;
+        return smooth;
+    }
+    // Comparisons with NaN are false: an unmeasured pair changes nothing.
+    const float now = speeds.empty() ? std::numeric_limits<float>::quiet_NaN() : speeds[0];
+    if (!smooth) {
+        if (now >= on && speeds.size() > 1 && speeds[1] >= on) {
+            smooth = true;
+            slow = 0;
+        }
+    } else if (now < 0.5f * on) {
+        if (++slow >= release_pairs) {
+            smooth = false;
+            slow = 0;
+        }
+    } else if (std::isfinite(now)) {
+        slow = 0;
+    }
+    return smooth;
+}
+
 float distrust_ramp(const std::vector<float> &f, int radius)
 {
     float worst = 1.0f;

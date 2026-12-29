@@ -472,6 +472,43 @@ TEST(shot_latch_keeps_a_real_fast_pan_smooth)
     CHECK(!l.film);
 }
 
+TEST(speed_latch_decides_at_each_cut)
+{
+    SpeedLatch l;
+    const float on = 0.125f;
+    CHECK(l.feed(true, {0.3f, 0.3f, 0.2f, 0.3f}, on));
+    CHECK(l.feed(false, {0.02f, 0.3f}, on)); // one slow pair changes nothing
+    CHECK(!l.feed(true, {0.02f, 0.01f, 0.02f, 0.02f}, on)); // the next shot is slow
+    // One odd pair at the start doesn't decide; an unmeasured one doesn't count.
+    CHECK(!l.feed(true, {0.9f, 0.01f, 0.02f, 0.02f}, on));
+    CHECK(l.feed(true, {std::nanf(""), 0.3f, 0.3f}, on));
+    // Nothing measured yet: stays as it was, and decides with the first speed.
+    CHECK(l.feed(true, {std::nanf("")}, on));
+    CHECK(!l.known);
+    CHECK(!l.feed(false, {0.01f}, on));
+}
+
+TEST(speed_latch_changes_within_a_shot_only_when_it_lasts)
+{
+    SpeedLatch l;
+    const float on = 0.125f;
+    CHECK(!l.feed(true, {0.01f, 0.01f}, on));
+    CHECK(!l.feed(false, {0.5f, 0.01f}, on)); // a lone fast pair
+    CHECK(!l.feed(false, {0.10f, 0.12f}, on)); // near the limit, not over it
+    CHECK(!l.feed(false, {0.5f}, on)); // the next pair isn't known yet
+    CHECK(l.feed(false, {0.2f, 0.2f}, on)); // it speeds up
+    // Speeds between the limits, and unmeasured pairs, keep it smooth.
+    for (int i = 0; i < 100; i++)
+        CHECK(l.feed(false, {i % 3 ? 0.07f : std::nanf(""), 0.07f}, on));
+    // Slow for a second: film. A faster pair starts the count again.
+    for (int i = 0; i < SpeedLatch::release_pairs - 1; i++)
+        CHECK(l.feed(false, {0.01f, 0.01f}, on));
+    CHECK(l.feed(false, {0.07f, 0.01f}, on));
+    for (int i = 0; i < SpeedLatch::release_pairs - 1; i++)
+        CHECK(l.feed(false, {0.01f, 0.01f}, on));
+    CHECK(!l.feed(false, {0.01f, 0.01f}, on));
+}
+
 TEST(distrust_ramp_spreads_to_neighbours)
 {
     // All good: full strength.

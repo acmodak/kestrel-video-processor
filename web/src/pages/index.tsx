@@ -46,7 +46,7 @@ export const PAGES: Page[] = [
     </GroupsPage>) },
   { id: "motion", title: "Motion", section: "Picture", render: () => (
     <GroupsPage groups={[
-      ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.adapt_seconds"]],
+      ["Interpolation", ["interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.adapt_seconds", "interp.adapt_whole"]],
       ["Motion estimation", ["interp.flow_backend", "interp.model_path", "interp.ncnn_model_path", "interp.flow_width", "interp.occlusion_mask", "interp.confidence", "interp.scene_cut"]],
       ["Safeguards", ["interp.still_px", "interp.flow_fail", "interp.cut_match"]],
     ]}>
