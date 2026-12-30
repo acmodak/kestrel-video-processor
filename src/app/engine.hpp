@@ -362,6 +362,13 @@ private:
     std::optional<CaptureStats> card_stats_;
     std::chrono::steady_clock::time_point card_read_{};
     void read_capture_stats();
+    // A capture card that is not the input still gets hot: its temperature every
+    // few seconds, on a thread of its own (status_m_).
+    std::optional<CaptureStats> idle_card_;
+    std::thread card_thread_;
+    std::condition_variable card_cv_;
+    bool card_stop_ = false;
+    void watch_idle_card();
     bool no_signal_shown_ = false;
     void flush_frames();             // drop every queued frame and motion job
     bool wait_for_signal();          // capture start / loss: false = still nothing

@@ -27,7 +27,8 @@ the driver has selected, so it can say "no signal" until you press **Use**.
 
 The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
-luminance) is read per frame.
+luminance) is read per frame. SDR is taken as BT.709 at any size, 4K included,
+unless the source signals BT.2020; the Load page shows which.
 
 ### How the card is doing
 
@@ -43,12 +44,15 @@ and GPU:
 | **Card fan** | Speed of the fan that cools the card, red when it stops. Only when set up, see below. |
 | Last line | The card, its slot's PCI Express link, and the signal it captures. |
 
+With another input (Kodi, a film), only the card's temperature, fan and slot are
+shown, read every 5 seconds: the card gets hot whether it is used or not.
+
 The header's load line turns amber or red with these too. The signal's format
 is also in the signal chain at the top (Source). When a source is detected but
 gives no picture, the page says so and, where Kestrel can tell, why: 8K at 60 Hz
 needs about 5.3 GB/s, more than a slot with four PCI Express 3.0 lanes carries.
 The same figures are in `GET /api/status` under `capture` (`null` for other
-inputs).
+inputs) and `idle_card` (a card that is not the input).
 
 The card does not know its fan: that is plugged into the motherboard. To show
 it, name the hwmon chip (or the start of its name, from `sensors`) and the

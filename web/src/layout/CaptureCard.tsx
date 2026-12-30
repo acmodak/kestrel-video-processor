@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The capture card in use, next to the CPU and GPU: is it cool, does every
-// frame arrive, and does the source's signal stay.
-export interface Capture {
-  card: string; format: string; width: number; height: number;
+// The capture card, next to the CPU and GPU: is it cool, does every frame
+// arrive, and does the source's signal stay. Not the input: only how the card
+// itself is, since it gets hot either way.
+export interface IdleCard { card: string; temp_c: number | null; pcie_gen: number; pcie_lanes: number }
+export interface Capture extends IdleCard {
+  format: string; width: number; height: number;
   fps: number; fps_in: number | null; frames: number; missed: number; skipped: number; missed_lately: boolean;
   losses: number; lost: boolean; last_loss?: { ago_s: number; length_s: number };
-  problem: string; temp_c: number | null; pcie_gen: number; pcie_lanes: number;
+  problem: string;
 }
+interface Fan { rpm: number; percent?: number }
 
 type Level = "ok" | "warn" | "bad";
 const worst = (...l: Level[]): Level => (l.includes("bad") ? "bad" : l.includes("warn") ? "warn" : "ok");
@@ -20,11 +23,16 @@ const rateLevel = (c: Capture): Level =>
 const isAway = (c: Capture) => c.lost && !!c.last_loss && c.last_loss.ago_s === c.last_loss.length_s;
 const lossLevel = (c: Capture): Level => (isAway(c) ? "bad" : c.last_loss && c.last_loss.ago_s < 60 ? "warn" : "ok");
 
-export const captureLevel = (c: Capture | null | undefined): Level =>
-  c ? worst(tempLevel(c.temp_c), rateLevel(c), lossLevel(c), c.missed_lately ? "warn" : "ok") : "ok";
-
 /** Slower than any fan runs on purpose: stopped, or its plug is off. */
-export const fanStopped = (rpm: number) => rpm < 300;
+const fanStopped = (rpm: number) => rpm < 300;
+
+/** The worst of it, for the header. */
+export function captureLevel(status: Record<string, any> | null, fan?: Fan): Level {
+  const c: Capture | null = status?.capture, card: IdleCard | null = c || status?.idle_card;
+  if (!card) return "ok";
+  return worst(tempLevel(card.temp_c), fan && fanStopped(fan.rpm) ? "bad" : "ok",
+    c ? worst(rateLevel(c), lossLevel(c), c.missed_lately ? "warn" : "ok") : "ok");
+}
 
 const seconds = (s: number) => (s < 10 ? s.toFixed(1) : s.toFixed(0)) + " s";
 
@@ -37,7 +45,29 @@ function Line({ name, text, lv, help }: { name: string; text: string; lv?: Level
   );
 }
 
-export function CaptureCard({ c, fan }: { c: Capture; fan?: { rpm: number; percent?: number } }) {
+/** Temperature and fan: the same whether the card is in use or not. */
+function Health({ c, fan }: { c: IdleCard; fan?: Fan }) {
+  return (
+    <>
+      {c.temp_c !== null && <Line name="Card temperature" lv={tempLevel(c.temp_c)} help={`Amber from ${HOT} °C, red from ${TOO_HOT} °C`} text={`${c.temp_c} °C`} />}
+      {fan && <Line name="Card fan" lv={fanStopped(fan.rpm) ? "bad" : "ok"} help="Set up in /etc/kestrel/capture-fan"
+        text={fanStopped(fan.rpm) ? `not turning (${fan.rpm} rpm)` : `${fan.rpm} rpm${fan.percent !== undefined ? ` · ${fan.percent} %` : ""}`} />}
+    </>
+  );
+}
+const slot = (c: IdleCard) => c.pcie_gen > 0 && c.pcie_lanes > 0 && `PCIe ${c.pcie_gen}.0 x${c.pcie_lanes}`;
+
+export function CaptureCardIdle({ c, fan }: { c: IdleCard; fan?: Fan }) {
+  return (
+    <div className="cap">
+      <h4>Capture card</h4>
+      <Health c={c} fan={fan} />
+      <p className="note">{[c.card, slot(c), "not in use"].filter(Boolean).join(" · ")}</p>
+    </div>
+  );
+}
+
+export function CaptureCard({ c, fan }: { c: Capture; fan?: Fan }) {
   const loss = c.last_loss;
   // The engine gives "seconds ago": the box's clock and this device's may differ.
   const at = loss && new Date(Date.now() - loss.ago_s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -53,12 +83,10 @@ export function CaptureCard({ c, fan }: { c: Capture; fan?: { rpm: number; perce
       <Line name="Signal losses" lv={lossLevel(c)}
         help="Times no picture came for over half a second, since this input was chosen. A source changing its own resolution or rate is not counted."
         text={!loss ? "none" : isAway(c) ? `${c.losses}, away for ${seconds(loss.length_s)}` : `${c.losses}, last ${at} for ${seconds(loss.length_s)}`} />
-      {c.temp_c !== null && <Line name="Card temperature" lv={tempLevel(c.temp_c)} help={`Amber from ${HOT} °C, red from ${TOO_HOT} °C`} text={`${c.temp_c} °C`} />}
-      {fan && <Line name="Card fan" lv={fanStopped(fan.rpm) ? "bad" : "ok"} help="Set up in /etc/kestrel/capture-fan"
-        text={fanStopped(fan.rpm) ? `not turning (${fan.rpm} rpm)` : `${fan.rpm} rpm${fan.percent !== undefined ? ` · ${fan.percent} %` : ""}`} />}
+      <Health c={c} fan={fan} />
       {c.problem && <p className="note bad">{c.problem}</p>}
       <p className="note">
-        {[c.card, c.pcie_gen > 0 && c.pcie_lanes > 0 && `PCIe ${c.pcie_gen}.0 x${c.pcie_lanes}`,
+        {[c.card, slot(c),
           c.height > 0 && `${c.width}x${c.height}`, c.format].filter(Boolean).join(" · ")}
       </p>
     </div>

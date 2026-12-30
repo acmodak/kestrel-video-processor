@@ -38,6 +38,7 @@ struct CapturedFrame {
     int w = 0, h = 0;
     bool rgb = false;          // true: 12-bit RGB 4:4:4, false: 10-bit YCbCr 4:2:2
     bool hdr = false;          // PQ transfer signalled
+    BMDColorspace space = bmdColorspaceRec709; // matrix and primaries
     float max_luma = 1000, min_luma = 0.005f;
     double pts = 0;            // seconds (hardware reference clock)
     std::vector<uint16_t> planes[3];
@@ -108,21 +109,22 @@ public:
                 return false;
         }
         out->num_planes = 3;
+        const bool wide = f_->space == bmdColorspaceRec2020;
         if (f_->rgb) {
             out->repr = pl_color_repr_rgb;
         } else {
-            out->repr.sys = PL_COLOR_SYSTEM_BT_2020_NC;
+            out->repr.sys = wide                              ? PL_COLOR_SYSTEM_BT_2020_NC
+                            : f_->space == bmdColorspaceRec601 ? PL_COLOR_SYSTEM_BT_601
+                                                               : PL_COLOR_SYSTEM_BT_709;
             out->repr.levels = PL_COLOR_LEVELS_LIMITED;
             pl_frame_set_chroma_location(out, PL_CHROMA_LEFT);
         }
-        out->color.primaries = f_->hdr || !f_->rgb ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_BT_709;
+        out->color.primaries = wide ? PL_COLOR_PRIM_BT_2020 : PL_COLOR_PRIM_BT_709;
         out->color.transfer = f_->hdr ? PL_COLOR_TRC_PQ : PL_COLOR_TRC_BT_1886;
-        if (!f_->hdr && f_->h <= 1080 && !f_->rgb) {
-            out->repr.sys = PL_COLOR_SYSTEM_BT_709;
-            out->color.primaries = PL_COLOR_PRIM_BT_709;
+        if (f_->hdr) { // SDR: libplacebo's own white and black, as for files
+            out->color.hdr.max_luma = f_->max_luma;
+            out->color.hdr.min_luma = f_->min_luma;
         }
-        out->color.hdr.max_luma = f_->max_luma;
-        out->color.hdr.min_luma = f_->min_luma;
         out->crop = {0, 0, float(f_->w), float(f_->h)};
         return true;
     }
@@ -136,6 +138,18 @@ private:
     std::unique_ptr<CapturedFrame> f_;
     pl_tex tex_[3] = {};
 };
+
+// What the driver knows of the card itself; what it does not report stays unset.
+void read_hardware(IDeckLinkStatus *st, CaptureStats *out)
+{
+    int64_t v = 0;
+    if (st->GetInt(bmdDeckLinkStatusDeviceTemperature, &v) == S_OK)
+        out->temp_c = int(v);
+    if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkSpeed, &v) == S_OK)
+        out->pcie_gen = int(v);
+    if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkWidth, &v) == S_OK)
+        out->pcie_lanes = int(v);
+}
 
 class DeckLinkSource final : public VideoSource, public IDeckLinkInputCallback {
 public:
@@ -216,7 +230,9 @@ public:
         if (detected_ || !info_.provisional) {
             out->width = info_.width;
             out->height = info_.height;
-            out->format = format_name(captured_);
+            out->format = std::string(format_name(captured_)) + (space_ == bmdColorspaceRec2020  ? " BT.2020"
+                                                                 : space_ == bmdColorspaceRec601 ? " BT.601"
+                                                                                                 : " BT.709");
         } else {
             out->fps = 0; // nothing seen yet
         }
@@ -323,8 +339,16 @@ public:
                 f->max_luma = float(v);
             if (meta->GetFloat(bmdDeckLinkFrameMetadataHDRMinDisplayMasteringLuminance, &v) == S_OK)
                 f->min_luma = float(v);
+            // SDR is BT.709 at any size unless the source says otherwise: 4K
+            // alone does not make it wide colour.
+            int64_t cs = 0;
+            if (meta->GetInt(bmdDeckLinkFrameMetadataColorspace, &cs) == S_OK &&
+                (cs == bmdColorspaceRec601 || cs == bmdColorspaceRec2020))
+                f->space = BMDColorspace(cs);
             meta->Release();
         }
+        if (f->hdr)
+            f->space = bmdColorspaceRec2020; // HDR10 is always BT.2020
 
         void *bytes = nullptr;
 #if BLACKMAGIC_DECKLINK_API_VERSION >= 0x0e030000
@@ -347,6 +371,7 @@ public:
 #endif
         std::lock_guard<std::mutex> lk(m_);
         info_.hdr = f->hdr;
+        space_ = f->space;
         info_.provisional = false; // what is captured is what the source sends
         refused_ = false;
         problem_.clear();
@@ -388,20 +413,15 @@ private:
         std::unique_lock<std::mutex> lk(m_);
         while (!quit_) {
             lk.unlock();
-            int64_t temp = -1, gen = 0, lanes = 0;
+            CaptureStats hw;
+            read_hardware(st, &hw);
             bool locked = false;
-            if (st->GetInt(bmdDeckLinkStatusDeviceTemperature, &temp) != S_OK)
-                temp = -1;
-            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkSpeed, &gen) != S_OK)
-                gen = 0;
-            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkWidth, &lanes) != S_OK)
-                lanes = 0;
             if (st->GetFlag(bmdDeckLinkStatusVideoInputSignalLocked, &locked) != S_OK)
                 locked = false;
             lk.lock();
-            temp_c_ = int(temp);
-            pcie_gen_ = int(gen);
-            pcie_lanes_ = int(lanes);
+            temp_c_ = hw.temp_c;
+            pcie_gen_ = hw.pcie_gen;
+            pcie_lanes_ = hw.pcie_lanes;
             if (!refused_) {
                 std::string why;
                 if (locked && detected_ && meter_.nothing_since_format(2, steady_s()))
@@ -466,6 +486,7 @@ private:
     CaptureMeter meter_;
     std::string name_, problem_;
     BMDPixelFormat captured_ = bmdFormat10BitYUV;
+    BMDColorspace space_ = bmdColorspaceRec709;
     bool detected_ = false; // the driver has reported the source's format
     bool refused_ = false;  // problem_ is a mode the card turned down
     int temp_c_ = -1, pcie_gen_ = 0, pcie_lanes_ = 0;
@@ -532,6 +553,31 @@ std::vector<CapturePort> list_decklink_ports()
     }
     it->Release();
     return out;
+}
+
+bool read_decklink_card(int index, CaptureStats *out)
+{
+    IDeckLinkIterator *it = CreateDeckLinkIteratorInstance();
+    if (!it)
+        return false; // driver not installed
+    bool found = false;
+    IDeckLink *d = nullptr;
+    for (int i = 0; !found && it->Next(&d) == S_OK; i++) {
+        IDeckLinkStatus *st = nullptr;
+        if (i == index && d->QueryInterface(IID_IDeckLinkStatus, (void **)&st) == S_OK) {
+            const char *name = nullptr;
+            if (d->GetDisplayName(&name) == S_OK && name) {
+                out->card = name;
+                free(const_cast<char *>(name));
+            }
+            read_hardware(st, out);
+            st->Release();
+            found = true;
+        }
+        d->Release();
+    }
+    it->Release();
+    return found;
 }
 
 std::unique_ptr<VideoSource> make_decklink_source(int index)

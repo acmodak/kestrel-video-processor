@@ -4,7 +4,7 @@
 // (one film frame, outside the GPU timer: ncnn/TensorRT run their own work),
 // and the present thread's render step on the CPU (one refresh).
 import { usePoll, useStore } from "../store";
-import { CaptureCard, captureLevel, fanStopped } from "./CaptureCard";
+import { CaptureCard, CaptureCardIdle, captureLevel } from "./CaptureCard";
 
 export interface LoadSample {
   cpu?: number;
@@ -103,7 +103,8 @@ export function LoadStrip() {
           <p className="note">Busiest threads: {l.engine.threads.map((t) => `${t.name} ${t.cpu.toFixed(0)} %`).join(", ")}</p>
         ) : null}
         {!l?.cpu && <p className="note">Measuring…</p>}
-        {status?.capture && <CaptureCard c={status.capture} fan={l?.capture_fan} />}
+        {status?.capture ? <CaptureCard c={status.capture} fan={l?.capture_fan} />
+          : status?.idle_card ? <CaptureCardIdle c={status.idle_card} fan={l?.capture_fan} /> : null}
       </div>
     </div>
   );
@@ -117,8 +118,7 @@ export function LoadPill() {
   const shares = deadlines(status).map((d) => d.used / d.budget);
   if (l.gpu?.busy !== undefined) shares.push(l.gpu.busy / 100);
   if (l.gpu?.slowed?.length) shares.push(1.01);
-  const cap = captureLevel(status?.capture);
-  if (status?.capture && l.capture_fan && fanStopped(l.capture_fan.rpm)) shares.push(1.01);
+  const cap = captureLevel(status, l.capture_fan);
   if (cap !== "ok") shares.push(cap === "bad" ? 1.01 : 0.9);
   const lv = level(Math.max(0, ...shares));
   const bits = [`CPU ${l.cpu.toFixed(0)}%`];

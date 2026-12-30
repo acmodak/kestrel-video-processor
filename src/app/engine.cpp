@@ -127,6 +127,13 @@ Engine::~Engine()
     }
     if (flow_thread_.joinable())
         flow_thread_.join();
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        card_stop_ = true;
+    }
+    card_cv_.notify_all();
+    if (card_thread_.joinable())
+        card_thread_.join();
     if (capture_.writer.joinable())
         capture_.writer.join();
     if (trace_)
@@ -338,6 +345,9 @@ bool Engine::init()
     apply_settings_if_changed();
 
     flow_thread_ = std::thread([this] { flow_worker(); });
+#ifdef KESTREL_WITH_DECKLINK
+    card_thread_ = std::thread([this] { watch_idle_card(); });
+#endif
     return true;
 }
 
@@ -1935,6 +1945,27 @@ bool Engine::wait_for_signal()
     return false;
 }
 
+void Engine::watch_idle_card()
+{
+#ifdef KESTREL_WITH_DECKLINK
+    std::unique_lock<std::mutex> lk(status_m_);
+    while (!card_stop_) {
+        // In use, the source reads it (see read_capture_stats).
+        const bool in_use = source_ && open_input_.source == "decklink";
+        const int index = open_input_.decklink_device;
+        lk.unlock();
+        CaptureStats cs;
+        const bool have = !in_use && read_decklink_card(index, &cs);
+        lk.lock();
+        if (have)
+            idle_card_ = std::move(cs);
+        else
+            idle_card_.reset();
+        card_cv_.wait_for(lk, std::chrono::seconds(5), [&] { return card_stop_; });
+    }
+#endif
+}
+
 void Engine::read_capture_stats()
 {
     if (clk::now() - card_read_ < std::chrono::milliseconds(500))
@@ -2860,6 +2891,11 @@ json Engine::status_json()
                                    ? (signal_lost_ ? "none" : "locked") : ""}}},
         // The capture card and its signal; null for other inputs.
         {"capture", capture_json(card_stats_)},
+        // A DeckLink card in the box that is not the input; null: none, or in use.
+        {"idle_card", !idle_card_ || card_stats_ ? json(nullptr)
+                          : json{{"card", idle_card_->card},
+                                 {"temp_c", idle_card_->temp_c >= 0 ? json(idle_card_->temp_c) : json(nullptr)},
+                                 {"pcie_gen", idle_card_->pcie_gen}, {"pcie_lanes", idle_card_->pcie_lanes}}},
         {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
                     {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
