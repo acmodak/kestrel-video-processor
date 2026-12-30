@@ -1416,6 +1416,13 @@ bool Engine::present_one()
     // Start: fill the look-ahead before the first picture. A capture input on a
     // display may have no signal: don't block the loop waiting for one.
     const bool live_capture = realtime && is_capture_source(settings_.input.source);
+    // How far behind the newest frame a picture is shown. Live input: the clock
+    // is started with it, so start again when it changes (game mode, look-ahead
+    // or the input's rate) even if the display keeps its rate. With game mode's
+    // one frame there is never a next frame to make in-between frames towards.
+    const double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
+    if (!first_present_ && live_capture && !frozen_ && !paused_ && std::fabs(latency - clock_latency_) > 0.001)
+        first_present_ = true;
     if (first_present_ && live_capture && !newest_decided() && !wait_for_signal())
         return true;
     if (first_present_) {
@@ -1434,7 +1441,7 @@ bool Engine::present_one()
                          : is_capture_source(settings_.input.source) ? ClockMode::Live
                          : src_info_.has_audio                      ? ClockMode::Audio
                                                                     : ClockMode::Wall;
-        double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
+        clock_latency_ = latency;
         // Paused (a file opened or a seek made while paused): hold this picture.
         // The paused time still belongs to what was shown before, unless only
         // the output changed and it is within the frames kept; and the reset
