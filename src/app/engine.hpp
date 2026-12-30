@@ -231,6 +231,7 @@ private:
     float rate_for_refresh_ = -1, rate_for_target_ = -1;
     double rate_for_fps_ = -1;
     int rate_for_interp_ = -1;
+    bool rate_waiting_ = false; // no output rate picked yet: the capture signal is not known
     int rate_for_upscale_ = -1, rate_for_w_ = -1, rate_for_h_ = -1;
 
     std::deque<std::unique_ptr<FrameRecord>> recs_;
@@ -355,6 +356,11 @@ private:
     // From start-up too, so "no signal for N s" counts from when Kestrel started.
     std::chrono::steady_clock::time_point last_arrival_ = std::chrono::steady_clock::now();
     std::atomic<bool> signal_lost_{false};
+    // The capture card's figures, copied here twice a second by the present
+    // thread (status_m_): the control thread must not touch source_ itself.
+    std::optional<CaptureStats> card_stats_;
+    std::chrono::steady_clock::time_point card_read_{};
+    void read_capture_stats();
     bool no_signal_shown_ = false;
     void flush_frames();             // drop every queued frame and motion job
     bool wait_for_signal();          // capture start / loss: false = still nothing

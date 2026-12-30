@@ -513,10 +513,13 @@ for _ in range(60):
 else:
     raise AssertionError(("no-signal not reported", st["source"]))
 assert ask({"cmd": "inputs"})["ok"]
+cap = st["capture"]  # the card's figures: no frame yet, so nothing lost either
+assert cap["card"] == "test capture" and cap["frames"] == 0 and cap["losses"] == 0 and cap["fps_in"] is None, cap
 ask({"cmd": "set_settings", "patch": {"input": {"source": "testpattern"}}})
 for _ in range(100):
     st = ask({"cmd": "status"})["status"]
     if st["source"]["description"] == "test pattern" and st["counters"]["presented"] > 0:
+        assert st["capture"] is None, st["capture"]
         break
     time.sleep(0.1)
 else:

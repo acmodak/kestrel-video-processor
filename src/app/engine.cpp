@@ -298,8 +298,10 @@ bool Engine::init()
     double target = settings_.display.refresh_hz > 0 ? settings_.display.refresh_hz
                     : settings_.interp.enabled       ? settings_.interp.target_hz
                                                      : 0.0;
+    rate_waiting_ = src_info_.provisional;
     if (sink_) {
-        sink_->set_mode(choose_mode(settings_.interp.enabled));
+        if (!rate_waiting_)
+            sink_->set_mode(choose_mode(settings_.interp.enabled));
         out_hz_ = sink_->mode().refresh;
     } else {
         out_hz_ = target > 0 ? fps * std::max(1.0, std::round(target / fps)) : fps;
@@ -562,7 +564,8 @@ void Engine::apply_settings_if_changed()
     {
         const auto &gm = settings_.input.game_mode;
         const bool live_fast = is_capture_source(settings_.input.source) && src_info_.fps > 30.5;
-        bool game = gm == "on" || (gm == "auto" && live_fast);
+        // Until the capture signal is known, stay as we are.
+        bool game = gm == "on" || (gm == "auto" && (src_info_.provisional ? game_active_ : live_fast));
         if (game != game_active_)
             KLOGI("engine", "game mode %s", game ? "on" : "off");
         game_active_ = game;
@@ -574,8 +577,8 @@ void Engine::apply_settings_if_changed()
         // Motion turned on or off, Output rate / Refresh / Upscale changed while
         // a film plays, or a capture source changed its rate or size: the
         // display mode follows.
-        if (source_ && rate_for_interp_ >= 0 &&
-            (int(interp_wanted) != rate_for_interp_ || settings_.display.refresh_hz != rate_for_refresh_ ||
+        if (source_ && rate_for_interp_ >= 0 && !src_info_.provisional &&
+            (rate_waiting_ || int(interp_wanted) != rate_for_interp_ || settings_.display.refresh_hz != rate_for_refresh_ ||
              src_info_.fps != rate_for_fps_ || int(settings_.scaling.upscale) != rate_for_upscale_ ||
              src_info_.width != rate_for_w_ || src_info_.height != rate_for_h_ ||
              (interp_wanted && settings_.interp.target_hz != rate_for_target_))) {
@@ -742,6 +745,8 @@ bool Engine::ingest_one(bool block)
 {
     if (eof_)
         return false;
+    if (is_capture_source(open_input_.source))
+        read_capture_stats();
     auto t0 = clk::now();
     bool eof = false;
     auto frame = source_->read(block ? 100 : 0, &eof);
@@ -809,11 +814,13 @@ bool Engine::ingest_one(bool block)
         // The source changed format (resolution, rate, HDR): status, game mode
         // and the display rate follow, and the clock starts again.
         const SourceInfo si = source_->info();
-        if (si.width != src_info_.width || si.height != src_info_.height || std::fabs(si.fps - src_info_.fps) > 0.001 ||
+        if (si.provisional != src_info_.provisional || si.width != src_info_.width || si.height != src_info_.height || std::fabs(si.fps - src_info_.fps) > 0.001 ||
             src_info_.hdr != rec->hdr) {
             KLOGI("engine", "%s: now %dx%d %.3f Hz %s", si.description.c_str(), si.width, si.height, si.fps,
                   rec->hdr ? "HDR" : "SDR");
-            const bool rate_changed = std::fabs(si.fps - src_info_.fps) > 0.001;
+            // The first real format counts even when it is the one guessed.
+            const bool rate_changed = si.provisional != src_info_.provisional ||
+                                      std::fabs(si.fps - src_info_.fps) > 0.001;
             const bool size_changed = si.width != src_info_.width || si.height != src_info_.height;
             {
                 auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
@@ -1912,6 +1919,35 @@ bool Engine::wait_for_signal()
     return false;
 }
 
+void Engine::read_capture_stats()
+{
+    if (clk::now() - card_read_ < std::chrono::milliseconds(500))
+        return;
+    card_read_ = clk::now();
+    CaptureStats cs;
+    const bool have = source_ && source_->capture_stats(&cs);
+    auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
+    if (have)
+        card_stats_ = std::move(cs);
+    else
+        card_stats_.reset();
+}
+
+// The input's figures for the status. null: not a capture card.
+static json capture_json(const std::optional<CaptureStats> &c)
+{
+    if (!c)
+        return nullptr;
+    json j = {{"card", c->card}, {"format", c->format}, {"width", c->width}, {"height", c->height}, {"fps", c->fps},
+              {"fps_in", c->fps_in >= 0 ? json(c->fps_in) : json(nullptr)}, {"frames", c->frames},
+              {"missed", c->missed}, {"skipped", c->skipped}, {"missed_lately", c->missed_lately}, {"losses", c->losses}, {"lost", c->lost},
+              {"problem", c->problem}, {"temp_c", c->temp_c >= 0 ? json(c->temp_c) : json(nullptr)},
+              {"pcie_gen", c->pcie_gen}, {"pcie_lanes", c->pcie_lanes}};
+    if (c->loss_ago >= 0)
+        j["last_loss"] = {{"ago_s", c->loss_ago}, {"length_s", c->loss_s}};
+    return j;
+}
+
 void Engine::restart_source()
 {
     flush_frames();
@@ -1931,6 +1967,8 @@ void Engine::restart_source()
     {
         std::lock_guard<std::mutex> lk(status_m_);
         src_meta_ = {};
+        card_stats_.reset();
+        card_read_ = {};
     }
     last_arrival_ = clk::now(); // the grace time counts from opening
     signal_lost_ = false;
@@ -1969,6 +2007,11 @@ void Engine::restart_source()
     // Follow the new source's frame rate.
     pick_output_rate(settings_.interp.enabled);
     const DisplayMode om = sink_->mode();
+    if (rate_waiting_) {
+        KLOGI("engine", "input switched: %s (waiting for its signal; output stays %dx%d %.3f Hz)",
+              src_info_.description.c_str(), om.width, om.height, out_hz_);
+        return;
+    }
     KLOGI("engine", "input switched: %s (%dx%d %.3f fps -> %dx%d %.3f Hz, upscale %s)", src_info_.description.c_str(),
           src_info_.width, src_info_.height, snap_frame_rate(src_info_.fps > 0 ? src_info_.fps : 24.0), om.width,
           om.height, out_hz_, settings_.scaling.upscale ? "on" : "off");
@@ -1976,6 +2019,11 @@ void Engine::restart_source()
 
 void Engine::pick_output_rate(bool interp_on)
 {
+    // A capture input whose signal is not known yet: switching to a guess and
+    // then to the real rate would black out the TV twice.
+    rate_waiting_ = source_ && src_info_.provisional;
+    if (rate_waiting_)
+        return;
     rate_for_fps_ = src_info_.fps;
     rate_for_refresh_ = settings_.display.refresh_hz;
     rate_for_target_ = settings_.interp.target_hz;
@@ -2787,6 +2835,8 @@ json Engine::status_json()
                     // Capture only: "locked" or "none" (after input.signal_grace_s without frames).
                     {"signal", source_ && is_capture_source(open_input_.source)
                                    ? (signal_lost_ ? "none" : "locked") : ""}}},
+        // The capture card and its signal; null for other inputs.
+        {"capture", capture_json(card_stats_)},
         {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
                     {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
