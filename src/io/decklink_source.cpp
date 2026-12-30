@@ -173,8 +173,7 @@ public:
         select_hdmi();
         input_->SetCallback(this);
         // Start with 2160p23.98 YUV; format detection switches to whatever arrives.
-        if (input_->EnableVideoInput(bmdMode4K2160p2398, bmdFormat10BitYUV,
-                                     bmdVideoInputEnableFormatDetection) != S_OK ||
+        if (input_->EnableVideoInput(mode_, format_, bmdVideoInputEnableFormatDetection) != S_OK ||
             input_->StartStreams() != S_OK) {
             KLOGE("decklink", "cannot start capture");
             return false;
@@ -215,11 +214,29 @@ public:
     HRESULT VideoInputFormatChanged(BMDVideoInputFormatChangedEvents, IDeckLinkDisplayMode *mode,
                                     BMDDetectedVideoInputFormatFlags flags) override
     {
-        BMDPixelFormat pf = (flags & bmdDetectedVideoInputRGB444) ? bmdFormat12BitRGBLE : bmdFormat10BitYUV;
-        input_->PauseStreams();
-        input_->EnableVideoInput(mode->GetDisplayMode(), pf, bmdVideoInputEnableFormatDetection);
-        input_->FlushStreams();
-        input_->StartStreams();
+        const BMDPixelFormat pf = (flags & bmdDetectedVideoInputRGB444) ? bmdFormat12BitRGBLE : bmdFormat10BitYUV;
+        // The card can report a change that changes nothing here (seen: a Fire
+        // TV at 2160p23.98, again after every restart). Restarting for it
+        // brings the next report, one frame each: 8 frames a second instead of 24.
+        const bool same = mode->GetDisplayMode() == mode_ && pf == format_;
+        if (!same) {
+            input_->PauseStreams();
+            const HRESULT r = input_->EnableVideoInput(mode->GetDisplayMode(), pf, bmdVideoInputEnableFormatDetection);
+            input_->FlushStreams();
+            input_->StartStreams();
+            if (r != S_OK) {
+                KLOGW("decklink", "the card cannot capture %ldx%ld as %s (0x%x)", long(mode->GetWidth()),
+                      long(mode->GetHeight()), pf == bmdFormat12BitRGBLE ? "RGB 12-bit" : "YCbCr 4:2:2 10-bit",
+                      unsigned(r));
+                mode_ = bmdModeUnknown; // whatever is reported next is tried
+                return S_OK;
+            }
+            mode_ = mode->GetDisplayMode();
+            format_ = pf;
+        } else if (reported_) {
+            return S_OK;
+        }
+        reported_ = true;
         BMDTimeValue dur;
         BMDTimeScale scale;
         mode->GetFrameRate(&dur, &scale);
@@ -329,6 +346,12 @@ private:
         else
             KLOGW("decklink", "input %d: the driver refused the HDMI connector", index_);
     }
+
+    // What the card captures now: set before the streams start, then only in
+    // the driver's callback.
+    BMDDisplayMode mode_ = bmdMode4K2160p2398;
+    BMDPixelFormat format_ = bmdFormat10BitYUV;
+    bool reported_ = false; // a detected format was logged
 
     int index_;
     IDeckLink *card_ = nullptr;
