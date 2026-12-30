@@ -23,6 +23,9 @@ const lossLevel = (c: Capture): Level => (isAway(c) ? "bad" : c.last_loss && c.l
 export const captureLevel = (c: Capture | null | undefined): Level =>
   c ? worst(tempLevel(c.temp_c), rateLevel(c), lossLevel(c), c.missed_lately ? "warn" : "ok") : "ok";
 
+/** Slower than any fan runs on purpose: stopped, or its plug is off. */
+export const fanStopped = (rpm: number) => rpm < 300;
+
 const seconds = (s: number) => (s < 10 ? s.toFixed(1) : s.toFixed(0)) + " s";
 
 function Line({ name, text, lv, help }: { name: string; text: string; lv?: Level; help?: string }) {
@@ -34,7 +37,7 @@ function Line({ name, text, lv, help }: { name: string; text: string; lv?: Level
   );
 }
 
-export function CaptureCard({ c }: { c: Capture }) {
+export function CaptureCard({ c, fan }: { c: Capture; fan?: { rpm: number; percent?: number } }) {
   const loss = c.last_loss;
   // The engine gives "seconds ago": the box's clock and this device's may differ.
   const at = loss && new Date(Date.now() - loss.ago_s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -51,6 +54,8 @@ export function CaptureCard({ c }: { c: Capture }) {
         help="Times no picture came for over half a second, since this input was chosen. A source changing its own resolution or rate is not counted."
         text={!loss ? "none" : isAway(c) ? `${c.losses}, away for ${seconds(loss.length_s)}` : `${c.losses}, last ${at} for ${seconds(loss.length_s)}`} />
       {c.temp_c !== null && <Line name="Card temperature" lv={tempLevel(c.temp_c)} help={`Amber from ${HOT} °C, red from ${TOO_HOT} °C`} text={`${c.temp_c} °C`} />}
+      {fan && <Line name="Card fan" lv={fanStopped(fan.rpm) ? "bad" : "ok"} help="Set up in /etc/kestrel/capture-fan"
+        text={fanStopped(fan.rpm) ? `not turning (${fan.rpm} rpm)` : `${fan.rpm} rpm${fan.percent !== undefined ? ` · ${fan.percent} %` : ""}`} />}
       {c.problem && <p className="note bad">{c.problem}</p>}
       <p className="note">
         {[c.card, c.pcie_gen > 0 && c.pcie_lanes > 0 && `PCIe ${c.pcie_gen}.0 x${c.pcie_lanes}`,

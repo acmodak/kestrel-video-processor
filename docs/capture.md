@@ -40,6 +40,7 @@ and GPU:
 | **Missed frames** | *Lost*: never reached Kestrel (counted from the card's own time stamps). *Skipped*: arrived, but Kestrel fell behind and threw them away. |
 | **Signal losses** | Times no picture came for over half a second since the input was chosen, with the last one's time and length. A source changing its own resolution or rate does not count. Repeated losses: suspect the cable or adapter. |
 | **Card temperature** | Amber from 75 °C, red from 80 °C. |
+| **Card fan** | Speed of the fan that cools the card, red when it stops. Only when set up, see below. |
 | Last line | The card, its slot's PCI Express link, and the signal it captures. |
 
 The header's load line turns amber or red with these too. The signal's format
@@ -48,6 +49,12 @@ gives no picture, the page says so and, where Kestrel can tell, why: 8K at 60 Hz
 needs about 5.3 GB/s, more than a slot with four PCI Express 3.0 lanes carries.
 The same figures are in `GET /api/status` under `capture` (`null` for other
 inputs).
+
+The card does not know its fan: that is plugged into the motherboard. To show
+it, name the hwmon chip (or the start of its name, from `sensors`) and the
+number of the fan header:
+`echo "nct6 1" | sudo tee /etc/kestrel/capture-fan`. Kestrel only reads the fan;
+it does not set its speed.
 
 When the card is chosen, the display keeps its refresh until the source's real
 rate is known, so the TV switches once at most.

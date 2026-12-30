@@ -82,6 +82,27 @@ class LoadTest(unittest.TestCase):
         g = self.load.sample()["gpu"]
         self.assertEqual((g["busy"], g["mem_used_mb"], g["mem_total_mb"]), (63.0, 3072, 8192))
 
+    def test_capture_fan(self):
+        hw = os.path.join(self.tmp.name, "sys", "class", "hwmon")
+        for d, files in {"hwmon0": {"name": "coretemp\n"},
+                         "hwmon3": {"name": "nct6798\n", "fan1_input": "3120\n", "pwm1": "158\n", "fan2_input": "900\n"}}.items():
+            os.makedirs(os.path.join(hw, d))
+            for f, v in files.items():
+                with open(os.path.join(hw, d, f), "w") as h:
+                    h.write(v)
+        conf = os.path.join(self.tmp.name, "capture-fan")
+        l = Load(sys=os.path.join(self.tmp.name, "sys"), nvidia_smi="", fan_file=conf)
+
+        def fan(text):
+            with open(conf, "w") as h:
+                h.write(text)
+            return l._capture_fan()
+        self.assertIsNone(l._capture_fan())  # not set up
+        self.assertEqual(fan("nct6 1\n"), {"rpm": 3120, "percent": 62})
+        self.assertEqual(fan("nct6798 2"), {"rpm": 900})  # no speed control
+        for bad in ("", "nct6", "nct6 x", "nct6 5", "it87 1"):
+            self.assertIsNone(fan(bad), bad)
+
     def test_nvidia_smi(self):
         # A fake nvidia-smi that knows only the older throttle field name.
         fake = os.path.join(self.tmp.name, "nvidia-smi")
