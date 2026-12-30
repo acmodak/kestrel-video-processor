@@ -23,7 +23,7 @@ permissions:
 env:
   APT_PACKAGES: >-
     build-essential cmake ninja-build pkg-config
-    libplacebo-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers
+    meson libshaderc-dev liblcms2-dev libvulkan-dev vulkan-tools mesa-vulkan-drivers
     libavformat-dev libavcodec-dev libavutil-dev libswresample-dev ffmpeg
     libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev libxkbcommon-dev wayland-protocols xvfb
     libass-dev fonts-dejavu-core
@@ -52,6 +52,16 @@ jobs:
 
       - name: Build ncnn
         run: scripts/build-ncnn.sh deps/ncnn
+
+      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
+      - name: Cache libplacebo
+        uses: actions/cache@v4
+        with:
+          path: deps/placebo
+          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
+
+      - name: Build libplacebo
+        run: scripts/build-placebo.sh deps/placebo
 
       - name: Configure
         run: |
@@ -113,6 +123,16 @@ jobs:
       - name: Install dependencies
         run: |
           scripts/ci-apt.sh $APT_PACKAGES
+
+      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
+      - name: Cache libplacebo
+        uses: actions/cache@v4
+        with:
+          path: deps/placebo
+          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
+
+      - name: Build libplacebo
+        run: scripts/build-placebo.sh deps/placebo
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
@@ -180,6 +200,16 @@ jobs:
       - name: Install dependencies
         run: |
           scripts/ci-apt.sh $APT_PACKAGES python3-pip unzip
+
+      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
+      - name: Cache libplacebo
+        uses: actions/cache@v4
+        with:
+          path: deps/placebo
+          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
+
+      - name: Build libplacebo
+        run: scripts/build-placebo.sh deps/placebo
 
       - name: Fetch DeckLink SDK headers
         run: |

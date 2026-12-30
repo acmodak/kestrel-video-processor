@@ -16,6 +16,10 @@
 #include <chrono>
 #include <cstring>
 
+#ifndef PL_KESTREL_INTENSITY_TONE_MAP
+#error "libplacebo without Kestrel's patch (highlights would change colour): run scripts/build-placebo.sh deps/placebo"
+#endif
+
 namespace kestrel {
 
 Pipeline::Pipeline(GpuContext &ctx) : ctx_(ctx), ai_(ctx), warp_(std::make_unique<WarpPass>(ctx))
@@ -292,6 +296,7 @@ bool Pipeline::draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecis
     pl_color_map_params cmap = pl_color_map_default_params;
     cmap.contrast_recovery = s_.tonemap.contrast_recovery;
     cmap.tone_constants.knee_offset = s_.tonemap.knee_offset;
+    cmap.film_strength = -1.0f; // tone map the intensity only (third_party/libplacebo)
     cmap.metadata = PL_HDR_METADATA_HDR10; // use our max_luma, not the stream's
     cmap.gamut_constants.perceptual_strength = s_.look.gamut_compress;
     if (source_is_hdr && s_.tonemap.enabled) {

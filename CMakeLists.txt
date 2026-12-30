@@ -99,9 +99,29 @@ set(KESTREL_APP_SOURCES
 set(KESTREL_APP_LIBS kestrel_core)
 set(KESTREL_APP_DEFS)
 
-# The engine needs the GPU pipeline (libplacebo on Vulkan).
+# The engine needs the GPU pipeline (libplacebo on Vulkan). Ubuntu's libplacebo
+# is too old, so scripts/build-placebo.sh builds a static one into deps/placebo.
+# It is linked into kestreld only; the system's copy (FFmpeg, mpv) is not touched.
 if(TRUE)
-  pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo>=6.338)
+  set(PLACEBO_DIR "" CACHE PATH "libplacebo prefix (default: deps/placebo if it is there)")
+  set(_placebo_dir "${PLACEBO_DIR}")
+  if(NOT _placebo_dir AND EXISTS "${CMAKE_SOURCE_DIR}/deps/placebo/lib/pkgconfig/libplacebo.pc")
+    set(_placebo_dir "${CMAKE_SOURCE_DIR}/deps/placebo")
+  endif()
+  # Look again on every configure: pkg-config results are cached, and an old
+  # build directory would otherwise stay on the version it first found.
+  unset(PLACEBO_FOUND CACHE)
+  unset(__pkg_config_checked_PLACEBO CACHE)
+  unset(pkgcfg_lib_PLACEBO_placebo CACHE)
+  set(_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+  if(_placebo_dir)
+    set(ENV{PKG_CONFIG_PATH} "${_placebo_dir}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+  endif()
+  pkg_check_modules(PLACEBO IMPORTED_TARGET libplacebo>=7.387)
+  set(ENV{PKG_CONFIG_PATH} "${_pkg_config_path}")
+  if(NOT PLACEBO_FOUND)
+    message(FATAL_ERROR "libplacebo 7.387 or newer not found. Build it with: scripts/build-placebo.sh deps/placebo")
+  endif()
   pkg_check_modules(VULKAN  REQUIRED IMPORTED_TARGET vulkan)
   list(APPEND KESTREL_APP_SOURCES
     src/gpu/gpu_context.cpp
@@ -203,6 +223,9 @@ target_link_libraries(kestreld PRIVATE ${KESTREL_APP_LIBS})
 target_compile_definitions(kestreld PRIVATE ${KESTREL_APP_DEFS} KESTREL_VERSION="${KESTREL_PACKAGE_VERSION}")
 # Plugins call back into kestreld (logging), so it exports its symbols.
 set_target_properties(kestreld PROPERTIES ENABLE_EXPORTS ON)
+# But not a static libplacebo's: a library that loads the system's libplacebo
+# into this process must get its own functions, not ours.
+target_link_options(kestreld PRIVATE "-Wl,--exclude-libs,libplacebo.a")
 if(KESTREL_WITH_DECKLINK)
   target_include_directories(kestreld PRIVATE ${DECKLINK_SDK_DIR})
 endif()
@@ -333,6 +356,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_ai_upscale.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
+  target_include_directories(kestrel_tests PRIVATE ${PLACEBO_INCLUDE_DIRS}) # io/source.hpp
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)
   add_test(NAME kestrel_tests COMMAND kestrel_tests)
 

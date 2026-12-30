@@ -12,6 +12,7 @@
 #include "core/log.hpp"
 #include "core/realtime.hpp"
 #include "io/audio.hpp"
+#include "io/dolby_vision.hpp"
 #include "io/source.hpp"
 #include "io/spdif.hpp"
 #include "io/v4l2_format.hpp"
@@ -21,6 +22,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/dovi_meta.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
@@ -43,6 +45,13 @@ extern "C" {
 #include <vector>
 
 namespace kestrel {
+
+bool dovi_needs_second_layer(const AVDOVIMetadata *m)
+{
+    pl_dovi_metadata d{};
+    pl_map_dovi_metadata(&d, m);
+    return d.nlq_active;
+}
 
 namespace {
 
@@ -165,7 +174,10 @@ public:
         pl_avframe_params p{};
         p.frame = f_;
         p.tex = tex_;
-        p.map_dovi = true;
+        // Kestrel decodes the first layer only: a film that needs both plays as
+        // the HDR10 its first layer is, not with half of its Dolby Vision.
+        const AVFrameSideData *dv = av_frame_get_side_data(f_, AV_FRAME_DATA_DOVI_METADATA);
+        p.map_dovi = dv && !dovi_needs_second_layer(reinterpret_cast<const AVDOVIMetadata *>(dv->data));
         return pl_map_avframe_ex(gpu, out, &p);
     }
     void unmap(pl_gpu gpu, pl_frame *f) override { pl_unmap_avframe(gpu, f); }
