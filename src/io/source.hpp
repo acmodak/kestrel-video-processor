@@ -119,6 +119,10 @@ struct CapturePort {
 #ifdef KESTREL_WITH_DECKLINK
 std::unique_ptr<VideoSource> make_decklink_source(int device_index);
 std::vector<CapturePort> list_decklink_ports();
+// Name, temperature and slot of the card behind input `device_index`, without
+// capturing. False: no driver or no such input. Asks the driver: not for the
+// present or control thread.
+bool read_decklink_card(int device_index, CaptureStats *out);
 #endif
 #ifdef KESTREL_WITH_V4L2
 // Any Video4Linux2 capture device (`device` = /dev/videoN), e.g. the HDMI input

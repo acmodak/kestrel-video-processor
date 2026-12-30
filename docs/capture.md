@@ -43,12 +43,15 @@ and GPU:
 | **Card fan** | Speed of the fan that cools the card, red when it stops. Only when set up, see below. |
 | Last line | The card, its slot's PCI Express link, and the signal it captures. |
 
+With another input (Kodi, a film), only the card's temperature, fan and slot are
+shown, read every 5 seconds: the card gets hot whether it is used or not.
+
 The header's load line turns amber or red with these too. The signal's format
 is also in the signal chain at the top (Source). When a source is detected but
 gives no picture, the page says so and, where Kestrel can tell, why: 8K at 60 Hz
 needs about 5.3 GB/s, more than a slot with four PCI Express 3.0 lanes carries.
 The same figures are in `GET /api/status` under `capture` (`null` for other
-inputs).
+inputs) and `idle_card` (a card that is not the input).
 
 The card does not know its fan: that is plugged into the motherboard. To show
 it, name the hwmon chip (or the start of its name, from `sensors`) and the

@@ -137,6 +137,18 @@ private:
     pl_tex tex_[3] = {};
 };
 
+// What the driver knows of the card itself; what it does not report stays unset.
+void read_hardware(IDeckLinkStatus *st, CaptureStats *out)
+{
+    int64_t v = 0;
+    if (st->GetInt(bmdDeckLinkStatusDeviceTemperature, &v) == S_OK)
+        out->temp_c = int(v);
+    if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkSpeed, &v) == S_OK)
+        out->pcie_gen = int(v);
+    if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkWidth, &v) == S_OK)
+        out->pcie_lanes = int(v);
+}
+
 class DeckLinkSource final : public VideoSource, public IDeckLinkInputCallback {
 public:
     explicit DeckLinkSource(int index) : index_(index) {}
@@ -388,20 +400,15 @@ private:
         std::unique_lock<std::mutex> lk(m_);
         while (!quit_) {
             lk.unlock();
-            int64_t temp = -1, gen = 0, lanes = 0;
+            CaptureStats hw;
+            read_hardware(st, &hw);
             bool locked = false;
-            if (st->GetInt(bmdDeckLinkStatusDeviceTemperature, &temp) != S_OK)
-                temp = -1;
-            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkSpeed, &gen) != S_OK)
-                gen = 0;
-            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkWidth, &lanes) != S_OK)
-                lanes = 0;
             if (st->GetFlag(bmdDeckLinkStatusVideoInputSignalLocked, &locked) != S_OK)
                 locked = false;
             lk.lock();
-            temp_c_ = int(temp);
-            pcie_gen_ = int(gen);
-            pcie_lanes_ = int(lanes);
+            temp_c_ = hw.temp_c;
+            pcie_gen_ = hw.pcie_gen;
+            pcie_lanes_ = hw.pcie_lanes;
             if (!refused_) {
                 std::string why;
                 if (locked && detected_ && meter_.nothing_since_format(2, steady_s()))
@@ -532,6 +539,31 @@ std::vector<CapturePort> list_decklink_ports()
     }
     it->Release();
     return out;
+}
+
+bool read_decklink_card(int index, CaptureStats *out)
+{
+    IDeckLinkIterator *it = CreateDeckLinkIteratorInstance();
+    if (!it)
+        return false; // driver not installed
+    bool found = false;
+    IDeckLink *d = nullptr;
+    for (int i = 0; !found && it->Next(&d) == S_OK; i++) {
+        IDeckLinkStatus *st = nullptr;
+        if (i == index && d->QueryInterface(IID_IDeckLinkStatus, (void **)&st) == S_OK) {
+            const char *name = nullptr;
+            if (d->GetDisplayName(&name) == S_OK && name) {
+                out->card = name;
+                free(const_cast<char *>(name));
+            }
+            read_hardware(st, out);
+            st->Release();
+            found = true;
+        }
+        d->Release();
+    }
+    it->Release();
+    return found;
 }
 
 std::unique_ptr<VideoSource> make_decklink_source(int index)
