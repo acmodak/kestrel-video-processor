@@ -54,6 +54,7 @@ export function CaptureInputs() {
                     <span className={"sig " + signal}>{SIGNAL[signal]}</span>
                     {signal === "locked" && p.format ? ` · ${p.format}` : ""}
                   </small>
+                  {p.active && status?.capture?.problem ? <small className="problem">{status.capture.problem}</small> : null}
                 </span>
                 <TextBox value={p.name} placeholder="Name, e.g. Apple TV" label={`Name for ${p.hw_name || p.id}`}
                   onCommit={(v) => rename(p, v)} />

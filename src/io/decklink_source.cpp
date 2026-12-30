@@ -27,6 +27,7 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace kestrel {
@@ -141,6 +142,13 @@ public:
     explicit DeckLinkSource(int index) : index_(index) {}
     ~DeckLinkSource() override
     {
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            quit_ = true;
+        }
+        poll_cv_.notify_all();
+        if (poll_.joinable())
+            poll_.join();
         if (input_) {
             input_->StopStreams();
             input_->DisableVideoInput();
@@ -171,19 +179,26 @@ public:
             return false;
         }
         select_hdmi();
-        input_->SetCallback(this);
-        // Start with 2160p23.98 YUV; format detection switches to whatever arrives.
-        if (input_->EnableVideoInput(bmdMode4K2160p2398, bmdFormat10BitYUV,
-                                     bmdVideoInputEnableFormatDetection) != S_OK ||
-            input_->StartStreams() != S_OK) {
-            KLOGE("decklink", "cannot start capture");
-            return false;
-        }
         info_.live = true;
         info_.width = 3840;
         info_.height = 2160;
         info_.fps = 24000.0 / 1001;
+        info_.provisional = true;
         info_.description = "DeckLink input " + std::to_string(index_);
+        meter_.format(info_.fps, steady_s());
+        const char *name = nullptr;
+        if (card_->GetDisplayName(&name) == S_OK && name) {
+            name_ = name;
+            free(const_cast<char *>(name));
+        }
+        input_->SetCallback(this);
+        // Start with 2160p23.98 YUV; format detection switches to whatever arrives.
+        if (input_->EnableVideoInput(mode_, format_, bmdVideoInputEnableFormatDetection) != S_OK ||
+            input_->StartStreams() != S_OK) {
+            KLOGE("decklink", "cannot start capture");
+            return false;
+        }
+        poll_ = std::thread([this] { poll_card(); });
         return true;
     }
 
@@ -191,6 +206,25 @@ public:
     {
         std::lock_guard<std::mutex> lk(m_);
         return info_;
+    }
+
+    bool capture_stats(CaptureStats *out) const override
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        meter_.read(*out, steady_s());
+        out->card = name_;
+        if (detected_ || !info_.provisional) {
+            out->width = info_.width;
+            out->height = info_.height;
+            out->format = format_name(captured_);
+        } else {
+            out->fps = 0; // nothing seen yet
+        }
+        out->temp_c = temp_c_;
+        out->pcie_gen = pcie_gen_;
+        out->pcie_lanes = pcie_lanes_;
+        out->problem = problem_;
+        return true;
     }
 
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
@@ -215,11 +249,35 @@ public:
     HRESULT VideoInputFormatChanged(BMDVideoInputFormatChangedEvents, IDeckLinkDisplayMode *mode,
                                     BMDDetectedVideoInputFormatFlags flags) override
     {
-        BMDPixelFormat pf = (flags & bmdDetectedVideoInputRGB444) ? bmdFormat12BitRGBLE : bmdFormat10BitYUV;
-        input_->PauseStreams();
-        input_->EnableVideoInput(mode->GetDisplayMode(), pf, bmdVideoInputEnableFormatDetection);
-        input_->FlushStreams();
-        input_->StartStreams();
+        const BMDPixelFormat pf = (flags & bmdDetectedVideoInputRGB444) ? bmdFormat12BitRGBLE : bmdFormat10BitYUV;
+        // The card can report a change that changes nothing here (seen: a Fire
+        // TV at 2160p23.98, again after every restart). Restarting for it
+        // brings the next report, one frame each: 8 frames a second instead of 24.
+        const bool same = mode->GetDisplayMode() == mode_ && pf == format_;
+        if (!same) {
+            input_->PauseStreams();
+            const HRESULT r = input_->EnableVideoInput(mode->GetDisplayMode(), pf, bmdVideoInputEnableFormatDetection);
+            input_->FlushStreams();
+            input_->StartStreams();
+            if (r != S_OK) {
+                KLOGW("decklink", "the card cannot capture %ldx%ld as %s (0x%x)", long(mode->GetWidth()),
+                      long(mode->GetHeight()), format_name(pf), unsigned(r));
+                mode_ = bmdModeUnknown; // whatever is reported next is tried
+                char why[160];
+                std::snprintf(why, sizeof why,
+                              "The card cannot capture %ldx%ld as %s. Set the source to another resolution or rate.",
+                              long(mode->GetWidth()), long(mode->GetHeight()), format_name(pf));
+                std::lock_guard<std::mutex> lk(m_);
+                problem_ = why;
+                refused_ = true;
+                return S_OK;
+            }
+            mode_ = mode->GetDisplayMode();
+            format_ = pf;
+        } else if (reported_) {
+            return S_OK;
+        }
+        reported_ = true;
         BMDTimeValue dur;
         BMDTimeScale scale;
         mode->GetFrameRate(&dur, &scale);
@@ -227,8 +285,12 @@ public:
         info_.width = int(mode->GetWidth());
         info_.height = int(mode->GetHeight());
         info_.fps = double(scale) / double(dur);
-        KLOGI("decklink", "input %dx%d @ %.3f, %s", info_.width, info_.height, info_.fps,
-              pf == bmdFormat12BitRGBLE ? "RGB 12-bit" : "YCbCr 4:2:2 10-bit");
+        captured_ = pf;
+        detected_ = true;
+        refused_ = false;
+        problem_.clear();
+        meter_.format(info_.fps, steady_s());
+        KLOGI("decklink", "input %dx%d @ %.3f, %s", info_.width, info_.height, info_.fps, format_name(pf));
         return S_OK;
     }
 
@@ -245,8 +307,10 @@ public:
         f->h = int(frame->GetHeight());
         f->rgb = frame->GetPixelFormat() == bmdFormat12BitRGBLE;
 
+        const double arrived = steady_s();
         BMDTimeValue t = 0, dur = 0;
-        if (frame->GetHardwareReferenceTimestamp(1000000, &t, &dur) == S_OK)
+        const bool stamped = frame->GetHardwareReferenceTimestamp(1000000, &t, &dur) == S_OK;
+        if (stamped)
             f->pts = double(t) / 1e6;
 
         IDeckLinkVideoFrameMetadataExtensions *meta = nullptr;
@@ -283,9 +347,13 @@ public:
 #endif
         std::lock_guard<std::mutex> lk(m_);
         info_.hdr = f->hdr;
+        info_.provisional = false; // what is captured is what the source sends
+        refused_ = false;
+        problem_.clear();
+        meter_.frame(arrived, stamped ? f->pts : -1);
         if (q_.size() >= 8) {
             q_.pop_front(); // the engine fell behind: keep the newest frames
-            dropped_++;
+            meter_.skip(arrived);
         }
         q_.push_back(std::move(f));
         cv_.notify_one();
@@ -301,6 +369,54 @@ public:
     ULONG Release() override { return --refs_; }
 
 private:
+    static double steady_s()
+    {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    static const char *format_name(BMDPixelFormat pf)
+    {
+        return pf == bmdFormat12BitRGBLE ? "RGB 4:4:4 12-bit" : "YCbCr 4:2:2 10-bit";
+    }
+
+    // The card's temperature and slot, every 2 s on a thread of its own: these
+    // ask the driver, which must hold up neither the picture nor the capture.
+    void poll_card()
+    {
+        IDeckLinkStatus *st = nullptr;
+        if (card_->QueryInterface(IID_IDeckLinkStatus, (void **)&st) != S_OK)
+            return;
+        std::unique_lock<std::mutex> lk(m_);
+        while (!quit_) {
+            lk.unlock();
+            int64_t temp = -1, gen = 0, lanes = 0;
+            bool locked = false;
+            if (st->GetInt(bmdDeckLinkStatusDeviceTemperature, &temp) != S_OK)
+                temp = -1;
+            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkSpeed, &gen) != S_OK)
+                gen = 0;
+            if (st->GetInt(bmdDeckLinkStatusPCIExpressLinkWidth, &lanes) != S_OK)
+                lanes = 0;
+            if (st->GetFlag(bmdDeckLinkStatusVideoInputSignalLocked, &locked) != S_OK)
+                locked = false;
+            lk.lock();
+            temp_c_ = int(temp);
+            pcie_gen_ = int(gen);
+            pcie_lanes_ = int(lanes);
+            if (!refused_) {
+                std::string why;
+                if (locked && detected_ && meter_.nothing_since_format(2, steady_s()))
+                    why = no_picture_reason(info_.width, info_.height, info_.fps,
+                                            captured_ == bmdFormat12BitRGBLE ? 4.5 : 8.0 / 3, pcie_gen_, pcie_lanes_);
+                if (!why.empty() && why != problem_)
+                    KLOGW("decklink", "%s", why.c_str());
+                problem_ = why;
+            }
+            poll_cv_.wait_for(lk, std::chrono::seconds(2), [&] { return quit_; });
+        }
+        lk.unlock();
+        st->Release();
+    }
+
     // Cards with SDI and HDMI capture from one connector at a time, and the
     // driver's choice may be SDI: take HDMI where this input has it. Not written
     // to the driver's preferences, so the configuration object is kept while
@@ -330,6 +446,12 @@ private:
             KLOGW("decklink", "input %d: the driver refused the HDMI connector", index_);
     }
 
+    // What the card captures now: set before the streams start, then only in
+    // the driver's callback.
+    BMDDisplayMode mode_ = bmdMode4K2160p2398;
+    BMDPixelFormat format_ = bmdFormat10BitYUV;
+    bool reported_ = false; // a detected format was logged
+
     int index_;
     IDeckLink *card_ = nullptr;
     IDeckLinkConfiguration *config_ = nullptr;
@@ -339,7 +461,17 @@ private:
     std::deque<std::unique_ptr<CapturedFrame>> q_;
     SourceInfo info_;
     int64_t next_index_ = 0;
-    int64_t dropped_ = 0;
+
+    // For capture_stats(); all under m_.
+    CaptureMeter meter_;
+    std::string name_, problem_;
+    BMDPixelFormat captured_ = bmdFormat10BitYUV;
+    bool detected_ = false; // the driver has reported the source's format
+    bool refused_ = false;  // problem_ is a mode the card turned down
+    int temp_c_ = -1, pcie_gen_ = 0, pcie_lanes_ = 0;
+    bool quit_ = false;
+    std::condition_variable poll_cv_;
+    std::thread poll_;
     std::atomic<ULONG> refs_{1};
 };
 

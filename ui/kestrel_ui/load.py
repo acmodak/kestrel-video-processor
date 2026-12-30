@@ -30,11 +30,13 @@ def _num(s):
 
 
 class Load:
-    def __init__(self, proc="/proc", sys="/sys", nvidia_smi=None, engine_name="kestreld", clock=time.monotonic):
+    def __init__(self, proc="/proc", sys="/sys", nvidia_smi=None, engine_name="kestreld", clock=time.monotonic,
+                 fan_file="/etc/kestrel/capture-fan"):
         self.proc = proc
         self.sys = sys
         self.engine_name = engine_name
         self.clock = clock
+        self.fan_file = fan_file
         self.nvidia_smi = nvidia_smi if nvidia_smi is not None else shutil.which("nvidia-smi")
         self._throttle_field = None
         self._prev = None  # (time, box (busy, total), engine ticks, {tid: ticks})
@@ -147,6 +149,36 @@ class Load:
                 return g
         return None
 
+    # ------------------------------------------------------------------ capture card's fan
+    def _capture_fan(self):
+        """The fan that cools the capture card. The card does not know it: it
+        hangs on a motherboard header, named in fan_file as "CHIP N" (hwmon
+        chip name or its start, header number), e.g. "nct6 1". None: not set up."""
+        try:
+            chip, n = self._read(self.fan_file).split()[:2]
+            n = int(n)
+        except (OSError, ValueError):
+            return None
+        root = os.path.join(self.sys, "class", "hwmon")
+        try:
+            dirs = sorted(os.listdir(root))
+        except OSError:
+            return None
+        for d in dirs:
+            d = os.path.join(root, d)
+            try:
+                if not self._read(os.path.join(d, "name")).startswith(chip):
+                    continue
+                fan = {"rpm": int(self._read(os.path.join(d, f"fan{n}_input")))}
+            except (OSError, ValueError):
+                continue
+            try:
+                fan["percent"] = round(int(self._read(os.path.join(d, f"pwm{n}"))) * 100 / 255)
+            except (OSError, ValueError):
+                pass  # a header without speed control
+            return fan
+        return None
+
     # ------------------------------------------------------------------ sample
     def sample(self):
         now = self.clock()
@@ -182,6 +214,9 @@ class Load:
         gpu = self._nvidia() or self._sysfs_gpu()
         if gpu:
             out["gpu"] = gpu
+        fan = self._capture_fan()
+        if fan:
+            out["capture_fan"] = fan
         with self._lock:
             self.latest = out
         return out
