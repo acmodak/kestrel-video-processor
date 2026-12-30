@@ -1588,6 +1588,8 @@ bool Engine::present_one()
             counters_.flow_late++;
         }
     }
+    // The same held moment again (paused): already counted.
+    const bool held = frozen_ && step.a == last_step_.a && step.t == last_step_.t;
     // Motion that could not be followed (a whip pan, a flash): like a cut.
     std::optional<PairMotion> motion;
     if (flow_used) {
@@ -1598,7 +1600,7 @@ bool Engine::present_one()
     if (cut_checkable) {
         if (synth && motion && !honours_cut(&*motion)) {
             cut_ignored = true;
-            counters_.cuts_ignored++;
+            counters_.cuts_ignored += !held;
         } else {
             synth = false;
             fallback = "scene-cut"; // also when the motion came late: it was a cut either way
@@ -1608,7 +1610,7 @@ bool Engine::present_one()
         motion->inconsistent * 100.0f > settings_.interp.flow_fail) {
         synth = false;
         fallback = "flow-fail";
-        counters_.flow_failed++;
+        counters_.flow_failed += !held;
     }
 
     const FrameRecord *nearest = (step.t < 0.5f || !B) ? A : B;
@@ -1817,8 +1819,10 @@ bool Engine::present_one()
         auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
         counters_.presented++;
         counters_.late_refreshes = refresh_.late();
-        if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_step_.a)
-            counters_.scene_cuts++;
+        if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_cut_) {
+            counters_.scene_cuts++; // once per cut, however long its frame is shown
+            last_cut_ = nearest->index;
+        }
         avg(times_.synth, t_synth);
         avg(times_.wait, t_wait);
         avg(times_.render, t_render);
@@ -2437,6 +2441,9 @@ void Engine::apply_transport()
             clock_.resume(now());
         KLOGI("engine", "%s", want ? "paused" : "playing");
     }
+    for (Pipeline *p : {pipeline_.get(), cmp_pipe_.get()})
+        if (p)
+            p->ai_set_held(frozen_);
     // Seek: drop everything in flight and start again at the target.
     if (seek_req_.exchange(false) && source_->can_seek()) {
         double to = seek_to_.load();
@@ -2444,6 +2451,7 @@ void Engine::apply_transport()
         flush_frames();
         source_->seek(to);
         tracker_.reset();
+        pipeline_->ai_settle();
         eof_ = false;
         ended_ = false;
         first_present_ = true;

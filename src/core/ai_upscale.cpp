@@ -2,6 +2,8 @@
 #include "core/ai_upscale.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 
 namespace kestrel {
 
@@ -31,19 +33,38 @@ std::string ai_not_used(const ScalingSettings &s, const AiContext &c, int w, int
         return "Upscale to display size is off";
     if (!c.blocked.empty())
         return c.blocked;
-    if (w <= 0 || h <= 0 || std::min(double(c.out_w) / w, double(c.out_h) / h) <= kAiMinScale)
-        return "the film is not enough smaller than the output";
+    const double scale = w > 0 && h > 0 ? std::min(double(c.out_w) / w, double(c.out_h) / h) : 1.0;
+    if (scale <= 1.0)
+        return "not needed: the film is already as large as the display";
+    if (scale <= kAiMinScale)
+        return "not needed: the film is only slightly smaller than the display";
     return {};
+}
+
+void AiBudget::settle(double fps)
+{
+    *this = {};
+    skip_ = int(std::ceil(kSettleS * (fps > 0 ? fps : 24.0)));
 }
 
 bool AiBudget::too_slow(double ms, double fps)
 {
+    if (skip_ > 0) {
+        // Shown, but not judged, and not carried into the average after it.
+        if (ms > 0)
+            avg_ = ms;
+        if (--skip_ == 0)
+            avg_ = 0;
+        return false;
+    }
     if (ms <= 0)
         return false;
     avg_ = avg_ == 0 ? ms : avg_ * 0.9 + ms * 0.1;
     const double frame = 1000.0 / (fps > 0 ? fps : 24.0);
-    over_ = avg_ > limit_ms(fps) ? over_ + 1 : 0;
-    return over_ >= (avg_ > frame ? kFramesFar : kFrames);
+    over_ = over_ << 1 | uint64_t(ms > limit_ms(fps));
+    far_ = far_ << 1 | uint64_t(ms > frame);
+    const auto among = [](uint64_t bits, int window) { return std::popcount(bits & ((uint64_t(1) << window) - 1)); };
+    return among(over_, kWindow) >= kOver || among(far_, kWindowFar) >= kOverFar;
 }
 
 } // namespace kestrel

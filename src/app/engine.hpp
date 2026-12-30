@@ -299,6 +299,7 @@ private:
                 dropped = 0, scene_cuts = 0, render_errors = 0;
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
+    int64_t last_cut_ = -1; // the last frame counted in scene_cuts
     ToneDecision last_tone_;
     pl_hdr_metadata src_meta_{}; // the source's own HDR10 metadata, last seen (under status_m_)
     ActiveArea last_area_;       // as shown (after the aspect lock)

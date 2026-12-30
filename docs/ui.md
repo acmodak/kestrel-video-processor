@@ -638,14 +638,16 @@ While AI upscaling is chosen, a line on this page says what it is doing: working
 and its GPU time per film frame, not used and why, or switched off for this
 film. It is switched off when the shader fails, or when its GPU time stays over
 40 % of a film frame (16.7 ms at 24 fps) for about two seconds: the rest is
-needed for Motion and the display. The film plays on with the normal upscaler.
+needed for Motion and the display. A short slow moment doesn't count, nor do
+the first two seconds after a pause, a seek or a change of model. The film plays on with the normal upscaler.
 The next film, or choosing it again, gives it another try. The same line is on
 the remote's Information page, and its time under Debug → Load.
 
 It can be switched while a film plays. While the film is paused, the frame on
 the screen is read again with the new choice (files only; with a capture input
 it shows once playing). The first use of a model builds its shaders, which can
-hold the picture for a moment.
+hold the picture for a few seconds. They are kept in `/var/cache/kestrel`, so
+that happens once, and again after a driver or Kestrel update changes them.
 
 ## Audio
 

@@ -52,13 +52,15 @@ void AiUpscaler::configure(const ScalingSettings &s, const AiContext &c)
     if (key != key_) {
         key_ = key;
         gave_up_ = logged_active_ = false;
-        budget_.reset();
+        settle();
         std::lock_guard<std::mutex> lk(m_);
         gpu_ms_ = 0;
         state_ = "off"; // until the next film frame says otherwise
         reason_.clear();
     }
-    if (choice != loaded_)
+    // Upscale switched off keeps the model: loading it again would hold the
+    // picture when it is switched back on.
+    if (s.ai_upscaler == "off" || (!choice.empty() && choice != loaded_))
         release();
     std::lock_guard<std::mutex> lk(m_);
     setting_ = s.ai_upscaler;
@@ -70,6 +72,13 @@ void AiUpscaler::configure(const ScalingSettings &s, const AiContext &c)
         state_ = s.ai_upscaler == "off" ? "off" : "idle";
         reason_ = state_ == "off" ? "" : why;
     }
+}
+
+void AiUpscaler::set_held(bool held)
+{
+    if (held_ != held)
+        settle();
+    held_ = held;
 }
 
 void AiUpscaler::say(const char *state, const std::string &reason)
@@ -137,6 +146,7 @@ bool AiUpscaler::load()
         return false;
     }
     loaded_ = ai_choice(s_);
+    settle();
     hook_ = *shader_;
     hook_.priv = this;
     hook_.hook = &AiUpscaler::run_hook;
@@ -197,13 +207,15 @@ bool AiUpscaler::render(const pl_frame &src, const pl_frame &dst, pl_render_para
         KLOGI("ai", "AI upscaling: %s, %.0fx%.0f -> %.0fx%.0f (first frame took %.0f ms to prepare)",
               ai_model_name(s_).c_str(), dst.crop.x1 / 2, dst.crop.y1 / 2, dst.crop.x1, dst.crop.y1,
               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        ctx_.shader_cache().save_soon();
     }
-    const bool slow = budget_.too_slow(double(ns) / 1e6, c_.fps);
+    const bool slow = !held_ && budget_.too_slow(double(ns) / 1e6, c_.fps);
     {
         std::lock_guard<std::mutex> lk(m_);
         state_ = "active";
         reason_.clear();
-        gpu_ms_ = budget_.average();
+        if (budget_.average() > 0)
+            gpu_ms_ = budget_.average();
     }
     if (slow && c_.deadline && c_.main) {
         char b[160];

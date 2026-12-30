@@ -26,6 +26,12 @@ public:
     // too slow another try.
     void configure(const ScalingSettings &s, const AiContext &c);
 
+    // The picture is held (paused): its frames are not judged for speed, nor
+    // are the first ones after it goes on.
+    void set_held(bool held);
+    // The film goes on somewhere else (a seek): start judging again.
+    void settle() { budget_.settle(c_.fps); }
+
     // Whether the w x h frame `src` is enlarged by the model (loads it on first use).
     bool wanted(const pl_frame &src, int w, int h);
     // Render `src` into `dst` (twice the size). false: it failed, and is off
@@ -49,6 +55,7 @@ private:
     AiContext c_;
     std::string key_;                 // film, model and Upscale the state below is for
     bool gave_up_ = false;
+    bool held_ = false;
     bool logged_active_ = false;
     pl_renderer rr_ = nullptr;
     const pl_hook *shader_ = nullptr; // as parsed

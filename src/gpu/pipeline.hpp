@@ -49,6 +49,8 @@ public:
 
     // What AI upscaling needs to know about the film and the output; call before configure().
     void set_ai_context(const AiContext &c) { ai_context_ = c; }
+    void ai_set_held(bool held) { ai_.set_held(held); }
+    void ai_settle() { ai_.settle(); }
     nlohmann::json ai_status() const { return ai_.status(); }
 
     // Convert a decoded/captured frame into the working format, enlarged by

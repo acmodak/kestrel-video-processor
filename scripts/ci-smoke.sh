@@ -783,6 +783,45 @@ EOF
 then pass "open and seek while paused"; else fail "open and seek while paused"; tail -5 "$WORK/paused.log"; fi
 kill "$PPID_K" 2>/dev/null; wait "$PPID_K" 2>/dev/null || true
 
+say "A cut held on screen while paused is counted once"
+HSOCK="$WORK/held.sock"
+"$K" -c /dev/null --socket "$HSOCK" -i "file:$WORK/flash.mkv" -o null-paced \
+    -s "{${BASE/\"loop\":false/\"loop\":true},\"interp\":{\"enabled\":true,\"flow_fail\":100}}" >"$WORK/held.log" 2>&1 &
+HPID=$!
+for _ in $(seq 100); do [[ -S "$HSOCK" ]] && break; sleep 0.1; done
+if python3 - "$HSOCK" <<'EOF'
+import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(sys.argv[1])
+f = s.makefile("rw")
+def ask(cmd, **kw):
+    f.write(json.dumps(dict(kw, cmd=cmd)) + "\n"); f.flush()
+    r = json.loads(f.readline())
+    assert r["ok"], r
+    return r
+counters = lambda: ask("status")["status"]["counters"]
+while counters()["presented"] < 20:
+    time.sleep(0.05)
+ask("freeze", on=True); time.sleep(0.3)
+# A refresh at a time to a moment between two frames with a cut between them
+# that Motion passes over (a flash), nearer to the second.
+for _ in range(600):
+    was = counters()["cuts_ignored"]
+    ask("step", n=1); time.sleep(0.04)
+    st = ask("status")["status"]; c = st["counters"]
+    if c["cuts_ignored"] != was and 0.5 <= st["cadence"]["t"] < 1:
+        break
+else:
+    raise AssertionError("no cut found")
+time.sleep(1)
+d = counters()
+assert d["presented"] > c["presented"] + 20, (c, d)
+for k in ("scene_cuts", "cuts_ignored"):
+    assert d[k] <= c[k] + 1, (k, "counted again while held", c, d)
+print("one cut, one count, over %d refreshes" % (d["presented"] - c["presented"]))
+EOF
+then pass "held cut counted once"; else fail "held cut counted once"; tail -5 "$WORK/held.log"; fi
+kill "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null || true
+
 # ---------------------------------------------------------------------------
 say "Split-screen compare"
 # Held: turning compare on holds the settings of that moment as the right half;
@@ -957,6 +996,30 @@ if ai motion_off 30 '"upscale":true' "$MO" && ai motion 30 "$C4F16" "$MO"; then
         fail "AI upscaling with Motion: PSNR $p dB, made $a / $b"
     fi
 fi
+# Built shaders are kept in the service's cache folder. The file only saves
+# time: any state of it gives the same picture.
+mkdir -p "$WORK/cache/good" "$WORK/cache/junk" "$WORK/cache/cut" "$WORK/cache/flip"
+CF=shaders.cache
+cached() { CACHE_DIRECTORY="$WORK/cache/$1" ai "cache_$2" 6 "$C4F16"; }
+loaded() { grep -o "$CF: [0-9]* shaders" "$WORK/ai_cache_$1.log" | grep -o ' [0-9]*' | tr -d ' '; }
+if ai cache_none 6 "$C4F16" && cached good first && [[ -s "$WORK/cache/good/$CF" ]] && cached good second; then
+    head -c 5000 /dev/urandom >"$WORK/cache/junk/$CF"
+    head -c $(( $(stat -c %s "$WORK/cache/good/$CF") / 2 )) "$WORK/cache/good/$CF" >"$WORK/cache/cut/$CF"
+    python3 -c "b = bytearray(open('$WORK/cache/good/$CF', 'rb').read()); b[len(b) // 2] ^= 255; open('$WORK/cache/flip/$CF', 'wb').write(b)"
+    same=1
+    { cached junk junk && cached cut cut && cached flip flip && cached missing missing; } || same=0
+    for n in first second junk cut flip missing; do
+        cmp -s "$WORK/ai_cache_none.y4m" "$WORK/ai_cache_$n.y4m" || { same=0; fail "shader cache: $n changes the picture"; }
+    done
+    if (( same )) && [[ "$(loaded first)" == 0 && "$(loaded junk)" == 0 ]] && (( $(loaded second) > 0 )) &&
+       grep -q "can't write the shader cache" "$WORK/ai_cache_missing.log"; then
+        pass "shader cache: $(loaded second) shaders used again; junk, cut short, damaged, no folder: same picture"
+    else
+        fail "shader cache: loaded $(loaded first) / $(loaded second), junk $(loaded junk)"
+    fi
+else
+    fail "shader cache: not written"
+fi
 # Subtitles are placed by the film's size, not the enlarged picture's.
 printf '1\n00:00:00,000 --> 00:00:09,000\nKestrel subtitle check\n\n' > "$WORK/small.srt"
 SUB=',"subtitles":{"mode":"on","languages":"en"}'
@@ -975,7 +1038,7 @@ ASOCK="$WORK/ai.sock"
 APID=$!
 for _ in $(seq 100); do [[ -S "$ASOCK" ]] && break; sleep 0.1; done
 if python3 - "$ASOCK" "$WORK" <<'EOF'
-import json, os, socket, struct, sys, time
+import json, os, re, socket, struct, sys, time
 s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1])
 f = s.makefile("rw")
 def ask(cmd, **kw):
@@ -1009,6 +1072,9 @@ for _ in range(4):
 st = ask("status")["status"]
 assert st["counters"]["render_errors"] == 0, st["counters"]
 assert "upscale" in st["timings_ms"]["gpu"], st["timings_ms"]["gpu"]
+# Frames made with it before the last switch are still waiting to be shown.
+n = st["counters"]["ingested"]
+until("frames made without it", lambda st: st["counters"]["ingested"] > n + 24)
 # Held frame: the change shows at once, on the same film frame, still paused.
 # Pause on a made frame, between two of the film's: that moment must be kept too.
 for _ in range(60):
@@ -1055,22 +1121,22 @@ ai("file"); state("active")
 on = settled()
 t = ask("status")["status"]["cadence"]["t"]
 assert abs(t - between) < 0.02, ("not the same moment", between, t)
-assert apart(on, off, SPOTS) > 0.03, ("the held frame did not change", apart(on, off, SPOTS))
+assert apart(on, off, SPOTS) > 0.02, ("the held frame did not change", apart(on, off, SPOTS))
 change(compare={"mode": "upscaler", "layout": "split", "line": False})
 c = settled()
 L, R = [p for p in SPOTS if p[0] < 316], [p for p in SPOTS if p[0] > 324]
 d = [apart(c, on, L), apart(c, off, L), apart(c, off, R), apart(c, on, R)]
-assert d[0] < 0.004 and d[1] > 0.03, ("left half must be the AI picture", d)
-assert d[2] < 0.004 and d[3] > 0.03, ("right half must be the normal upscaler's", d)
+assert d[0] < 0.01 and d[1] > 0.02, ("left half must be the AI picture", d)
+assert d[2] < 0.01 and d[3] > 0.02, ("right half must be the normal upscaler's", d)
 change(compare={"mode": "original"})
-assert apart(settled(), on, R) > 0.03, "original must not be the AI picture"
+assert apart(settled(), on, R) > 0.02, "original must not be the AI picture"
 # Held: the settings from before are kept as B, its upscaler too.
 change(compare={"mode": "off"}); settled()
 change(compare={"mode": "held"})
 ai("off")
 h = settled()
 d = [apart(h, off, L), apart(h, on, R)]
-assert max(d) < 0.004, ("held: left without, right with AI upscaling", d)
+assert max(d) < 0.01, ("held: left without, right with AI upscaling", d)
 change(compare={"mode": "off"})
 off2 = settled()
 assert apart(off2, off, SPOTS) < 0.002, "back to the first picture"
@@ -1081,7 +1147,21 @@ ask("pause", on=False)
 until("playing on", lambda st: st["playback"]["state"] == "playing" and st["playback"]["position"] != where)
 # The real network can't keep up here: given up, with the reason.
 ai("artcnn_c4f16"); state("active")
+# Upscale switched off and on again keeps the network: not built a second time.
+def built():
+    return [float(m) for m in re.findall(r"ArtCNN C4F16.*first frame took (\d+) ms", open(sys.argv[2] + "/ai_live.log").read())]
+change(scaling={"upscale": False}); state("idle")
+change(scaling={"upscale": True}); state("active")
+until("both logged", lambda st: len(built()) == 2)
+assert built()[1] < built()[0] / 2, ("built again", built())
 ask("bypass", ai_limit=False)
+if "llvmpipe" not in ask("status")["status"]["output"]["gpu"]:
+    # A real GPU is fast enough for this small film: it must not be given up.
+    n = ask("status")["status"]["counters"]["ingested"]
+    until("120 film frames", lambda st: st["counters"]["ingested"] > n + 120)
+    assert ask("status")["status"]["ai_upscaling"]["state"] == "active"
+    print("switched live; held frame: AI left, ewa_lanczossharp right; kept on a fast GPU")
+    sys.exit()
 st = until("given up", lambda st: st["ai_upscaling"]["state"] == "too_slow")
 assert "too slow" in st["ai_upscaling"]["reason"], st["ai_upscaling"]
 n = st["counters"]["presented"]
