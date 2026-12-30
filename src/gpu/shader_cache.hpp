@@ -38,7 +38,7 @@ private:
     pl_cache cache_ = nullptr;
     std::string path_;
     std::mutex save_m_;
-    uint64_t saved_ = 0;       // signature of what the file holds; under save_m_
+    uint64_t saved_ = 0;       // what the file holds, see contents(); under save_m_
     bool save_failed_ = false; // said once; under save_m_
     std::atomic<bool> saving_{false};
     std::thread saver_;

@@ -19,6 +19,10 @@ namespace {
 constexpr size_t kMaxObject = 1u << 20;
 constexpr size_t kMaxTotal = 32u << 20;
 constexpr size_t kMaxFile = 2 * kMaxTotal;
+
+// Tells whether anything was added. (pl_cache_signature() says it exactly, but
+// only libplacebo 7 has it; Ubuntu 24.04 has 6.338.)
+uint64_t contents(pl_cache c) { return uint64_t(pl_cache_objects(c)) << 40 ^ uint64_t(pl_cache_size(c)); }
 } // namespace
 
 std::string ShaderCache::default_dir()
@@ -55,7 +59,7 @@ void ShaderCache::open(pl_log log, pl_gpu gpu, const std::string &dir)
             KLOGW("gpu", "shader cache %s can't be used: shaders are built again", path_.c_str());
         }
     }
-    saved_ = pl_cache_signature(cache_);
+    saved_ = contents(cache_);
     KLOGI("gpu", "shader cache %s: %d shaders", path_.c_str(), objects());
     pl_gpu_set_cache(gpu, cache_);
 }
@@ -65,7 +69,7 @@ void ShaderCache::save()
     if (!cache_)
         return;
     std::lock_guard<std::mutex> lk(save_m_);
-    const uint64_t now = pl_cache_signature(cache_);
+    const uint64_t now = contents(cache_);
     if (now == saved_)
         return;
     // To memory first: the cache is locked meanwhile, and the display thread may need it.
