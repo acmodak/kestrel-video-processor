@@ -70,6 +70,7 @@ Installing creates the `kestrel` service user and these files:
 | `/usr/bin/kestreld`, `/usr/bin/kestrel-play` | engine, Kodi launcher |
 | `/etc/kestrel/kestrel.json` | settings (the web UI saves here; kept on upgrade) |
 | `/var/lib/kestrel/` | profiles, LUTs, resume positions (kept on upgrade) |
+| `/var/cache/kestrel/` | built shaders, so films and AI upscaling models start faster (safe to delete) |
 | `/usr/share/kestrel/` | web UI, default settings, Kodi file, model tools |
 | `/usr/lib/kestrel/` | plugins (`kestrel-tensorrt`, `kestrel-ncnn`) |
 | `kestreld.service`, `kestrel-ui.service` | the engine and the web UI (port 8080) |

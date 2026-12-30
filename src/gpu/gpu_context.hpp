@@ -2,6 +2,8 @@
 // Vulkan device and libplacebo objects shared by the whole pipeline.
 #pragma once
 
+#include "gpu/shader_cache.hpp"
+
 #include <libplacebo/dispatch.h>
 #include <libplacebo/log.h>
 #include <libplacebo/renderer.h>
@@ -41,6 +43,9 @@ public:
     pl_renderer renderer() const { return rr_; }
     std::string device_name() const { return device_name_; }
 
+    // Shaders kept between runs; does nothing outside the service.
+    ShaderCache &shader_cache() { return shader_cache_; }
+
     // Common formats.
     pl_fmt fmt_working() const { return fmt_working_; } // rgba16f: storable + sampleable
     pl_fmt fmt_readback() const { return fmt_readback_; } // rgba32f host-readable
@@ -66,6 +71,7 @@ public:
     uint64_t take_gpu_ns(GpuStage s);
 
 private:
+    ShaderCache shader_cache_;
     pl_log log_ = nullptr;
     pl_vk_inst inst_ = nullptr;
     pl_vulkan vk_ = nullptr;

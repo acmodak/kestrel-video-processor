@@ -50,6 +50,8 @@ make_image() {
              "$T/img/etc/systemd/system/kestreld.service.d" \
              "$T/img/etc/systemd/system/multi-user.target.wants" "$T/img/etc/udev/rules.d"
     echo '{"display":{"width":3840}}' >"$T/img/etc/kestrel/kestrel.json"
+    mkdir -p "$T/img/var/cache/kestrel"
+    echo x >"$T/img/var/cache/kestrel/shaders.cache"
     echo '{}' >"$T/img/var/lib/kestrel/auth.json"
     echo '<sources/>' >"$T/img/var/lib/kestrel/kodi/.kodi/userdata/sources.xml"
     printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/kestreld --cpu-latency-us off\n' \
@@ -84,6 +86,7 @@ absent /etc/udev/rules.d/60-kestrel.rules
 absent /etc/polkit-1/rules.d/60-kestrel.rules
 absent /etc/systemd/system/multi-user.target.wants/kestreld.service
 absent /var/lib/kestrel/source-install.txt
+absent /var/cache/kestrel
 exists /usr/local/bin/other-tool
 exists /usr/local/lib/systemd/system/other.service
 exists /etc/kestrel/kestrel.json

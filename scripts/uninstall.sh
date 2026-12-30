@@ -224,6 +224,9 @@ else
     fi
 fi
 
+# Only built shaders: made again when needed.
+if [[ -d "$R/var/cache/kestrel" ]]; then do_ rm -rf "$R/var/cache/kestrel"; fi
+
 sysctl_ daemon-reload
 if [[ -z "$R" && $DRY -eq 0 ]]; then
     udevadm control --reload 2>/dev/null || true

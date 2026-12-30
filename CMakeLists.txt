@@ -110,6 +110,7 @@ if(TRUE)
     src/gpu/warp_pass.cpp
     src/gpu/pipeline.cpp
     src/gpu/ai_upscaler.cpp
+    src/gpu/shader_cache.cpp
     src/io/display_vk.cpp
   )
   list(APPEND KESTREL_APP_LIBS PkgConfig::PLACEBO PkgConfig::VULKAN)
