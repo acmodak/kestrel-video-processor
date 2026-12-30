@@ -164,35 +164,48 @@ double Engine::now() const
 
 // ---- setup ---------------------------------------------------------------------
 
+// source_ changes hands only here, under status_m_: the control thread looks at
+// it for the status and to freeze. The old one is closed after the lock is let
+// go (closing a file or a capture card can take a while).
+void Engine::set_source(std::unique_ptr<VideoSource> next)
+{
+    {
+        std::lock_guard<std::mutex> lk(status_m_);
+        source_.swap(next);
+    }
+}
+
 bool Engine::open_source()
 {
+    std::unique_ptr<VideoSource> src; // not seen by the control thread until it is open
     const auto &in = settings_.input;
     const bool realtime = settings_.output.sink == "display" || settings_.output.sink == "window" ||
                           settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
-        source_ = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec,
+        src = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec,
                                      &settings_.subtitles);
 #else
         KLOGE("engine", "built without FFmpeg: no file playback");
         return false;
 #endif
     } else if (in.source == "idle") {
-        source_.reset();
+        set_source(nullptr);
+        std::lock_guard<std::mutex> lk(status_m_);
         src_info_ = {};
         src_info_.description = "idle";
         open_input_ = in;
         return true;
     } else if (in.source == "decklink") {
 #ifdef KESTREL_WITH_DECKLINK
-        source_ = make_decklink_source(in.decklink_device);
+        src = make_decklink_source(in.decklink_device);
 #else
         KLOGE("engine", "built without the DeckLink SDK: no capture");
         return false;
 #endif
     } else if (in.source == "v4l2") {
 #ifdef KESTREL_WITH_V4L2
-        source_ = make_v4l2_source(in.v4l2_device, in.capture_signal);
+        src = make_v4l2_source(in.v4l2_device, in.capture_signal);
 #else
         KLOGE("engine", "built without V4L2: no capture");
         return false;
@@ -200,33 +213,36 @@ bool Engine::open_source()
     } else if (in.source == "testcapture") {
         double a = 1e9, b = 1e9;
         std::sscanf(in.path.c_str(), "%lf-%lf", &a, &b);
-        source_ = make_testcapture_source(a, b);
+        src = make_testcapture_source(a, b);
     } else if (in.source == "kodi") {
 #ifdef KESTREL_WITH_WAYLAND
         if (in.kodi_host == "kestrel") {
             update_kodi_host();
             if (!kodi_host_)
                 return false;
-            source_ = make_kodi_host_source(kodi_host_);
+            src = make_kodi_host_source(kodi_host_);
         } else {
-            source_ = make_kodi_source(in.kodi_display);
+            src = make_kodi_source(in.kodi_display);
         }
 #else
         KLOGE("engine", "built without Wayland: no Kodi input");
         return false;
 #endif
     } else if (in.source == "patterns") {
-        source_ = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
+        src = make_setup_pattern_source(settings_.display.width, settings_.display.height, in.pattern,
                                             in.pattern_signal == "hdr10", in.pattern_level);
     } else {
-        source_ = make_testpattern_source(1920, 1080, 24000.0 / 1001.0, 0);
+        src = make_testpattern_source(1920, 1080, 24000.0 / 1001.0, 0);
     }
-    if (!source_ || !source_->open())
+    if (!src || !src->open())
         return false;
-    src_info_ = source_->info();
+    const SourceInfo info = src->info();
+    if (realtime && info.has_audio)
+        src->set_paused(true); // start audio with the first picture
+    set_source(std::move(src));
+    std::lock_guard<std::mutex> lk(status_m_);
+    src_info_ = info;
     open_input_ = in;
-    if (realtime && src_info_.has_audio)
-        source_->set_paused(true); // start audio with the first picture
     return true;
 }
 
@@ -1954,7 +1970,7 @@ void Engine::restart_source()
     pl_gpu gpu = ctx_->gpu();
     if (source_)
         source_->release_gpu(gpu);
-    source_.reset();
+    set_source(nullptr);
     shown_ratio_ = 0;
     pipeline_->set_subtitles({});
     lens_.reset();
@@ -1980,7 +1996,7 @@ void Engine::restart_source()
         KLOGE("engine", "cannot open the new input (%s%s%s); black until another is chosen",
               settings_.input.source.c_str(), settings_.input.source == "file" ? ": " : "",
               settings_.input.source == "file" ? settings_.input.path.c_str() : "");
-        source_.reset();
+        set_source(nullptr);
         // Black, not the last picture: a frozen Kodi menu looked like Kodi had
         // stopped answering.
         if (sink_ && sink_->realtime())
@@ -3326,7 +3342,10 @@ json Engine::handle(const json &req)
     }
     if (cmd == "freeze") {
         frozen_ = req.value("on", true);
-        source_->set_paused(frozen_);
+        // None while a film loops, the input changes or nothing plays.
+        std::lock_guard<std::mutex> lk(status_m_);
+        if (source_)
+            source_->set_paused(frozen_);
         return {{"ok", true}, {"frozen", frozen_.load()}};
     }
     if (cmd == "step") {

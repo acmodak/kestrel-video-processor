@@ -802,22 +802,31 @@ def ask(cmd, **kw):
     assert r["ok"], r
     return r
 counters = lambda: ask("status")["status"]["counters"]
-while counters()["presented"] < 20:
-    time.sleep(0.05)
-ask("freeze", on=True); time.sleep(0.3)
+def shown(n):  # wait until n more refreshes were shown, however slow the machine
+    p, until = counters()["presented"], time.time() + 20
+    while counters()["presented"] < p + n:
+        assert time.time() < until, "nothing shown any more"
+        time.sleep(0.01)
 # A refresh at a time to a moment between two frames with a cut between them
-# that Motion passes over (a flash), nearer to the second.
-for _ in range(600):
-    was = counters()["cuts_ignored"]
-    ask("step", n=1); time.sleep(0.04)
-    st = ask("status")["status"]; c = st["counters"]
-    if c["cuts_ignored"] != was and 0.5 <= st["cadence"]["t"] < 1:
-        break
-else:
+# that Motion passes over (a flash), nearer to the second. A held film does not
+# loop: at its end, let it play on and hold it again.
+def find_cut():
+    for _ in range(20):
+        ask("freeze", on=False); shown(20)
+        ask("freeze", on=True); shown(2)
+        still, last = 0, None
+        while still < 10:
+            was = counters()["cuts_ignored"]
+            ask("step", n=1); shown(2)
+            st = ask("status")["status"]; c = st["counters"]
+            if c["cuts_ignored"] != was and 0.5 <= st["cadence"]["t"] < 1:
+                return c
+            still = still + 1 if st["cadence"] == last else 0
+            last = st["cadence"]
     raise AssertionError("no cut found")
-time.sleep(1)
+c = find_cut()
+shown(21)
 d = counters()
-assert d["presented"] > c["presented"] + 20, (c, d)
 for k in ("scene_cuts", "cuts_ignored"):
     assert d[k] <= c[k] + 1, (k, "counted again while held", c, d)
 print("one cut, one count, over %d refreshes" % (d["presented"] - c["presented"]))

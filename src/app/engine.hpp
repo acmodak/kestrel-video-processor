@@ -148,6 +148,7 @@ private:
     bool alt_wanted_ = false;      // side B's film frames are made differently from side A's
     std::string ai_made_;          // how film frames are made now, for both sides
     bool open_source();
+    void set_source(std::unique_ptr<VideoSource> next);
     nlohmann::json status_json();
     nlohmann::json scopes_json(int preview_w, const WaveformParams &wf, int analysis_w = 0, int preview_every_ms = 200);
     // How far each pair's motion can be trusted, and how fast it is (picture
