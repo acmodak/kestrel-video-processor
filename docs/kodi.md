@@ -121,6 +121,39 @@ gets ordinary key presses from Kestrel's keyboard (US layout).
 - A **CEC adapter** (Pulse-Eight USB) still talks to Kodi directly; its keys
   reach Kodi only, not Kestrel during a film.
 
+### Kestrel's menu from Kodi
+
+Kestrel's on-screen menu (picture, shape, motion, geometry patterns,
+information) opens over Kodi's menus too, from a "Kestrel" item in Kodi. It is
+drawn through the same chain as the menus behind it, so geometry and HDR
+settings can be checked against them. While it is open the remote works
+Kestrel's menu; **Back** at its first page, **Menu**, or 30 seconds without a
+key closes it, and the keys go back to Kodi.
+
+1. **The add-on.** `kestrel-kodi.service` copies `script.kestrel.osd` into
+   Kodi's add-ons at every start (`/usr/share/kestrel/kodi/script.kestrel.osd`;
+   for Kodi on a desktop, copy it to `~/.kodi/addons/` yourself, and the user
+   needs group `kestrel`). Kodi lists a new add-on as disabled: enable it once
+   in Add-ons → My add-ons → Program add-ons → **Kestrel** → Enable. Started
+   from there, it opens the menu.
+2. **A home menu item.** In the skin's menu editor, add an item with the
+   custom action `RunScript(script.kestrel.osd)`. Arctic Fuse 2 and Estuary
+   (through Skin Shortcuts) offer this; most skins can also pick the add-on
+   itself as the item.
+3. **A remote button (optional).** `/usr/share/kestrel/kodi/kestrel-keymap.xml`
+   opens it on a long press of Menu (a short press stays Kodi's context menu).
+   Copy it to `/var/lib/kestrel/kodi/.kodi/userdata/keymaps/` and restart
+   Kodi. Any other key works the same way: `RunScript(script.kestrel.osd)`.
+
+The add-on sends the key `osd` to the control socket
+(`{"cmd":"key","name":"osd"}`); the web UI (`POST /api/key/osd`) and the
+automation protocol (`KEY osd`) take it too, so a control system can open the
+menu as well. Unlike `menu`, `osd` is never passed to Kodi.
+
+This needs Kodi inside Kestrel: with Kodi on a desktop and Kestrel as a
+window, Kestrel's window is hidden while Kodi's menus are shown, so its menu
+only appears during a film.
+
 ### What to check on the box (first run)
 
 - `journalctl -u kestrel-kodi`: Kodi starts and stays up (`kodi.log` is in

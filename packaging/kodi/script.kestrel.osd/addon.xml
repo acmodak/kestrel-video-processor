@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<addon id="script.kestrel.osd" name="Kestrel" version="1.0.0" provider-name="Kestrel">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.script" library="default.py">
+    <provides>executable</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Open Kestrel's on-screen menu over Kodi's.</summary>
+    <description lang="en_GB">Opens Kestrel's own menu (picture, shape, motion, geometry patterns, information) on top of Kodi's menus. The remote then works Kestrel's menu; Back or Menu returns to Kodi. Needs Kodi inside Kestrel (docs/kodi.md).</description>
+    <license>GPL-3.0-or-later</license>
+    <platform>linux</platform>
+  </extension>
+</addon>
