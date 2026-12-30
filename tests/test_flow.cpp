@@ -365,3 +365,42 @@ TEST(flow_pad_centres_repeats_edges_and_crops_back)
     crop_planes(pad.data(), planes, pw, ph, back.data(), w, h);
     CHECK(back == src);
 }
+
+// A picture that doesn't fit the engine is shrunk keeping its shape; one that
+// fits is left alone (never enlarged).
+TEST(flow_fit_size_shrinks_only_what_does_not_fit)
+{
+    auto eq = [](FitSize f, int w, int h) { return f.w == w && f.h == h; };
+    CHECK(eq(fit_size(960, 540, 960, 540), 960, 540)); // 16:9, exact
+    CHECK(eq(fit_size(960, 520, 960, 540), 960, 520)); // 1.85: padded, not scaled
+    CHECK(eq(fit_size(960, 640, 960, 540), 810, 540)); // NTSC DVD 720x480
+    CHECK(eq(fit_size(960, 768, 960, 540), 675, 540)); // PAL DVD 720x576
+    CHECK(eq(fit_size(960, 720, 960, 540), 720, 540)); // 4:3
+    CHECK(eq(fit_size(1280, 536, 960, 540), 960, 402)); // too wide: fit the width
+}
+
+// Bilinear resizing keeps a plane's linear ramp a ramp (so motion vectors
+// resampled from it stay smooth), and a constant plane constant.
+TEST(flow_resize_planes_keeps_ramps_and_constants)
+{
+    const int w = 16, h = 12, dw = 12, dh = 9;
+    std::vector<float> src(size_t(2) * w * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            src[size_t(y) * w + x] = float(x); // plane 0: ramp in x
+            src[size_t(w) * h + size_t(y) * w + x] = 3.5f; // plane 1: constant
+        }
+    std::vector<float> dst(size_t(2) * dw * dh, -1.0f);
+    resize_planes(src.data(), 2, w, h, dst.data(), dw, dh);
+    const float s = float(w) / dw;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++) {
+            const float want = std::clamp((x + 0.5f) * s - 0.5f, 0.0f, float(w - 1));
+            CHECK(std::fabs(dst[size_t(y) * dw + x] - want) < 1e-4f);
+            CHECK(std::fabs(dst[size_t(dw) * dh + size_t(y) * dw + x] - 3.5f) < 1e-6f);
+        }
+    // Same size back and forth is the identity.
+    std::vector<float> same(src.size(), -1.0f);
+    resize_planes(src.data(), 2, w, h, same.data(), w, h);
+    CHECK(same == src);
+}

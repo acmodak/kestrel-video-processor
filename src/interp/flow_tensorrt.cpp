@@ -67,8 +67,9 @@ public:
         w_ = w;
         h_ = h;
         // A RIFE export has a fixed size; the picture's height follows the film's
-        // shape. Run at the engine's own size and centre smaller pictures in it
-        // (flow_pad.hpp), so one engine serves every aspect ratio.
+        // shape. Run at the engine's own size: shrink a picture that is bigger
+        // (a 4:3 or DVD source), then centre it (flow_pad.hpp), so one engine
+        // serves every shape.
         const nvinfer1::Dims dims = engine_->getTensorShape("img0");
         if (dims.nbDims == 4 && dims.d[2] > 0 && dims.d[3] > 0) {
             ew_ = int(dims.d[3]);
@@ -77,11 +78,9 @@ public:
             ew_ = w;
             eh_ = h;
         }
-        if (w > ew_ || h > eh_) {
-            KLOGE("tensorrt", "engine is %dx%d, too small for %dx%d (lower interp.flow_width or rebuild it)", ew_,
-                  eh_, w, h);
-            return false;
-        }
+        const FitSize fit = fit_size(w, h, ew_, eh_);
+        fw_ = fit.w;
+        fh_ = fit.h;
         nvinfer1::Dims4 in{1, 3, eh_, ew_};
         if (!ctx_->setInputShape("img0", in) || !ctx_->setInputShape("img1", in)) {
             KLOGE("tensorrt", "engine does not accept %dx%d", ew_, eh_);
@@ -102,6 +101,13 @@ public:
         if (padded()) {
             pad0_.resize(px * 3);
             pad1_.resize(px * 3);
+        }
+        if (scaled()) {
+            fit0_.resize(size_t(fw_) * fh_ * 3);
+            fit1_.resize(size_t(fw_) * fh_ * 3);
+            KLOGI("tensorrt", "RIFE engine %s ready: %dx%d shrunk to %dx%d%s in its %dx%d", path.c_str(), w, h, fw_,
+                  fh_, padded() ? " and centred" : "", ew_, eh_);
+        } else if (padded()) {
             KLOGI("tensorrt", "RIFE engine %s ready: %dx%d centred in its %dx%d", path.c_str(), w, h, ew_, eh_);
         } else {
             KLOGI("tensorrt", "RIFE engine %s ready at %dx%d", path.c_str(), w, h);
@@ -122,9 +128,15 @@ public:
             return false;
         const size_t epx = size_t(ew_) * eh_;
         const float *in0 = a.data.data(), *in1 = b.data.data();
+        if (scaled()) {
+            resize_planes(in0, 3, w_, h_, fit0_.data(), fw_, fh_);
+            resize_planes(in1, 3, w_, h_, fit1_.data(), fw_, fh_);
+            in0 = fit0_.data();
+            in1 = fit1_.data();
+        }
         if (padded()) {
-            pad_planes(in0, 3, w_, h_, pad0_.data(), ew_, eh_);
-            pad_planes(in1, 3, w_, h_, pad1_.data(), ew_, eh_);
+            pad_planes(in0, 3, fw_, fh_, pad0_.data(), ew_, eh_);
+            pad_planes(in1, 3, fw_, fh_, pad1_.data(), ew_, eh_);
             in0 = pad0_.data();
             in1 = pad1_.data();
         }
@@ -136,16 +148,26 @@ public:
         cudaMemcpyAsync(mask_.data(), d_mask_, epx * sizeof(float), cudaMemcpyDeviceToHost, stream_);
         if (cudaStreamSynchronize(stream_) != cudaSuccess)
             return false;
-        const size_t px = size_t(w_) * h_;
+        const size_t px = size_t(w_) * h_, fpx = size_t(fw_) * fh_;
         const float *flow = flow_.data(), *mask = mask_.data();
         if (padded()) {
-            crop_flow_.resize(px * 4);
-            crop_mask_.resize(px);
-            crop_planes(flow_.data(), 4, ew_, eh_, crop_flow_.data(), w_, h_);
-            crop_planes(mask_.data(), 1, ew_, eh_, crop_mask_.data(), w_, h_);
+            crop_flow_.resize(fpx * 4);
+            crop_mask_.resize(fpx);
+            crop_planes(flow_.data(), 4, ew_, eh_, crop_flow_.data(), fw_, fh_);
+            crop_planes(mask_.data(), 1, ew_, eh_, crop_mask_.data(), fw_, fh_);
             flow = crop_flow_.data();
             mask = crop_mask_.data();
         }
+        if (scaled()) {
+            big_flow_.resize(px * 4);
+            big_mask_.resize(px);
+            resize_planes(flow, 4, fw_, fh_, big_flow_.data(), w_, h_);
+            resize_planes(mask, 1, fw_, fh_, big_mask_.data(), w_, h_);
+            flow = big_flow_.data();
+            mask = big_mask_.data();
+        }
+        // Motion is in pixels of the size it was estimated at: back to the picture's.
+        const float kx = float(w_) / fw_, ky = float(h_) / fh_;
         out.width = w_;
         out.height = h_;
         out.fwd.resize(px * 2);
@@ -156,22 +178,24 @@ public:
         out.mask.resize(px);
         const float *f0x = flow, *f0y = flow + px, *f1x = flow + 2 * px, *f1y = flow + 3 * px;
         for (size_t i = 0; i < px; i++) {
-            float vx = f1x[i] - f0x[i], vy = f1y[i] - f0y[i];
+            const float m0x = f0x[i] * kx, m0y = f0y[i] * ky, m1x = f1x[i] * kx, m1y = f1y[i] * ky;
+            const float vx = m1x - m0x, vy = m1y - m0y;
             out.fwd[i * 2] = vx;
             out.fwd[i * 2 + 1] = vy;
             out.bwd[i * 2] = -vx;
             out.bwd[i * 2 + 1] = -vy;
-            out.mid0[i * 2] = f0x[i];
-            out.mid0[i * 2 + 1] = f0y[i];
-            out.mid1[i * 2] = f1x[i];
-            out.mid1[i * 2 + 1] = f1y[i];
+            out.mid0[i * 2] = m0x;
+            out.mid0[i * 2 + 1] = m0y;
+            out.mid1[i * 2] = m1x;
+            out.mid1[i * 2 + 1] = m1y;
             out.mask[i] = std::min(1.0f, std::max(0.0f, mask[i]));
         }
         return true;
     }
 
 private:
-    bool padded() const { return ew_ != w_ || eh_ != h_; }
+    bool scaled() const { return fw_ != w_ || fh_ != h_; } // shrunk to fit the engine
+    bool padded() const { return ew_ != fw_ || eh_ != fh_; } // centred in the engine
 
     TrtLogger logger_;
     nvinfer1::IRuntime *runtime_ = nullptr;
@@ -181,8 +205,11 @@ private:
     void *d_img0_ = nullptr, *d_img1_ = nullptr, *d_flow_ = nullptr, *d_mask_ = nullptr;
     std::vector<float> mask_, flow_;                   // engine size
     std::vector<float> pad0_, pad1_;                   // inputs, engine size (when padded)
-    std::vector<float> crop_flow_, crop_mask_;         // outputs, picture size (when padded)
+    std::vector<float> fit0_, fit1_;                   // inputs, fitted size (when scaled)
+    std::vector<float> crop_flow_, crop_mask_;         // outputs, fitted size (when padded)
+    std::vector<float> big_flow_, big_mask_;           // outputs, picture size (when scaled)
     int w_ = 0, h_ = 0;   // the picture
+    int fw_ = 0, fh_ = 0; // the picture shrunk to fit the engine (= w_, h_ when it fits)
     int ew_ = 0, eh_ = 0; // the engine's input
 };
 
