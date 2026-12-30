@@ -36,92 +36,113 @@ FlowImage to_luma(const FlowImage &in)
     return out;
 }
 
+// The value nth_element would put at position k, with far fewer moves: count
+// into bins first, then sort out only the bin that holds it. Same result.
+static float kth_smallest(const std::vector<float> &v, size_t k)
+{
+    constexpr int kBins = 4096;
+    constexpr float kPerPixel = 16.0f; // bins per flow pixel: 1/16 px up to 256 px
+    static thread_local std::vector<uint32_t> bins;
+    bins.assign(kBins, 0);
+    const auto bin = [](float x) { return int(std::min(x * kPerPixel, float(kBins - 1))); };
+    for (float x : v)
+        bins[size_t(bin(x))]++;
+    int b = 0;
+    while (k >= bins[size_t(b)])
+        k -= bins[size_t(b++)];
+    static thread_local std::vector<float> in;
+    in.clear();
+    in.reserve(v.size()); // once: see `speeds` below
+    for (float x : v)
+        if (bin(x) == b)
+            in.push_back(x);
+    std::nth_element(in.begin(), in.begin() + std::ptrdiff_t(k), in.end());
+    return in[k];
+}
+
 FlowStats measure_flow(const FlowField &f)
 {
     FlowStats st;
     if (!f.valid() || f.bwd.size() != f.fwd.size())
         return st;
     const int w = f.width, h = f.height;
-    // Bilinear sample of the backward field at (x, y), clamped to the edge,
-    // like the synthesis shader's texture().
-    auto bwd_at = [&](float x, float y, float &u, float &v) {
-        x = std::clamp(x, 0.0f, float(w - 1));
-        y = std::clamp(y, 0.0f, float(h - 1));
-        int x0 = std::min(int(x), w - 2 < 0 ? 0 : w - 2), y0 = std::min(int(y), h - 2 < 0 ? 0 : h - 2);
-        int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
-        float fx = x - x0, fy = y - y0;
-        auto at = [&](int xx, int yy, int c) { return f.bwd[(size_t(yy) * w + xx) * 2 + c]; };
-        for (int c = 0; c < 2; c++) {
-            float top = at(x0, y0, c) + (at(x1, y0, c) - at(x0, y0, c)) * fx;
-            float bot = at(x0, y1, c) + (at(x1, y1, c) - at(x0, y1, c)) * fx;
-            (c == 0 ? u : v) = top + (bot - top) * fy;
-        }
-    };
+    const float *fwd = f.fwd.data(), *bwd = f.bwd.data();
+    const float xmax = float(w - 1), ymax = float(h - 1);
+    const int right = w > 1 ? 2 : 0;               // to the next pixel, in floats
+    const size_t down = h > 1 ? size_t(w) * 2 : 0; // to the next row
     // Kept between calls (one per thread): a fresh 2 MB vector per pair at 960
     // was mapped and given back to the kernel every pair, and those mmap/munmap
     // calls stall the present thread's driver calls (see Engine::flow_retired_).
     static thread_local std::vector<float> speeds;
-    speeds.clear();
-    speeds.reserve(size_t(w) * h);
-    size_t counted = 0, bad = 0;
+    speeds.resize(size_t(w) * h);
+    size_t counted = 0, bad = 0, good = 0;
     for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            const size_t i = (size_t(y) * w + x) * 2;
-            const float dx = f.fwd[i], dy = f.fwd[i + 1];
-            // NaN motion (a broken estimate) fails every comparison, so it is
-            // caught here before it could become an index: it disagrees.
-            if (!std::isfinite(dx) || !std::isfinite(dy)) {
-                counted++;
-                bad++;
-                continue;
-            }
+        for (int x = 0; x < w; x++, fwd += 2) {
+            const float dx = fwd[0], dy = fwd[1];
             const float tx = x + dx, ty = y + dy;
-            if (tx < 0 || ty < 0 || tx > w - 1 || ty > h - 1)
+            // Written so that NaN motion (a broken estimate) goes in here, before
+            // it could become an index.
+            if (!(tx >= 0 && ty >= 0 && tx <= xmax && ty <= ymax)) {
+                if (!std::isfinite(dx) || !std::isfinite(dy)) { // it disagrees
+                    counted++;
+                    bad++;
+                }
                 continue; // moved out of the picture: nothing to compare with
-            float bu, bv;
-            bwd_at(tx, ty, bu, bv);
-            const float mag = std::hypot(dx, dy);
-            const float err = std::hypot(dx + bu, dy + bv);
+            }
+            // Bilinear sample of the backward field there, like the synthesis
+            // shader's texture().
+            const int x0 = std::min(int(tx), std::max(w - 2, 0)), y0 = std::min(int(ty), std::max(h - 2, 0));
+            const float fx = tx - x0, fy = ty - y0;
+            const float *p = bwd + (size_t(y0) * w + x0) * 2, *q = p + down;
+            const float tu = p[0] + (p[right] - p[0]) * fx, tv = p[1] + (p[right + 1] - p[1]) * fx;
+            const float bu = q[0] + (q[right] - q[0]) * fx, bv = q[1] + (q[right + 1] - q[1]) * fx;
+            const float ex = dx + (tu + (bu - tu) * fy), ey = dy + (tv + (bv - tv) * fy);
+            const float mag = std::sqrt(dx * dx + dy * dy);
+            const float err = std::sqrt(ex * ex + ey * ey);
             counted++;
             // One flow pixel, plus a little for fast motion (estimates of large
             // motion are less exact without being wrong). Written so a NaN
             // backward motion counts as disagreeing.
-            if (!(err <= 1.0f + 0.1f * mag))
-                bad++;
-            else
-                speeds.push_back(mag);
+            const bool agrees = err <= 1.0f + 0.1f * mag;
+            bad += !agrees;
+            speeds[good] = mag;
+            good += agrees;
         }
     if (counted == 0)
         return st;
     st.inconsistent = float(double(bad) / double(counted));
-    if (!speeds.empty()) {
-        auto k = speeds.begin() + std::ptrdiff_t(speeds.size() * 9 / 10);
-        if (k == speeds.end())
-            --k;
-        std::nth_element(speeds.begin(), k, speeds.end());
-        st.speed = *k;
-    }
+    speeds.resize(good);
+    if (good)
+        st.speed = kth_smallest(speeds, std::min(good * 9 / 10, good - 1));
     return st;
 }
 
 namespace {
 
-// Luma of a flow image at (x, y), bilinear, clamped to the edge.
+// Luma of a flow image at (x, y), bilinear, clamped to the edge. Luma is
+// worked out once for the whole picture: every pixel is read several times.
 struct LumaSampler {
-    const FlowImage &im;
-    float at(int x, int y) const
+    int width, height;
+    const float *luma;
+    LumaSampler(const FlowImage &im, std::vector<float> &store) : width(im.width), height(im.height), luma(im.plane(0))
     {
-        const size_t i = size_t(y) * im.width + x;
         if (im.channels < 3)
-            return im.plane(0)[i];
-        return 0.2627f * im.plane(0)[i] + 0.6780f * im.plane(1)[i] + 0.0593f * im.plane(2)[i];
+            return;
+        const size_t n = size_t(width) * height;
+        store.resize(n);
+        const float *r = im.plane(0), *g = im.plane(1), *b = im.plane(2);
+        float *out = store.data();
+        for (size_t i = 0; i < n; i++)
+            out[i] = 0.2627f * r[i] + 0.6780f * g[i] + 0.0593f * b[i];
+        luma = out;
     }
+    float at(int x, int y) const { return luma[size_t(y) * width + x]; }
     float sample(float x, float y) const
     {
-        x = std::clamp(x, 0.0f, float(im.width - 1));
-        y = std::clamp(y, 0.0f, float(im.height - 1));
+        x = std::clamp(x, 0.0f, float(width - 1));
+        y = std::clamp(y, 0.0f, float(height - 1));
         const int x0 = int(x), y0 = int(y);
-        const int x1 = std::min(x0 + 1, im.width - 1), y1 = std::min(y0 + 1, im.height - 1);
+        const int x1 = std::min(x0 + 1, width - 1), y1 = std::min(y0 + 1, height - 1);
         const float fx = x - float(x0), fy = y - float(y0);
         const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
         const float bot = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
@@ -133,23 +154,29 @@ struct LumaSampler {
 
 // Correlation of two block-averaged pictures (no motion applied). NaN when
 // either is flat.
-static float coarse_match(const FlowImage &a, const FlowImage &b)
+static float coarse_match(const LumaSampler &sa, const LumaSampler &sb)
 {
-    const int w = a.width, h = a.height;
+    const int w = sa.width, h = sa.height;
     // Blocks of about a 24th of the width: a few pixels of motion move little
     // light between blocks, a different shot changes the whole pattern.
     const int bs = std::max(2, w / 24);
     const int bw = w / bs, bh = h / bs;
     if (bw < 4 || bh < 2)
         return std::numeric_limits<float>::quiet_NaN();
-    const LumaSampler sa{a}, sb{b};
     std::vector<double> va(size_t(bw) * bh, 0.0), vb(va.size(), 0.0);
-    for (int y = 0; y < bh * bs; y++)
-        for (int x = 0; x < bw * bs; x++) {
-            const size_t k = size_t(y / bs) * bw + x / bs;
-            va[k] += sa.at(x, y);
-            vb[k] += sb.at(x, y);
+    for (int y = 0; y < bh * bs; y++) {
+        const float *pa = sa.luma + size_t(y) * w, *pb = sb.luma + size_t(y) * w;
+        for (int bx = 0; bx < bw; bx++, pa += bs, pb += bs) {
+            const size_t k = size_t(y / bs) * bw + bx;
+            double ta = va[k], tb = vb[k];
+            for (int x = 0; x < bs; x++) {
+                ta += pa[x];
+                tb += pb[x];
+            }
+            va[k] = ta;
+            vb[k] = tb;
         }
+    }
     const double n = double(va.size());
     double ma = 0, mb = 0;
     for (size_t k = 0; k < va.size(); k++) {
@@ -180,7 +207,8 @@ float motion_match(const FlowImage &a, const FlowImage &b, const FlowField &f)
         return nan;
     const int w = f.width, h = f.height;
     const bool mid = f.has_mid();
-    const LumaSampler sa{a}, sb{b};
+    static thread_local std::vector<float> la, lb; // kept: see measure_flow
+    const LumaSampler sa(a, la), sb(b, lb);
     // Every second pixel each way is plenty for one number, and keeps this
     // well under a millisecond at the usual flow sizes.
     double n = 0, ma = 0, mb = 0, saa = 0, sbb = 0, sab = 0;
@@ -226,7 +254,7 @@ float motion_match(const FlowImage &a, const FlowImage &b, const FlowField &f)
     // An estimator can bend one shot into something like another (large,
     // made-up motion across a cut), so the pictures must also agree coarsely
     // without any motion: the lower of the two counts.
-    const float coarse = coarse_match(a, b);
+    const float coarse = coarse_match(sa, sb);
     if (!std::isfinite(coarse))
         return nan;
     return std::min(warped, coarse);
