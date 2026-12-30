@@ -78,7 +78,16 @@ See /usr/share/doc/kestrel/install.md.")
 set(CPACK_DEBIAN_NCNN_PACKAGE_CONTROL_EXTRA
   "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postrm")
 
-install(FILES packaging/debian/copyright DESTINATION share/doc/kestrel COMPONENT kestrel)
+# libplacebo is linked into kestreld: its licence goes into the copyright file.
+file(READ "${CMAKE_SOURCE_DIR}/packaging/debian/copyright" _cr)
+set(_lic "${_placebo_dir}/share/licenses/libplacebo-LICENSE.txt")
+if(EXISTS "${_lic}")
+  file(READ "${_lic}" _text)
+  string(APPEND _cr "\n\nkestreld contains libplacebo (https://github.com/haasn/libplacebo), changed by third_party/libplacebo in Kestrel's source, under these terms:\n\n${_text}")
+endif()
+file(WRITE "${CMAKE_BINARY_DIR}/kestrel-copyright" "${_cr}")
+install(FILES "${CMAKE_BINARY_DIR}/kestrel-copyright" DESTINATION share/doc/kestrel
+        RENAME copyright COMPONENT kestrel)
 install(FILES packaging/debian/copyright DESTINATION share/doc/kestrel-tensorrt COMPONENT tensorrt)
 if(KESTREL_WITH_NCNN)
   # ncnn and glslang are linked into the plugin: their licences go into its

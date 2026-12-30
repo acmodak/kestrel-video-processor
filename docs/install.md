@@ -61,7 +61,7 @@ sudo apt install ./kestrel_*_amd64.deb
 ```
 
 Use `apt` with the `./` path, not `dpkg -i`: apt fetches the libraries Kestrel
-needs (libplacebo, FFmpeg, libass and others) from Ubuntu.
+needs (FFmpeg, libass, shaderc and others) from Ubuntu. libplacebo is built in.
 
 Installing creates the `kestrel` service user and these files:
 
@@ -219,7 +219,6 @@ sudo apt install vulkan-tools
 vulkaninfo --summary | grep -E 'deviceName|driverName'
 #   deviceName = Mali-G610 ...   driverName = panvk     <- good
 #   deviceName = llvmpipe ...                           <- GPU driver missing
-pkg-config --modversion libplacebo         # 6.338 or newer (after step 2 installs it)
 ```
 
 For direct output the board needs no desktop, as on a PC

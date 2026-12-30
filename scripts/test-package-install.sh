@@ -34,6 +34,7 @@ for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rif
     [[ -e "$f" ]] || fail "missing $f"
 done
 grep -q "Tencent" /usr/share/doc/kestrel-ncnn/copyright && pass "ncnn licence shipped" || fail "ncnn licence missing"
+grep -q "contains libplacebo" /usr/share/doc/kestrel/copyright && pass "libplacebo licence shipped" || fail "libplacebo licence missing"
 getent passwd kestrel >/dev/null && pass "kestrel user" || fail "no kestrel user"
 [[ "$(stat -c %U /etc/kestrel/kestrel.json)" == kestrel ]] && pass "settings owned by kestrel" || fail "settings owner"
 grep -q "ExecStart=/usr/bin/kestreld" /usr/lib/systemd/system/kestreld.service && pass "unit points at /usr/bin" || fail "unit path"
