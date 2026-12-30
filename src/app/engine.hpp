@@ -64,6 +64,9 @@ struct FrameRecord {
     double pts = 0;
     bool hdr = false;
     WorkingFrame working;                 // ingest
+    // The same film frame made with a comparison's other upscaler, only while
+    // one is on that needs it (alt_wanted_).
+    WorkingFrame alt;
     // Small copies on their way back from the GPU (ingest starts them,
     // analyse_pending() collects them in order).
     Readback rb_measure, rb_flow, rb_preview;
@@ -81,6 +84,7 @@ struct FrameRecord {
 // Debug switches (control: {"cmd":"bypass", ...}).
 struct Bypass {
     bool tonemap = false, interp = false, warp = false, lut = false;
+    bool ai_limit = false; // keep AI upscaling on however slow it is (to time it)
 };
 
 struct StageTimes {
@@ -134,9 +138,17 @@ private:
     double now() const;
     FrameRecord *find(int64_t idx);
     void drop_before(int64_t idx);
-    void recycle(WorkingFrame &w);
-    WorkingFrame take_working();
+    void recycle(WorkingFrame &w, std::vector<WorkingFrame> &pool);
+    void recycle(FrameRecord &r);
+    WorkingFrame take_working(std::vector<WorkingFrame> &pool);
+    // AI upscaling (gpu/ai_upscaler).
+    AiContext ai_context(bool main) const;
+    void make_frame(const pl_frame &pf, FrameRecord &rec, bool *ok);
+    void note_ai_change(const ScalingSettings *side_b);
+    bool alt_wanted_ = false;      // side B's film frames are made differently from side A's
+    std::string ai_made_;          // how film frames are made now, for both sides
     bool open_source();
+    void set_source(std::unique_ptr<VideoSource> next);
     nlohmann::json status_json();
     nlohmann::json scopes_json(int preview_w, const WaveformParams &wf, int analysis_w = 0, int preview_every_ms = 200);
     // How far each pair's motion can be trusted, and how fast it is (picture
@@ -224,14 +236,14 @@ private:
     int rate_for_upscale_ = -1, rate_for_w_ = -1, rate_for_h_ = -1;
 
     std::deque<std::unique_ptr<FrameRecord>> recs_;
-    std::vector<WorkingFrame> pool_;
+    std::vector<WorkingFrame> pool_, alt_pool_;
     bool eof_ = false;
     int64_t last_shown_ = -1;
     // Real time: the first frame of the pair now on screen. The motion worker
     // skips queued pairs before it: their moment has passed, and working on
     // them would only make every later pair late too. -1: offline, skip nothing.
     std::atomic<int64_t> flow_needed_from_{-1};
-    WorkingFrame synth_out_;
+    WorkingFrame synth_out_, synth_alt_;
 
     // analysis lane
     struct FlowJob {
@@ -289,6 +301,7 @@ private:
                 dropped = 0, scene_cuts = 0, render_errors = 0;
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;
+    int64_t last_cut_ = -1; // the last frame counted in scene_cuts
     ToneDecision last_tone_;
     pl_hdr_metadata src_meta_{}; // the source's own HDR10 metadata, last seen (under status_m_)
     ActiveArea last_area_;       // as shown (after the aspect lock)
@@ -338,6 +351,7 @@ private:
     std::atomic<bool> stop_{false};
     bool first_present_ = true;
     double frozen_t_ = 0; // source time held while paused or frozen
+    bool reread_ = false; // the held frames are being read again: stay at frozen_t_
     // Capture signal: when the last frame arrived (or the input opened), and
     // whether the grace time (input.signal_grace_s) has run out since.
     // From start-up too, so "no signal for N s" counts from when Kestrel started.

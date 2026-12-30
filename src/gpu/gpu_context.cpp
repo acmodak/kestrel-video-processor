@@ -29,6 +29,7 @@ GpuContext::~GpuContext()
                 pl_timer_destroy(gpu(), &t);
     pl_renderer_destroy(&rr_);
     pl_dispatch_destroy(&dp_);
+    shader_cache_.save();
     pl_vulkan_destroy(&vk_);
     pl_vk_inst_destroy(&inst_);
     pl_log_destroy(&log_);
@@ -76,6 +77,7 @@ bool GpuContext::create_device(VkSurfaceKHR surface, bool allow_software, const 
     device_name_ = props.deviceName;
     KLOGI("gpu", "Vulkan device: %s", device_name_.c_str());
 
+    shader_cache_.open(log_, gpu(), ShaderCache::default_dir());
     dp_ = pl_dispatch_create(log_, gpu());
     rr_ = pl_renderer_create(log_, gpu());
 
@@ -134,6 +136,7 @@ const char *gpu_stage_name(GpuStage s)
 {
     switch (s) {
     case GpuStage::Upload: return "upload";
+    case GpuStage::Upscale: return "upscale";
     case GpuStage::Measure: return "measure";
     case GpuStage::Synth: return "synth";
     case GpuStage::Render: return "render";

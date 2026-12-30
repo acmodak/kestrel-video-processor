@@ -1,0 +1,70 @@
+Keep the colours of bright, saturated highlights as they were in libplacebo
+7.360 (LGPL 2.1 or later, like the files it changes; the restored lines are
+libplacebo's own). scripts/build-placebo.sh applies this.
+
+libplacebo 1930e6bf ("apply tone mapping per cone channel", 7.373) changed how
+a tone curve is applied to colours, which gives such highlights other hues.
+Kestrel's curve and defaults were made and judged with the older way. With this
+patch a negative pl_color_map_params.film_strength selects the older way, tone
+mapping the intensity only. 0 and up are libplacebo's.
+
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index e3f28bb5..bc4d3eef 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -338,6 +338,10 @@ struct pl_color_map_params {
+     // highlights fully saturated at the cost of that intensity. Values above
+     // 1.0 extrapolate beyond the full response for even more punch, at the
+     // cost of clipping the brightest compressed highlights. Defaults to 0.3.
++    //
++    // Kestrel's patch: a negative value tone maps the IPT intensity only, as
++    // libplacebo did before 7.373.
++#define PL_KESTREL_INTENSITY_TONE_MAP 1
+     float film_strength; // [0,2]
+ 
+     // Tone mapping LUT size. Defaults to 256.
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index f9e8120b..4ba13a23 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2278,6 +2278,32 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+         }
+ 
+         bool need_recovery = tone.input_max >= tone.output_max;
++        if (params->film_strength < 0.0f) {
++            // Kestrel: tone map the IPT intensity and carry the chroma across,
++            // as libplacebo did before 7.373.
++            GLSL("float i_orig = ipt.x; \n");
++            if (need_recovery && params->contrast_recovery && args->feature_map) {
++                sample_feature_map(sh, args->feature_map);
++                GLSL("float highres = clamp(ipt.x, 0.0, 1.0);           \n"
++                     "float lowres = clamp(luma, 0.0, 1.0);             \n"
++                     "float detail = highres - lowres;                  \n"
++                     "float base = tone_map(highres);                   \n"
++                     "float sharp = tone_map(lowres) + detail;          \n"
++                     "ipt.x = clamp(mix(base, sharp, "$"), "$", "$");   \n",
++                     SH_FLOAT(params->contrast_recovery),
++                     SH_FLOAT_DYN(tone.output_min), SH_FLOAT_DYN(tone.output_max));
++            } else {
++                GLSL("ipt.x = tone_map(ipt.x); \n");
++            }
++            // Avoid raising saturation excessively when raising brightness, and
++            // also desaturate when reducing brightness greatly to account for
++            // the reduction in gamut volume.
++            GLSL("vec2 hull = vec2(i_orig, ipt.x);                  \n"
++                 "hull = ((hull - 6.0) * hull + 9.0) * hull;        \n"
++                 "ipt.yz *= min(i_orig / ipt.x, hull.y / hull.x);   \n");
++            goto tone_mapped;
++        }
++
+         // Tone application in the cone (LMS) stage of the IPT model. The
+         // curve is evaluated per cone channel, and the resulting cone
+         // ratios are blended between the source's (chromaticity
+@@ -2367,6 +2393,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+ 
+         ipt_convert(sh, rgb2lms_i, lms2ipt, false);
+     }
++tone_mapped:
+ 
+     if (need_gamut_map) {
+         const struct pl_gamut_map_function *fun = gamut.function;

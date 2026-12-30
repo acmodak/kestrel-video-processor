@@ -117,12 +117,13 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | Need | Command |
 |---|---|
 | Per-stage time (ms/frame) | `{"cmd":"timings"}` |
-| GPU time per stage (ms): `upload`, `measure` per source frame; `synth`, `render`, `warp` per refresh; `per_refresh` (all of it, spread over the refreshes) against `budget` (one refresh) | `status` → `timings_ms.gpu` |
+| GPU time per stage (ms): `upload`, `upscale` (AI upscaling), `measure` per source frame; `synth`, `render`, `warp` per refresh; `per_refresh` (all of it, spread over the refreshes) against `budget` (one refresh) | `status` → `timings_ms.gpu` |
 | Recent log lines (`seq`, `time`, `level`, `module`, `message`) | `{"cmd":"log","after":0}` |
 | Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, scene target (`scene_target`, nits; 0 = off), frame average (`average`), timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
 | Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
 | Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |
 | Switch a stage off | `{"cmd":"bypass","interp":true}` (also `tonemap`, `warp`, `lut`) |
+| Time an AI upscaler that is too slow, without it being switched off | `{"cmd":"bypass","ai_limit":true}`; its state, reason and time: `status` → `ai_upscaling` |
 | Hold the picture / step | `{"cmd":"freeze","on":true}`, `{"cmd":"step","n":1}` |
 
 For offline runs, which finish too quickly to tap over the socket, use
@@ -229,8 +230,9 @@ bpftrace while it investigates, grant passwordless sudo for a set time:
     scripts/agent-sudo.sh off      # end it now
 
 The grant is full root for the user who ran it, and it always ends: at the
-time given, with `off`, or at the next reboot (the rule lives in
-/run/sudoers.d). The first run adds /etc/sudoers.d/00-agent-sudo, one checked
-line that makes sudo read /run/sudoers.d. Tell the agent to use `sudo -n`, so
-it stops instead of waiting for a password once the grant has ended.
-
+time given, with `off`, or at the next reboot. It is one rule,
+/etc/sudoers.d/zz-agent-sudo, checked with visudo before it goes in; a
+systemd timer removes it at the end, and /etc/tmpfiles.d/agent-sudo.conf
+removes it at every boot. It works with classic sudo and with sudo-rs
+(Ubuntu 26.04's default). Tell the agent to use `sudo -n`, so it stops
+instead of waiting for a password once the grant has ended.

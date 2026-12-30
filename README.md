@@ -65,6 +65,7 @@ licence. Contributions: see `CONTRIBUTING.md`.
 |---|---|
 | Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 78 unit tests |
 | GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
+| AI upscaling for films below the display's resolution (ArtCNN, once per film frame) | done; runs on a software Vulkan driver, speed not yet measured on a real GPU |
 | File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
 | Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
 | Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
@@ -106,9 +107,10 @@ with motion switched off for the board's GPU; see
 ## Build from source
 
 ```sh
-sudo apt install build-essential cmake ninja-build pkg-config libplacebo-dev \
-     libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
+sudo apt install build-essential cmake ninja-build pkg-config git meson \
+     libshaderc-dev liblcms2-dev libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
      nlohmann-json3-dev libass-dev fonts-dejavu-core
+scripts/build-placebo.sh deps/placebo   # once: Ubuntu's libplacebo is too old
 cmake -S . -B build -G Ninja && ninja -C build
 build/kestrel_tests
 

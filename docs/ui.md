@@ -208,11 +208,11 @@ the teal line should follow scenes without visibly pumping.
 
 Shows two versions of the picture side by side on the screen, live, with a thin
 grey line between them, so a change can be judged on the real display rather than from
-memory. Also on the Motion page and in the on-screen Picture menu.
+memory. Also on the Motion and Display pages and in the on-screen Picture menu.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Compare | off, original, held, motion | off | **original:** the right half is the film with all of Kestrel's picture processing off: no tone mapping, look controls, contrast recovery, debanding, 3D LUT or made frames, and plain bicubic scaling. Sending SDR, everything above Display peak clips to white, since an SDR signal can't carry it; sending HDR10, the film's own levels go to the display untouched. Geometry correction still covers the whole screen. **held:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Hold current settings as the right half** takes a new snapshot. **motion:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. |
+| Compare | off, original, held, motion, upscaler | off | **original:** the right half is the film with all of Kestrel's picture processing off: no tone mapping, look controls, contrast recovery, debanding, 3D LUT or made frames, and plain bicubic scaling. Sending SDR, everything above Display peak clips to white, since an SDR signal can't carry it; sending HDR10, the film's own levels go to the display untouched. Geometry correction still covers the whole screen. **held:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Hold current settings as the right half** takes a new snapshot. **motion:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. **upscaler:** the right half is the same moment with the same settings, enlarged by ewa_lanczossharp instead of AI upscaling (Display page). |
 | Layout | whole, split | whole | **whole:** the full picture twice, one in each half of the screen, each smaller and complete (Fit is taken as *fit* meanwhile: nothing cropped or stretched). **split:** one full-size picture, cut at the line; better for judging fine detail and sharpness. |
 | Line position | 0.05 to 0.95 | 0.5 | Split layout only. Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
 | Show the line | on / off | on | A 2-pixel grey line between the two (4 pixels at 4K). |
@@ -628,9 +628,26 @@ gamut and timing all depend on them.
 | Refresh | From the source, or a standard rate | From the source | From the source: chosen for each film (and from Motion → Output rate). Otherwise a fixed rate; without Motion, a rate that isn't a whole multiple of the film (24 on 60) gives 3:2 judder. |
 | Frames rendered ahead | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode always uses 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
 | Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
+| AI upscaling | off, artcnn_c4f16, artcnn_c4f32, file | off | A small neural network (ArtCNN) enlarges the film to twice its size, once per film frame; the Upscaler does the rest (720p) and the colour planes. c4f32 is about four times the work of c4f16. Used only with **Upscale to display size** on, for films smaller than the output by more than 1.3 times, and not in game mode, for Kodi's menus, set-up patterns or RGB sources; films that already are 4K are left alone. **file**: the shader below. ArtCNN is made for animation: judge live-action films by eye with Compare → upscaler. |
+| AI shader file | path | (empty) | For AI upscaling = file: an mpv user shader (`.glsl`) on the box. It must hook `LUMA`. |
 | Downscaler | mitchell, hermite, lanczos, ewa_lanczos, bicubic, bilinear | mitchell | Filter for shrinking. |
 | Anti-ringing | 0 to 1 | 0.6 | Suppresses halos next to sharp edges caused by the sharper filters. |
 | Deband | on / off | on | Smooths banding in skies and gradients from compressed sources. |
+
+While AI upscaling is chosen, a line on this page says what it is doing: working
+and its GPU time per film frame, not used and why, or switched off for this
+film. It is switched off when the shader fails, or when its GPU time stays over
+40 % of a film frame (16.7 ms at 24 fps) for about two seconds: the rest is
+needed for Motion and the display. A short slow moment doesn't count, nor do
+the first two seconds after a pause, a seek or a change of model. The film plays on with the normal upscaler.
+The next film, or choosing it again, gives it another try. The same line is on
+the remote's Information page, and its time under Debug → Load.
+
+It can be switched while a film plays. While the film is paused, the frame on
+the screen is read again with the new choice (files only; with a capture input
+it shows once playing). The first use of a model builds its shaders, which can
+hold the picture for a few seconds. They are kept in `/var/cache/kestrel`, so
+that happens once, and again after a driver or Kestrel update changes them.
 
 ## Audio
 
@@ -1045,7 +1062,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, slowed}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |
-| `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed) |
+| `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed); `osd` opens Kestrel's menu even over Kodi's menus |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks
 with `id`, `lang`, `codec`, `forced`, `sdh`, `external`, `channels`, and the

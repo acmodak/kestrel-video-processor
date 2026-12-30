@@ -45,7 +45,8 @@ export function Compare() {
         (on an SDR signal, highlights above the display peak then clip to white). Held: the right half keeps the settings from when compare
         was turned on (or Hold was pressed) for the tone curve, look, scaling and 3D LUT; both halves share the
         measured scene brightness and its timing. Motion: the right half shows the nearest real film frame instead of
-        the made one (needs Motion on). Save as a picture downloads both halves as they are on the screen now, without
+        the made one (needs Motion on). Upscaler: the right half is the same picture enlarged by ewa_lanczossharp without AI
+        upscaling. Save as a picture downloads both halves as they are on the screen now, without
         subtitles or the menu. A comparison is never saved and costs a second picture render while it is on.
       </Note>
     </Group>

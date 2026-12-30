@@ -16,9 +16,13 @@
 #include <chrono>
 #include <cstring>
 
+#ifndef PL_KESTREL_INTENSITY_TONE_MAP
+#error "libplacebo without Kestrel's patch (highlights would change colour): run scripts/build-placebo.sh deps/placebo"
+#endif
+
 namespace kestrel {
 
-Pipeline::Pipeline(GpuContext &ctx) : ctx_(ctx), warp_(std::make_unique<WarpPass>(ctx))
+Pipeline::Pipeline(GpuContext &ctx) : ctx_(ctx), ai_(ctx), warp_(std::make_unique<WarpPass>(ctx))
 {
     look_hook_.stages = PL_HOOK_PRE_OUTPUT; // after tone/gamut mapping, before the calibration LUT and dither
     look_hook_.input = PL_HOOK_SIG_COLOR;
@@ -153,6 +157,7 @@ void Pipeline::configure(const Settings &s)
     downscaler_ = pl_find_filter_config(s.scaling.downscaler.c_str(), PL_FILTER_DOWNSCALING);
     if (!upscaler_) upscaler_ = &pl_filter_ewa_lanczossharp;
     if (!downscaler_) downscaler_ = &pl_filter_mitchell;
+    ai_.configure(s.scaling, ai_context_);
     curve_ = curve_by_name(s.tonemap.curve);
     out_color_ = color_for(s.display);
 
@@ -186,10 +191,14 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
         w = src.planes[0].texture->params.w;
         h = src.planes[0].texture->params.h;
     }
+    // A frame the AI upscaler can't do is made the normal way instead.
+    if (ai_.wanted(src, w, h) && make_enlarged(src, w, h, out))
+        return true;
     if (!tex_ensure(ctx_.gpu(), &out.tex, tex_desc(w, h, ctx_.fmt_working(), true, true)))
         return false;
     out.width = w;
     out.height = h;
+    out.scale = 1;
     pl_frame dst = working_pl_frame(out);
     dst.color.hdr.max_luma = 10000.0f; // nothing is tone mapped here
     dst.color.hdr.min_luma = 0.0f;
@@ -201,6 +210,47 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     rp.deband_params = nullptr;
     ctx_.time_render(rp, GpuStage::Upload);
     return pl_render_image(ctx_.renderer(), &src, &dst, &rp);
+}
+
+// make_working at twice the size, the luma enlarged by the AI upscaler and the
+// colour planes by the normal scaler.
+bool Pipeline::make_enlarged(const pl_frame &src, int w, int h, WorkingFrame &out)
+{
+    if (!tex_ensure(ctx_.gpu(), &out.tex, tex_desc(2 * w, 2 * h, ctx_.fmt_working(), true, true)))
+        return false;
+    out.width = 2 * w;
+    out.height = 2 * h;
+    out.scale = 2;
+    pl_frame dst = working_pl_frame(out);
+    dst.color.hdr.max_luma = 10000.0f;
+    dst.color.hdr.min_luma = 0.0f;
+    pl_render_params rp = pl_render_default_params;
+    rp.upscaler = upscaler_; // only for a shader that enlarges less than twice
+    rp.downscaler = &pl_filter_bilinear;
+    rp.plane_upscaler = &pl_filter_ewa_lanczos;
+    rp.dither_params = nullptr;
+    rp.deband_params = nullptr;
+    return ai_.render(src, dst, rp);
+}
+
+bool Pipeline::rescale_working(WorkingFrame &w, int scale)
+{
+    WorkingFrame to{nullptr, w.film_w() * scale, w.film_h() * scale, scale};
+    if (!tex_ensure(ctx_.gpu(), &to.tex, tex_desc(to.width, to.height, ctx_.fmt_working(), true, true)))
+        return false;
+    pl_frame a = working_pl_frame(w), b = working_pl_frame(to);
+    pl_render_params rp = pl_render_default_params;
+    rp.upscaler = upscaler_;
+    rp.downscaler = downscaler_;
+    rp.dither_params = nullptr;
+    rp.deband_params = nullptr;
+    if (!pl_render_image(ctx_.renderer(), &a, &b, &rp)) {
+        pl_tex_destroy(ctx_.gpu(), &to.tex);
+        return false;
+    }
+    pl_tex_destroy(ctx_.gpu(), &w.tex);
+    w = to;
+    return true;
 }
 
 std::vector<float> Pipeline::sample_curve(const Settings &s, float target, float scene_target,
@@ -240,11 +290,13 @@ bool Pipeline::draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecis
                     pl_frame dst, bool dither, bool timed) const
 {
     pl_frame image = working_pl_frame(src);
-    image.crop = {p.src.x0, p.src.y0, p.src.x1, p.src.y1};
+    const float k = float(src.scale); // placement counts in film pixels
+    image.crop = {p.src.x0 * k, p.src.y0 * k, p.src.x1 * k, p.src.y1 * k};
 
     pl_color_map_params cmap = pl_color_map_default_params;
     cmap.contrast_recovery = s_.tonemap.contrast_recovery;
     cmap.tone_constants.knee_offset = s_.tonemap.knee_offset;
+    cmap.film_strength = -1.0f; // tone map the intensity only (third_party/libplacebo)
     cmap.metadata = PL_HDR_METADATA_HDR10; // use our max_luma, not the stream's
     cmap.gamut_constants.perceptual_strength = s_.look.gamut_compress;
     if (source_is_hdr && s_.tonemap.enabled) {

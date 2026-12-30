@@ -65,7 +65,7 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 say "Installing build dependencies"
-PKGS=(build-essential cmake ninja-build pkg-config libplacebo-dev libvulkan-dev vulkan-tools
+PKGS=(build-essential cmake ninja-build pkg-config git meson libshaderc-dev liblcms2-dev libvulkan-dev vulkan-tools
       libavformat-dev libavcodec-dev libavutil-dev libswresample-dev libasound2-dev
       nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev libxkbcommon-dev wayland-protocols python3 ffmpeg libass-dev fonts-dejavu-core)
 if command -v apt-get >/dev/null; then
@@ -73,11 +73,6 @@ if command -v apt-get >/dev/null; then
     $SUDO apt-get install -y -qq "${PKGS[@]}"
 else
     warn "not a Debian/Ubuntu system: install these yourself: ${PKGS[*]}"
-fi
-PLV=$(pkg-config --modversion libplacebo 2>/dev/null || echo 0)
-if [[ "$(printf '%s\n6.338\n' "$PLV" | sort -V | head -1)" != "6.338" ]]; then
-    echo "libplacebo $PLV is too old (need 6.338 or newer: Ubuntu 24.04 / Debian 13)" >&2
-    exit 1
 fi
 
 say "Checking the GPU"
@@ -112,8 +107,13 @@ if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
 fi
 run() { "${AS_USER[@]}" "$@"; }
 
+# Kestrel's own libplacebo (Ubuntu's is too old), linked into kestreld only.
+# Built once; again when the version or the patch changes.
+say "libplacebo"
+run "$ROOT/scripts/build-placebo.sh" "$ROOT/deps/placebo"
+
 say "Building"
-CMAKE_ARGS=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
+CMAKE_ARGS=(-DPLACEBO_DIR="$ROOT/deps/placebo" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX")
 # RIFE on ncnn: asked for, or already in this build (so an update keeps it).
 if [[ $NCNN -eq 0 ]] && grep -q '^KESTREL_WITH_NCNN:BOOL=ON' "$ROOT/build/CMakeCache.txt" 2>/dev/null; then
     NCNN=1

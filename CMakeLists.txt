@@ -44,6 +44,7 @@ add_compile_options(-Wall -Wextra -Wno-missing-field-initializers -Wno-unused-pa
 add_library(kestrel_core STATIC
   src/core/log.cpp
   src/core/settings.cpp
+  src/core/ai_upscale.cpp
   src/core/color.cpp
   src/core/realtime.cpp
   src/core/cpu_work.cpp
@@ -98,9 +99,29 @@ set(KESTREL_APP_SOURCES
 set(KESTREL_APP_LIBS kestrel_core)
 set(KESTREL_APP_DEFS)
 
-# The engine needs the GPU pipeline (libplacebo on Vulkan).
+# The engine needs the GPU pipeline (libplacebo on Vulkan). Ubuntu's libplacebo
+# is too old, so scripts/build-placebo.sh builds a static one into deps/placebo.
+# It is linked into kestreld only; the system's copy (FFmpeg, mpv) is not touched.
 if(TRUE)
-  pkg_check_modules(PLACEBO REQUIRED IMPORTED_TARGET libplacebo>=6.338)
+  set(PLACEBO_DIR "" CACHE PATH "libplacebo prefix (default: deps/placebo if it is there)")
+  set(_placebo_dir "${PLACEBO_DIR}")
+  if(NOT _placebo_dir AND EXISTS "${CMAKE_SOURCE_DIR}/deps/placebo/lib/pkgconfig/libplacebo.pc")
+    set(_placebo_dir "${CMAKE_SOURCE_DIR}/deps/placebo")
+  endif()
+  # Look again on every configure: pkg-config results are cached, and an old
+  # build directory would otherwise stay on the version it first found.
+  unset(PLACEBO_FOUND CACHE)
+  unset(__pkg_config_checked_PLACEBO CACHE)
+  unset(pkgcfg_lib_PLACEBO_placebo CACHE)
+  set(_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+  if(_placebo_dir)
+    set(ENV{PKG_CONFIG_PATH} "${_placebo_dir}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+  endif()
+  pkg_check_modules(PLACEBO IMPORTED_TARGET libplacebo>=7.387)
+  set(ENV{PKG_CONFIG_PATH} "${_pkg_config_path}")
+  if(NOT PLACEBO_FOUND)
+    message(FATAL_ERROR "libplacebo 7.387 or newer not found. Build it with: scripts/build-placebo.sh deps/placebo")
+  endif()
   pkg_check_modules(VULKAN  REQUIRED IMPORTED_TARGET vulkan)
   list(APPEND KESTREL_APP_SOURCES
     src/gpu/gpu_context.cpp
@@ -108,10 +129,16 @@ if(TRUE)
     src/gpu/synth.cpp
     src/gpu/warp_pass.cpp
     src/gpu/pipeline.cpp
+    src/gpu/ai_upscaler.cpp
+    src/gpu/shader_cache.cpp
     src/io/display_vk.cpp
   )
   list(APPEND KESTREL_APP_LIBS PkgConfig::PLACEBO PkgConfig::VULKAN)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_GPU=1)
+  # The AI upscaling shaders (MIT) are built into the program.
+  set_source_files_properties(src/gpu/ai_upscaler.cpp PROPERTIES
+    COMPILE_DEFINITIONS "KESTREL_ARTCNN_DIR=\"${CMAKE_SOURCE_DIR}/third_party/artcnn\""
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/artcnn/ArtCNN_C4F16.glsl;${CMAKE_SOURCE_DIR}/third_party/artcnn/ArtCNN_C4F32.glsl")
 endif()
 
 if(KESTREL_WITH_X11)
@@ -196,6 +223,9 @@ target_link_libraries(kestreld PRIVATE ${KESTREL_APP_LIBS})
 target_compile_definitions(kestreld PRIVATE ${KESTREL_APP_DEFS} KESTREL_VERSION="${KESTREL_PACKAGE_VERSION}")
 # Plugins call back into kestreld (logging), so it exports its symbols.
 set_target_properties(kestreld PROPERTIES ENABLE_EXPORTS ON)
+# But not a static libplacebo's: a library that loads the system's libplacebo
+# into this process must get its own functions, not ours.
+target_link_options(kestreld PRIVATE "-Wl,--exclude-libs,libplacebo.a")
 if(KESTREL_WITH_DECKLINK)
   target_include_directories(kestreld PRIVATE ${DECKLINK_SDK_DIR})
 endif()
@@ -284,7 +314,11 @@ install(FILES config/kestrel.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
 # scripts/install.sh merges them in on 64-bit ARM; docs/install.md, ARM boards.
 install(FILES config/light.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel)
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kodi/playercorefactory.xml packaging/kodi/sway.conf
+        packaging/kodi/kestrel-keymap.xml
         DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi)
+# Kodi's "Kestrel" item: opens Kestrel's menu over Kodi's (docs/kodi.md).
+install(DIRECTORY packaging/kodi/script.kestrel.osd DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/kodi
+        PATTERN __pycache__ EXCLUDE)
 install(DIRECTORY ui/kestrel_ui DESTINATION ${CMAKE_INSTALL_DATADIR}/kestrel/ui
         PATTERN __pycache__ EXCLUDE)
 # Model tools (run with python3; they need PyTorch and a RIFE checkout).
@@ -323,8 +357,10 @@ if(KESTREL_BUILD_TESTS)
     tests/test_v4l2.cpp
     tests/test_capture_meter.cpp
     tests/test_kodi.cpp
+    tests/test_ai_upscale.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
+  target_include_directories(kestrel_tests PRIVATE ${PLACEBO_INCLUDE_DIRS}) # io/source.hpp
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)
   add_test(NAME kestrel_tests COMMAND kestrel_tests)
 

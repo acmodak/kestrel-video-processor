@@ -3,13 +3,14 @@
 Most people should install the packages instead (`docs/install.md`). Building
 from source is for development and for systems the packages don't cover.
 
-Tested on Ubuntu 24.04 / Debian 13. Needs libplacebo ≥ 6.338.
+Tested on Ubuntu 24.04 / Debian 13. Needs libplacebo 7.387,
+newer than either has: `scripts/build-placebo.sh` builds it.
 
 ## Dependencies
 
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config \
-     libplacebo-dev libvulkan-dev libavformat-dev libavcodec-dev libavutil-dev \
+     git meson libshaderc-dev liblcms2-dev libvulkan-dev libavformat-dev libavcodec-dev libavutil-dev \
      libswresample-dev libasound2-dev nlohmann-json3-dev libx11-dev libxrandr-dev libwayland-dev libxkbcommon-dev wayland-protocols python3 \
      libass-dev fonts-dejavu-core
 ```
@@ -19,11 +20,19 @@ Nvidia proprietary driver (it provides Vulkan with `VK_KHR_display`).
 ## Build
 
 ```sh
+scripts/build-placebo.sh deps/placebo    # once, and after a pull that changes it
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja -C build
 build/kestrel_tests
 (cd ui && python3 -m unittest discover tests)
 ```
+
+libplacebo is linked into `kestreld` as a static library, so the system's own
+copy (used by FFmpeg and mpv) is not touched. cmake looks in `deps/placebo`
+first; `-DPLACEBO_DIR=PREFIX` names another place. It carries one patch,
+`third_party/libplacebo/keep-highlight-colours.patch`: libplacebo 7.373 changed
+the hues of tone-mapped highlights, and the patch keeps the older ones, which
+Kestrel's defaults were judged with. `kestreld` does not compile without it.
 
 Options:
 

@@ -35,6 +35,9 @@ Environment=WAYLAND_DISPLAY=/run/kestrel/kodi-wayland
 # First start: films play through Kestrel (kestrel-play).
 # ($$ leaves the variable to the shell rather than systemd.)
 ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/userdata" && { [ -e "$$HOME/.kodi/userdata/playercorefactory.xml" ] || cp @KESTREL_DATA_DIR@/kodi/playercorefactory.xml "$$HOME/.kodi/userdata/"; }'
+# The "Kestrel" add-on (opens Kestrel's menu over Kodi's), kept up to date
+# with the package. Kodi lists a new add-on as disabled: enable it once.
+ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/addons" && rm -rf "$$HOME/.kodi/addons/script.kestrel.osd" && cp -r @KESTREL_DATA_DIR@/kodi/script.kestrel.osd "$$HOME/.kodi/addons/"'
 # Kestrel makes the socket at start-up (direct display output, Kodi runs in =
 # kestrel); wait for it rather than fail and restart.
 ExecStartPre=/bin/sh -c 'for i in $$(seq 300); do [ -S "$$WAYLAND_DISPLAY" ] && exit 0; sleep 1; done; echo "no $$WAYLAND_DISPLAY: is kestreld running, with Kodi runs in = kestrel?"; exit 1'

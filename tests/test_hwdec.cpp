@@ -4,8 +4,14 @@
 // one the CUDA cases are skipped (reported, not failed).
 #include "core/log.hpp"
 #include "core/settings.hpp"
+#include "io/dolby_vision.hpp"
 #include "io/source.hpp"
 #include "test.hpp"
+
+extern "C" {
+#include <libavutil/dovi_meta.h>
+#include <libavutil/mem.h>
+}
 
 #include <chrono>
 #include <cstdio>
@@ -81,6 +87,38 @@ bool cuda_present()
 
 // 1080p 8-bit H.264 (NVDEC: NV12 on surfaces 1088 lines tall) with a TrueHD
 // track, like a Blu-ray remux.
+// Made-up Dolby Vision data, as FFmpeg hands it over.
+TEST(dolby_vision_second_layer_only_when_it_carries_a_picture)
+{
+    AVDOVIMetadata *m = av_dovi_metadata_alloc(nullptr);
+    AVDOVIRpuDataHeader *h = av_dovi_get_header(m);
+    AVDOVIDataMapping *map = av_dovi_get_mapping(m);
+    h->bl_bit_depth = 10;
+    h->coef_log2_denom = 23;
+    for (auto &c : map->curves)
+        c.num_pivots = 2;
+
+    // Profile 5 and 8: one layer.
+    h->disable_residual_flag = 1;
+    map->nlq_method_idc = AV_DOVI_NLQ_NONE;
+    CHECK(!dovi_needs_second_layer(m));
+
+    // Profile 7, minimal layer: there, but adds nothing.
+    h->disable_residual_flag = 0;
+    map->nlq_method_idc = AV_DOVI_NLQ_LINEAR_DZ;
+    for (auto &n : map->nlq) {
+        n = {};
+        n.vdr_in_max = 1ull << h->coef_log2_denom;
+    }
+    CHECK(!dovi_needs_second_layer(m));
+
+    // Profile 7, full layer.
+    map->nlq[0].nlq_offset = 512;
+    map->nlq[0].linear_deadzone_slope = 2048;
+    CHECK(dovi_needs_second_layer(m));
+    av_free(m);
+}
+
 TEST(hwdec_cuda_plays_8bit_h264)
 {
     const std::string clip = kData + "/sdr_h264_1080p.mkv"; // 48 frames 1920x1080 yuv420p, TrueHD 5.1

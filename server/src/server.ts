@@ -28,7 +28,7 @@ const slog = logs.get("settings");
 const WAVEFORMS = new Set(["max", "luma", "rgb", "parade"]);
 const SCALES = new Set(["source", "display"]);
 const DEBUG_CMDS = new Set(["bypass", "trace", "tap", "freeze", "step"]);
-const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back"]);
+const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back", "osd"]);
 const SEEK_LIMIT = 7 * 24 * 3600; // seconds; anything longer is a mistake
 const NOT_YET = new Set(["base", "backups", "profiles", "luts", "room", "remote-debug", "load", "system"]);
 const JSON_LIMIT = 1 << 20;
@@ -177,7 +177,7 @@ export class Api {
     } finally {
       rmSync(file, { force: true });
     }
-    const mode = ["original", "held", "motion"].includes(String(st.mode)) ? st.mode : "compare";
+    const mode = ["original", "held", "motion", "upscaler"].includes(String(st.mode)) ? st.mode : "compare";
     const d = new Date();
     const name = `kestrel-compare-${mode}${st.hdr ? "-hdr10" : ""}-${d.getFullYear()}${p2(d.getMonth() + 1)}` +
       `${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.png`;
