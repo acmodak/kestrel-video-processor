@@ -27,7 +27,8 @@ the driver has selected, so it can say "no signal" until you press **Use**.
 
 The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
-luminance) is read per frame.
+luminance) is read per frame. SDR is taken as BT.709 at any size, 4K included,
+unless the source signals BT.2020; the Load page shows which.
 
 ### How the card is doing
 
