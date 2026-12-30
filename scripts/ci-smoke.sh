@@ -529,6 +529,41 @@ PYEOF
 then pass "no-signal input does not block the engine"; else fail "no-signal input"; grep -v "parse error" "$WORK/nosig.log" | tail -5; fi
 kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
 
+say "Game mode on and off on a live input, same display rate"
+# The delay follows (one frame in game mode, the look-ahead and two more
+# without), or Motion never has a next frame to make in-between frames towards.
+"$K" -c /dev/null --socket "$GSOCK" -i testcapture -o null-paced \
+    -s '{"display":{"width":320,"height":180,"refresh_hz":47.952},"input":{"game_mode":"on"},"interp":{"enabled":true,"mode":"blend","target_hz":47.952}}' >"$WORK/gmode.log" 2>&1 &
+GPID=$!
+for _ in $(seq 50); do [[ -S "$GSOCK" ]] && break; sleep 0.1; done
+if timeout 60 python3 - "$GSOCK" <<'PYEOF'
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+    f = s.makefile("rw"); f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+def wait(what, ok):
+    for _ in range(150):
+        st = ask({"cmd": "status"})["status"]
+        if ok(st):
+            return st
+        time.sleep(0.1)
+    raise AssertionError((what, st["game_mode"], st["clock"], st["counters"], st["output"]))
+frame = 1001 / 24000
+delay = lambda n: lambda st: abs(st["clock"]["latency"] - n * frame) < 0.005
+hz = wait("game mode: one frame", delay(1))["output"]["refresh"]
+ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "auto"}}})
+st = wait("game mode off: look-ahead", delay(10))
+assert st["output"]["refresh"] == hz, (hz, st["output"])
+made = st["counters"]["synthesized"]
+wait("in-between frames made", lambda s: s["counters"]["synthesized"] > made + 5)
+ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "on"}}})
+wait("game mode on again", delay(1))
+print("delay 1 -> 10 -> 1 frames at an unchanged %.3f Hz, frames made" % hz)
+PYEOF
+then pass "delay follows game mode"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi
+kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
+
 # ---------------------------------------------------------------------------
 say "Control socket"
 SOCK="$WORK/k.sock"

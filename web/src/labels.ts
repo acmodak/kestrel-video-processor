@@ -77,7 +77,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "display.gamma": ["Gamma (SDR)"],
   "display.primaries": ["Display gamut", "What the display really covers"],
   "display.width": ["Width", "Largest output size; with Upscale off, smaller sources switch the display to their own size"], "display.height": ["Height"],
-  "display.refresh_hz": ["Refresh", "Forces this rate; From the source follows each film (with Motion: the Output rate)"],
+  "display.refresh_hz": ["Refresh", "From the source: the film's own rate with Motion off; with Motion on, Motion's Output rate (24 fps becomes 60 Hz, say)"],
   "output.queue_frames": ["Frames rendered ahead", "More absorbs slow frames; each adds one refresh of delay"],
   "scaling.upscale": ["Upscale to display size", "On: every source is enlarged here to Width x Height (with the Upscaler). Off: the display is switched to the source's own resolution and scales it itself"], "scaling.upscaler": ["Upscaler"],
   "scaling.ai_upscaler": ["AI upscaling", "A neural network enlarges the film to twice its size, the Upscaler does the rest. Needs Upscale to display size, and a film smaller than the display. c4f32 is the better and slower one; file: your own shader. Made for animation: judge live-action films by eye"],

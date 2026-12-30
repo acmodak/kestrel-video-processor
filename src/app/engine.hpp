@@ -227,6 +227,7 @@ private:
     bool toast_shown_ = false;
     ClockSync clock_;
     double out_hz_ = 60;
+    double clock_latency_ = 0; // the delay clock_ was started with
     double phase_off_ = 0; // phase lock: seconds added to the clock for the cadence
     // What the output rate was last picked for: refresh_hz, interp on, target_hz.
     float rate_for_refresh_ = -1, rate_for_target_ = -1;
