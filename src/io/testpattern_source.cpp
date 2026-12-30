@@ -177,6 +177,7 @@ public:
     bool open() override
     {
         t0_ = std::chrono::steady_clock::now();
+        meter_.format(24000.0 / 1001.0, 0);
         return true;
     }
     SourceInfo info() const override
@@ -185,6 +186,15 @@ public:
         i.live = true;
         i.description = "test capture";
         return i;
+    }
+    bool capture_stats(CaptureStats *out) const override
+    {
+        meter_.read(*out, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count());
+        out->card = "test capture";
+        out->format = "test pattern";
+        out->width = 480;
+        out->height = 270;
+        return true;
     }
     std::unique_ptr<SourceFrame> read(int timeout_ms, bool *eof) override
     {
@@ -206,6 +216,7 @@ public:
             bool e = false;
             auto f = pat_.read(0, &e);
             f->pts = due;
+            meter_.frame(due, due);
             return f;
         }
     }
@@ -213,6 +224,7 @@ public:
 private:
     TestPattern pat_;
     double gap0_, gap1_;
+    CaptureMeter meter_;
     std::chrono::steady_clock::time_point t0_;
     int64_t n_ = 0;
 };

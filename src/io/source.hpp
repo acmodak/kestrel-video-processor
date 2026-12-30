@@ -3,6 +3,7 @@
 #pragma once
 
 #include "core/settings.hpp"
+#include "io/capture_meter.hpp"
 #include "subs/subtitles.hpp"
 #include "subs/tracks.hpp"
 
@@ -20,6 +21,9 @@ struct SourceInfo {
     bool hdr = false;
     bool live = false;       // capture: frames arrive in real time, cannot be paused
     bool has_audio = false;
+    // Capture: size and rate are only a starting guess, the signal has not been
+    // seen yet. The display mode and game mode wait for the real ones.
+    bool provisional = false;
     std::string description;
 };
 
@@ -77,6 +81,8 @@ public:
     // on, and how many decoded frames are waiting. -1: the source can't tell.
     virtual void set_diagnostics(bool) {}
     virtual int queued_frames() { return -1; }
+    // Capture cards: how the card and its signal are doing. False: not known.
+    virtual bool capture_stats(CaptureStats *) const { return false; }
 };
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);

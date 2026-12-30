@@ -147,6 +147,7 @@ input[type=range] { flex: 1; min-width: 90px; accent-color: var(--rust); height:
 .item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--raise); border-radius: 8px; flex-wrap: wrap; }
 .item > span { flex: 1; min-width: 200px; }
 .item small { display: block; color: var(--ink3); font-size: 14px; }
+.item small.problem { color: var(--warn); }
 .vinput { background: var(--raise); border-radius: 8px; }
 .vinput .item { background: none; }
 .vinput .item input[type="text"] { flex: 1 1 120px; width: 120px; min-width: 0; }
@@ -255,6 +256,8 @@ code { font-size: 14px; background: var(--raise); padding: 1px 5px; border-radiu
 .load-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .load-val.warn { color: var(--warn, #d9a441); }
 .load-val.bad, .load .bad { color: var(--bad, #d1553f); }
+.cap { margin-top: 14px; }
+.cap-row { display: flex; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 14px; }
 .load-pill { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink2); text-decoration: none;
   padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
 .load-pill.warn { color: var(--warn, #d9a441); border-color: currentColor; }
