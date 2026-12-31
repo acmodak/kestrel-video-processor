@@ -10,7 +10,7 @@ interface Layers { unsaved: boolean; base: boolean; base_differs: string[] }
 interface Backup { name: string; created: string; size: number }
 
 // Readable names for the base comparison: the control's label, else its section.
-const SECTIONS: Record<string, string> = { tonemap: "Tone mapping", aspect: "Picture shape", geometry: "Geometry",
+const SECTIONS: Record<string, string> = { tonemap: "Tone mapping", aspect: "Shape", geometry: "Geometry",
   scaling: "Scaling", interp: "Motion", display: "Display", audio: "Audio", subtitles: "Subtitles",
   calibration: "Calibration", projector: "Projector", output: "Output", server: "Server" };
 const EXTRA: Record<string, string> = { "geometry.red_x": "convergence", "geometry.red_y": "convergence",

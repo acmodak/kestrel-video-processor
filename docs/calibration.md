@@ -38,12 +38,12 @@ them to whatever the output actually carries, exactly as it does for films.
 
 ## Measuring and making a LUT
 
-1. On the box: Calibration tab → **Use 3D LUT** off, or keep it on with
+1. On the box: Calibration page → **Use 3D LUT** off, or keep it on with
    **Apply the LUT to patches** off. (A LUT is made from the display as it
    is, uncorrected.)
 2. In the software: choose the Resolve pattern generator and start it, so it
    waits for the generator to connect.
-3. On the box: Calibration tab → **Pattern generator** `resolve`,
+3. On the box: Calibration page → **Make a LUT** → **Pattern generator** on,
    **Calibration computer** = the software's computer's IP address,
    **Port** 20002. The status line changes to *Connected* and counts the
    patches as they come.
@@ -55,7 +55,7 @@ them to whatever the output actually carries, exactly as it does for films.
 4. Run the measurements and have the software build a **3D LUT in .cube
    format** for the signal you send (the "Resolve" / ".cube" 3D LUT export
    in each program). 17, 33 or 65 points all work.
-5. On the box: Calibration tab → **Add a LUT** → choose the .cube file →
+5. On the box: Calibration page → **Add a LUT** → choose the .cube file →
    Upload. Choose it as **LUT for SDR** (or **LUT for HDR10**), and switch
    **Use 3D LUT** on.
 

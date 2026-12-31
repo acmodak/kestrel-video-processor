@@ -2,7 +2,7 @@
 import { useRef } from "react";
 import { api, del } from "../api";
 import { usePoll, useStore } from "../store";
-import { Control, Controls, Group, Note, Row } from "../ui";
+import { Advanced, Control, Controls, Group, Note, Row } from "../ui";
 import { errMsg } from "../util";
 
 interface Lut { name: string; path: string; points: number; bytes: number }
@@ -53,7 +53,7 @@ export function Calibration() {
 
   return (
     <>
-      <Group title="3D LUT">
+      <Group title="Use a LUT">
         <Control path="calibration.enabled" />
         <Row name="LUT for SDR" help="Also used for HDR10 when that has none">{lutSelect("lut3d_path", "None", "LUT for SDR")}</Row>
         <Row name="LUT for HDR10" help="Used when Display → Signal sent is hdr10">{lutSelect("lut3d_path_hdr", "Same as SDR", "LUT for HDR10")}</Row>
@@ -80,7 +80,7 @@ export function Calibration() {
           )}
         </div>
       </Group>
-      <Group title="Pattern generator">
+      <Advanced title="Make a LUT" about="Measure the screen with calibration software" open={c.generator !== "off"}>
         <Controls paths={["calibration.generator", "calibration.generator_host", "calibration.generator_port", "calibration.lut_on_patterns"]} />
         <Row name="Status">
           <span className="note">{genState}</span>
@@ -90,7 +90,7 @@ export function Calibration() {
           sent (no tone mapping, scaling, geometry or subtitles). It is never saved as on: after a restart the box plays
           films again. See docs/calibration.md for each program's set-up.
         </Note>
-      </Group>
+      </Advanced>
     </>
   );
 }

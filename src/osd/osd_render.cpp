@@ -14,8 +14,8 @@
 namespace kestrel {
 
 // Colours as ASS &HBBGGRR&, matching the web UI.
-static const char *kPanel = "&H1C1713&", *kRow = "&H666F2A&", *kInk = "&HEEE9E6&", *kInk2 = "&HAEA39A&",
-                  *kAccent = "&HB0C34F&";
+static const char *kPanel = "&H1E1B19&", *kRow = "&H2A53A5&", *kInk = "&HDCE8EF&", *kInk2 = "&HA8B4BC&",
+                  *kAccent = "&H669BE8&";
 
 static std::string clean(const std::string &s)
 {
@@ -33,8 +33,9 @@ static std::string clean(const std::string &s)
 std::string OsdRenderer::script(const MenuView &v, int W, int H)
 {
     // Layout in a 1080-line coordinate space as wide as the area.
-    const int pw = 820, row = 58, pad = 34, title_h = 92, hint_h = 64;
+    const int pw = 820, pad = 34, title_h = 92, hint_h = 64;
     const int rows = std::max<int>(1, int(v.lines.size()));
+    const int row = std::min(58, (H - 40 - title_h - hint_h) / rows);
     const int ph = title_h + rows * row + hint_h;
     const int x0 = std::max(40, W / 24), y0 = std::max(20, (H - ph) / 2);
     char b[512];

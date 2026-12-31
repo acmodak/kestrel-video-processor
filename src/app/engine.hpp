@@ -195,6 +195,7 @@ private:
     void set_source_locked(const std::string &source);
     Settings saved_;               // as in the config file (under settings_m_)
     bool unsaved_locked() const;   // doc_ differs from saved_ (hold settings_m_)
+    bool save_locked(const std::string &scope, std::string *err); // settings_m_ held
     std::atomic<uint64_t> settings_version_{1};
     // When debug logging was turned on (for log_debug_hours); zero when it is off.
     std::chrono::steady_clock::time_point debug_since_{};

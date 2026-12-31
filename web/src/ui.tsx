@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Building blocks shared by every page.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LABELS } from "./labels";
+import { LABELS, OPTIONS } from "./labels";
 import { useStore } from "./store";
 import { fmt, get, niceStep } from "./util";
 
@@ -11,6 +11,54 @@ export function Group({ title, children, id }: { title?: ReactNode; children: Re
       {title && <h3>{title}</h3>}
       {children}
     </section>
+  );
+}
+
+// Settings that are set once or rarely, closed until asked for. `about` says
+// what is inside; `now` lists what in there is in effect and worth knowing.
+export function Advanced({ title = "Advanced", about, now, open: start = false, children }: {
+  title?: string; about: string; now?: string; open?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(start);
+  return (
+    <section className={"advanced" + (open ? " open" : "")}>
+      <button type="button" className="advanced-h" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="advanced-arrow" aria-hidden="true">›</span>
+        <b>{title}</b>
+        <span>{about}</span>
+      </button>
+      {now && <p className="advanced-now">{now}</p>}
+      {open && children}
+    </section>
+  );
+}
+
+// A few choices side by side, each with a line that says what it does.
+export function Cards<T extends string>({ value, options, onChange, label }: {
+  value: T; options: [T, string, string][]; onChange: (v: T) => void; label: string;
+}) {
+  return (
+    <div className="cards" role="group" aria-label={label}>
+      {options.map(([v, name, help]) => (
+        <button key={v} type="button" className="card" aria-pressed={v === value} onClick={() => onChange(v)}>
+          <b>{name}</b>
+          <small>{help}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Short choices in a row.
+export function Picks<T extends string | number>({ value, options, onChange, label }: {
+  value: T | null; options: [T, ReactNode][]; onChange: (v: T) => void; label: string;
+}) {
+  return (
+    <div className="picks" role="group" aria-label={label}>
+      {options.map(([v, name]) => (
+        <button key={v} type="button" className="pick" aria-pressed={v === value} onClick={() => onChange(v)}>{name}</button>
+      ))}
+    </div>
   );
 }
 
@@ -170,6 +218,10 @@ function RateSelect({ path, name, value }: { path: string; name: string; value: 
   );
 }
 
+// Numbers that are typed, not slid: addresses, ports and places in a list.
+const TYPED = new Set(["projector.port", "calibration.generator_port", "input.decklink_device",
+  "projector.memory_narrow", "projector.memory_medium", "projector.memory_wide"]);
+
 // One setting, drawn from the engine's schema (type, range, choices).
 export function Control({ path }: { path: string }) {
   const { schema, settings, change } = useStore();
@@ -184,24 +236,57 @@ export function Control({ path }: { path: string }) {
       <select aria-label={name} value={v} onChange={(e) => change(path, e.target.value)}>
         {sc.options!.map((o) => (
           <option key={o} value={o}>
-            {o.replace(/_/g, " ")}
+            {OPTIONS[path]?.[o] ?? o.replace(/_/g, " ")}
           </option>
         ))}
       </select>
     );
   else if (sc?.type === "float" || sc?.type === "int") {
     const step = sc.type === "int" ? 1 : niceStep(sc.min!, sc.max!);
-    ctl = (
+    const box = <NumberBox value={v} min={sc.min} max={sc.max} step={step} label={name} onCommit={(n) => change(path, n)} />;
+    ctl = TYPED.has(path) ? box : (
       <>
         <input type="range" aria-label={name} min={sc.min} max={sc.max} step={step} value={v ?? 0}
           onChange={(e) => change(path, +e.target.value)} />
-        <NumberBox value={v} min={sc.min} max={sc.max} step={step} label={name} onCommit={(n) => change(path, n)} />
+        {box}
       </>
     );
   } else if (sc?.type === "string") ctl = <TextBox value={v || ""} label={name} onCommit={(s) => change(path, s)} />;
   return (
     <Row name={name} help={help}>
       {ctl}
+    </Row>
+  );
+}
+
+// The output size: the usual ones by name, any other typed.
+const SIZES: [number, number, string][] = [[3840, 2160, "4K"], [1920, 1080, "1080p"], [4096, 2160, "4K DCI"], [7680, 4320, "8K"], [1280, 720, "720p"]];
+export function Resolution() {
+  const { settings, patch, toast } = useStore();
+  const w = +settings.display?.width || 0, h = +settings.display?.height || 0;
+  const at = SIZES.findIndex(([a, b]) => a === w && b === h);
+  const [own, setOwn] = useState(at < 0);
+  const set = (width: number, height: number) =>
+    patch({ display: { width, height } }).catch((e) => toast(e instanceof Error ? e.message : String(e)));
+  return (
+    <Row name="Largest picture size" help="With Enlarge off, smaller films switch the display to their own size">
+      <select aria-label="Largest picture size" value={own || at < 0 ? "own" : at}
+        onChange={(e) => {
+          if (e.target.value === "own") return setOwn(true);
+          setOwn(false);
+          const [a, b] = SIZES[+e.target.value];
+          set(a, b);
+        }}>
+        {SIZES.map(([a, b, n], i) => <option key={n} value={i}>{n} ({a} × {b})</option>)}
+        <option value="own">Another size</option>
+      </select>
+      {(own || at < 0) && (
+        <>
+          <NumberBox value={w} label="Width" onCommit={(v) => set(Math.round(v), h)} />
+          <span aria-hidden="true">×</span>
+          <NumberBox value={h} label="Height" onCommit={(v) => set(w, Math.round(v))} />
+        </>
+      )}
     </Row>
   );
 }

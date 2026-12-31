@@ -19,7 +19,7 @@ capture device work:
    `sudo systemctl restart kestreld`. Building from source instead: download
    the **DeckLink SDK** too and run
    `sudo scripts/install.sh --decklink ~/Blackmagic_DeckLink_SDK_12.x/Linux/include`.
-3. In the web UI's Input tab choose `decklink` (device 0 is the first card).
+3. On the web UI's Input page press **Use** next to the card's input.
 
 On a card with both SDI and HDMI (DeckLink 8K Pro G2), Kestrel captures from
 the HDMI connector. An input not in use shows the signal of whichever connector
@@ -109,7 +109,7 @@ V4L2's DV timings); where the driver can't tell, it says "signal not known".
 
 With a receiver in front of Kestrel, every source arrives on the same capture
 input, so Kestrel cannot tell them apart. A virtual input gives each source a
-name and its own settings. Set them up on the Input page: a name, and the
+name and its own settings. Input page → **Add a device behind a receiver**: a name, and the
 capture port it arrives on (or **Kodi and films**).
 
 Choose the input in use at the top of the web UI, on the Input page, in the

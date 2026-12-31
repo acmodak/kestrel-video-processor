@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace kestrel {
@@ -40,10 +41,12 @@ public:
              const nlohmann::json &status, nlohmann::json *patch);
     MenuView view(const nlohmann::json &settings, const nlohmann::json &schema,
                   const nlohmann::json &status) const;
+    // True once after OK on Save: the caller keeps the settings.
+    bool take_save() { return std::exchange(save_, false); }
     // Changes whenever what is drawn may change (for redraw decisions).
     uint64_t revision() const { return rev_; }
 
-    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Input, Lock, Info, Close };
+    enum class Kind { Link, Bool, Choice, Number, Presets, SubTrack, AudioTrack, Input, Lock, Info, Save, Close };
     struct Item {
         std::string label;
         Kind kind;
@@ -52,6 +55,9 @@ public:
         std::vector<double> presets; // Presets
         std::string unit;
         int decimals = 2;
+        // Shown only while a setting (path) has this value; "!x": any other.
+        // For settings that do nothing otherwise.
+        std::string when_path, when_is;
     };
     struct Page {
         std::string id, title;
@@ -60,11 +66,14 @@ public:
 
 private:
     const Page &page() const;
+    static bool shown(const Item &it, const nlohmann::json &settings);
+    void step(int dir, const nlohmann::json &settings); // to the next line that is shown
     std::vector<MenuLine> info_lines(const nlohmann::json &status) const;
     std::vector<Page> pages_;
     std::vector<std::pair<int, int>> stack_; // (page, selected) to go back to
     int page_ = 0, sel_ = 0;
     bool open_ = false;
+    bool save_ = false;
     uint64_t rev_ = 1;
 };
 

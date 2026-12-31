@@ -12,7 +12,7 @@ what a real Nvidia GPU gives.
 
 **Contents:** [Opening the UI](#opening-the-ui) ·
 [How changes work](#how-changes-work) · [The page](#the-page) ·
-[Tone mapping](#tone-mapping) · [Picture shape](#picture-shape) ·
+[Watch](#watch) · [Tone mapping](#tone-mapping) · [Shape](#shape) ·
 [Geometry](#geometry) · [Projector](#projector) · [Room](#room) · [Motion](#motion) ·
 [Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
 [Calibration](#calibration) · [Input](#input) · [Patterns](#patterns) ·
@@ -46,7 +46,7 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080
 
 Out of the box the UI has **no password**: anyone who can reach the port can
 change settings, switch inputs and write debug files into `/tmp`. Set one on
-the Security tab (see "Security" below). Either way, keep it on your home
+the Security page (see "Security" below). Either way, keep it on your home
 network and never forward the port from the internet. Use `--bind 127.0.0.1` together
 with an SSH tunnel if the box sits on a network you don't trust.
 
@@ -61,8 +61,12 @@ browser tab, never interrupts the picture.
 - **Not kept until you save.** Changes last until the engine restarts. Press
   **Save** (top right) to write the current settings to the engine's config
   file (`/etc/kestrel/kestrel.json` on an installed box) so they come back after
-  a restart or power cut. While something is unsaved, Save shows an orange dot
-  and **Revert** appears next to it: Revert puts back the saved settings.
+  a restart or power cut. **Save** and **Revert** show only while something is
+  unsaved; otherwise the bar says *All changes saved*. Revert puts back the
+  saved settings.
+- **Kept without Save:** the triggers on the Room page and the daily log files.
+  **Never kept:** a comparison, set-up patterns, and a shape lock (unless *Keep
+  for the next film* is on).
 - **Base settings** are a reference set kept on the box, for example the
   settings right after the projector was set up and calibrated. **Restore
   base** makes them active again at any time (see
@@ -79,20 +83,24 @@ browser tab, never interrupts the picture.
 
 Four parts: the **top bar**, the **signal chain** under it, the **rail** of
 pages on the left, the **settings** of the page you are on in the middle, and
-the **monitor** (picture and scopes) on the right. On a narrower screen the
+the **monitor** (picture and graphs) on the right. On a narrower screen the
 monitor moves below the settings; on a phone everything stacks, with the
-pages as a row you can scroll sideways.
+chain and the pages as rows you can swipe.
+
+The settings used every day are open. The rest is under **Advanced**, closed
+until you click it. A setting that does nothing with the current choices (the
+stretch controls while nothing is stretched, say) is left out until it does.
 
 ### Top bar
 
 | Item | What it is |
 |---|---|
 | **Dot after "Kestrel"** | Green: the UI is talking to the engine. Red: the engine is not answering (stopped, starting, or the socket path is wrong). The page keeps retrying. |
-| **Theme** | **Auto** (the default) follows the device's light or dark setting and changes with it; **Light** or **Dark** fixes it for this browser. The picture, scopes and geometry editor stay dark in both, as on a monitor. |
-| **Input** | The virtual input in use (shown once there is one). Picture changes are kept with it; **Save for all** shares them (`docs/capture.md`). |
-| **Profiles** | Quick load of a saved profile. |
-| **Revert** | Shown only while something is unsaved: back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
-| **Save** | Keep the current settings after a restart. A dot on it means there are unsaved changes. |
+| **Load** | CPU, GPU, temperature and the picture delay; opens the Status page. |
+| **Input** | The device in use, once you have added one behind a receiver. Picture changes are kept with it; **Save for all** shares them (`docs/capture.md`). |
+| **All changes saved** | Or *Changes not saved*, with the two buttons below. |
+| **Revert** | Back to the saved settings. Alignment and calibration patterns on screen and the film's tracks are left as they are. |
+| **Save** | Keep the current settings after a restart. |
 
 ### Signal chain
 
@@ -101,22 +109,28 @@ stage (updated four times a second). Clicking a stage opens its settings.
 
 | Stage | Shows |
 |---|---|
-| **1 · Source** | Height of the incoming picture, HDR or SDR, its frame rate, and "sound" when the source carries sound Kestrel plays. |
-| **2 · Tone mapping** | The brightest part of the current frame → the peak the tone curve is fitted to right now (nits). The fitted peak follows the frame peak with look-ahead and smoothing, so it changes before bright moments rather than after them. Below: the frame's average brightness (% of the PQ range; a jump in it is how scene cuts are found) and the cuts found so far. |
-| **3 · Shape** | The picture's shape as detected from its black bars, the fit chosen, and "subtitles in the bar" when there are some. |
-| **4 · Motion** | The interpolation target, or off / game mode; frames made and late ones (motion estimation not ready in time, so a simpler in-between was shown), or frames the display path dropped. Late and dropped should stay at 0 on real hardware. |
-| **5 · Geometry** | On or off, and the alignment pattern if one is showing. |
-| **6 · Output** | Height and refresh rate sent to the display, the signal type (Display → Signal sent), and what paces the output: `audio` (a file with sound), `wall` (a file without sound), `virtual` (writing to a file, as fast as possible) or `live` (a capture card). |
+| **Input** | Height of the incoming picture, HDR or SDR, its frame rate, and "sound" when the source carries sound Kestrel plays. |
+| **Tone mapping** | The brightest part of the current frame → the peak the tone curve is fitted to right now (nits). The fitted peak follows the frame peak with look-ahead and smoothing, so it changes before bright moments rather than after them. Below: the frame's average brightness (% of the PQ range; a jump in it is how scene cuts are found) and the cuts found so far. |
+| **Shape** | The picture's shape as detected from its black bars, what is done where it differs from the screen's, a lock, and "subtitles in the bar" when there are some. |
+| **Motion** | Smooth, Film or Game mode; frames made and late ones (motion estimation not ready in time, so a simpler in-between was shown), or frames the display path dropped. Late and dropped should stay at 0 on real hardware. |
+| **Geometry** | Off or Corrected, and the alignment pattern if one is showing. |
+| **Display** | Height and refresh rate sent to the display, and the signal type (Display → Signal sent). |
 
 ### Rail
 
-The settings pages, grouped: **Picture** (tone mapping, picture shape,
-motion, display), **Screen and room** (geometry, projector, room),
-**Sources** (input, audio, subtitles, patterns) and **Set-up** (calibration,
-profiles & backups, debug). Each page has its own address (`…/#geometry`), so
-it can be bookmarked.
+**Watch** comes first. Then the pages, grouped: **Picture** (input, tone
+mapping, shape, motion, geometry, display: the signal's path, in the order and
+with the names of the chain), **Set-up** (projector, room, audio, subtitles,
+patterns, calibration) and **System** (status, profiles & backups, security,
+services, logs, debug). Each page has its own address (`…/#geometry`), so it
+can be bookmarked. The page's colours (light, dark, or as the device) are set
+on the Services page and kept by each browser.
 
 ### Monitor
+
+The picture is beside every page, with what helps there under it: the graphs
+on Tone mapping (all) and on Display, Patterns and Calibration (waveform), a
+drawing of the result on Shape, the signal on Input, frame counts on Motion.
 
 ![Monitor: picture and waveform (Parade)](img/ui/waveform-rgb.png)
 
@@ -164,12 +178,28 @@ it can be bookmarked.
 
 ---
 
+## Watch
+
+![Watch page](img/ui/tab-watch.png)
+
+What you reach for during a film, on one page: the picture and playback,
+[Compare](#compare-side-by-side), the **input**, the **shape** (follow the film,
+only get wider, or stay at one shape), **brightness**, **smooth motion** and game
+mode, the film's **audio and subtitle tracks** while one plays, your
+**profiles**, and a **remote** for the menu on the screen. The same settings are
+on their own pages, with everything else about them.
+
+---
+
 ## Tone mapping
 
 ![Tone mapping page](img/ui/tab-tone.png)
 
 Fits HDR films (mastered for up to 4,000 or 10,000 nits) to what your display
 can really show. SDR sources are not tone mapped.
+
+Open: tone mapping on/off, Brightness, Shadow detail, Contrast, Saturation and
+Highlight desaturation. The groups below are under **Advanced**.
 
 ### Curve
 
@@ -209,12 +239,13 @@ the teal line should follow scenes without visibly pumping.
 
 Shows two versions of the picture side by side on the screen, live, with a thin
 grey line between them, so a change can be judged on the real display rather than from
-memory. Also on the Motion and Display pages and in the on-screen Picture menu.
+memory. It is on the Watch page, with a short version on Tone mapping, Motion
+and Display, and in the on-screen menu.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Compare | off, original, held, motion, upscaler | off | **original:** the right half is the film with all of Kestrel's picture processing off: no tone mapping, look controls, contrast recovery, debanding, 3D LUT or made frames, and plain bicubic scaling. Sending SDR, everything above Display peak clips to white, since an SDR signal can't carry it; sending HDR10, the film's own levels go to the display untouched. Geometry correction still covers the whole screen. **held:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Hold current settings as the right half** takes a new snapshot. **motion:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. **upscaler:** the right half is the same moment with the same settings, enlarged by ewa_lanczossharp instead of AI upscaling (Display page). |
-| Layout | whole, split | whole | **whole:** the full picture twice, one in each half of the screen, each smaller and complete (Fit is taken as *fit* meanwhile: nothing cropped or stretched). **split:** one full-size picture, cut at the line; better for judging fine detail and sharpness. |
+| Compare | Off, Original, Before, Film frames, Without AI | Off | **Original:** the right half is the film with all of Kestrel's picture processing off: no tone mapping, look controls, contrast recovery, debanding, 3D LUT or made frames, and plain bicubic scaling. Sending SDR, everything above Display peak clips to white, since an SDR signal can't carry it; sending HDR10, the film's own levels go to the display untouched. Geometry correction still covers the whole screen. **Before:** the right half keeps the settings from the moment compare was turned on, while the left follows every change you make. Held are the tone curve (shape, knee, steepness, contrast recovery), the look controls, scaling and the 3D LUT; both halves share the measured scene brightness, the look-ahead and timing, the display and the geometry. **Keep the settings of now as “Before”** takes a new snapshot. **Film frames:** the right half shows the nearest real film frame where the left shows a made one (needs Motion on), so you can see what interpolation does to a shot. **Without AI:** the right half is the same moment with the same settings, enlarged by ewa_lanczossharp instead of AI upscaling (Display page). |
+| Layout | whole, split | whole | **whole:** the full picture twice, one in each half of the screen, each smaller and complete (nothing cropped or stretched meanwhile). **split:** one full-size picture, cut at the line; better for judging fine detail and sharpness. |
 | Line position | 0.05 to 0.95 | 0.5 | Split layout only. Where the line sits across the picture (not the whole screen, so a pillarboxed picture still splits in its middle). |
 | Show the line | on / off | on | A 2-pixel grey line between the two (4 pixels at 4K). |
 
@@ -232,60 +263,62 @@ second time while it is on, so leave it off for normal watching. Subtitles
 and the menu are drawn once, over both; geometry correction applies to the
 whole screen.
 
-## Picture shape
+## Shape
 
-![Picture shape tab](img/ui/tab-shape.png)
+![Shape page](img/ui/tab-shape.png)
 
-Where the picture goes on the screen: screen shape, zoom, black-bar detection,
-non-linear stretch and masks.
+Three questions, and a drawing of the answer. **On your screen** shows your
+screen, where the picture lands on it, what stays black and what is cut off
+(drawn faintly around it), for the film playing now or an example. It follows
+the engine's own rules, stretch included; it leaves out subtitles, black masks
+and geometry correction.
 
-### Screen
+### 1. What shape is your screen?
 
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| Screen shape | 1.0 to 3.0 | 1.78 | The physical screen's aspect ratio: 1.78 for 16:9, 2.35 or 2.40 for a scope screen. |
-| Anamorphic lens | 1.0 to 2.0 | 1.0 | 1.0 without a lens. With an anamorphic lens, its stretch factor (commonly 1.25, 1.33 or 1.5). Kestrel then squeezes the picture so the lens stretches it back. |
-| Fit | fit, fill_height, fill_width, nls, crop_fill | fit | **fit**: whole picture, bars where shapes differ. **fill_height**: fill the screen's height (scope films on a scope screen). **fill_width**: fill the width. **nls**: fill the screen without black bars by stretching the edges more than the centre, horizontally or vertically, and optionally squeezing the other axis a little (see below). **crop_fill**: fill the screen, cropping whatever doesn't fit. |
-| Vertical position | center, top, bottom | center | For a scope picture on a 16:9 screen (constant image width): move it to the top or bottom of the screen. |
+The width of the physical screen divided by its height: 1.78 for 16:9, 2.35 or
+2.40 for a scope screen, or **Other** to type it (1.0 to 3.0).
 
-### Detection
+### 2. If the film is a different shape
 
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). Dark sides count as bars only when both are equally wide and there are no bars above and below: a shot against black is not a narrower film. |
-| Bar threshold | 0.005 to 0.2 (PQ) | 0.04 | Rows darker than this count as bar. Raise it if dark film grain at the edges is mistaken for picture. |
-| Hold before shrinking | 1 to 240 frames | 6 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
-| Ignore dark frames | 0 to 50 nits | 8 | Frames with nothing brighter than this keep the current shape: in a night scene the picture's edges can't be told from the bars. 0 judges every frame. |
-| Keep subtitles in view | on / off | on | When subtitles sit in the lower bar of a scope film, shrink the picture just enough to keep them on the screen. |
+| Choice | What it does |
+|---|---|
+| **Show everything** (default) | The whole picture, with black bars where the shapes differ. |
+| **Fill, cut the edges** | No bars: whatever doesn't fit is cut off. |
+| **Fill, stretch the edges** | No bars: the edges are stretched more than the middle. See [Stretching](#stretching). |
 
-### Aspect lock
+For a screen that is always filled one way, whatever the film: Advanced →
+**Always fill one way**, the height or the width.
 
-Holds the picture to one shape whatever the film does. The zoom, the lens
-memory and the masking triggers all use the locked shape, so nothing moves.
+### 3. If the shape changes during a film
 
-| Control | Range | Default | What it does |
-|---|---|---|---|
-| Auto | | on | Follow the film, as detected. |
-| Widen only | | | The picture can go wider during a film but never narrower again. A wider shape counts after 2 seconds; logos, titles on black and shapes beyond 2.80 don't. |
-| Lock current | | | Lock the shape on the screen now. |
-| 1.78 to 2.40, Locked shape | 1.0 to 3.0 | 2.39 | Lock that shape. |
-| Keep for the next film | on / off | off | Off: the lock ends when another film starts or you change input, and is never saved. On: it stays, and **Save** keeps it. For HDMI sources, where Kestrel can't always tell that a new film has started, turn it off by hand. |
+Some films change shape, usually for IMAX scenes. The zoom, the lens memory
+and the masking triggers all follow what you choose here.
 
-Locked to a wide shape, IMAX scenes that open up are cut at the top and bottom.
-To see all of such a film, lock its taller shape: the scope scenes are then
-smaller, with black above and below. The lock works with **Detect black bars**
-off too. **Keep subtitles in view** still makes room for subtitles in a bar.
-Brightness is measured on the detected picture, so locking does not change
-the tone mapping.
+| Choice | What it does |
+|---|---|
+| **Follow the film** (default) | The picture changes with it, as detected. |
+| **Only get wider** | It can go wider during a film but never back to a taller shape. A wider shape counts after 2 seconds; logos, titles on black and shapes beyond 2.80 don't. |
+| **Stay at one shape** | Locks the shape on the screen now; pick another from 1.78 to 2.40, or type one. |
+| **Keep for the next film** | Off (default): this ends when another film starts or you change input, and is never saved. On: it stays, and **Save** keeps it. For HDMI sources, where Kestrel can't always tell that a new film has started, turn it off by hand. |
 
-Also: **Aspect lock** in the on-screen menu (left / right steps through the
-shapes, OK locks the current one or lets go), the remote's Aspect or Zoom
-button (`KEY_ZOOM`: locks the current shape, or lets go), and `ASPECT` on the
-automation server. A change shows on the screen for a moment.
+Staying at a wide shape cuts the top and bottom of IMAX scenes. To see all of
+such a film, stay at its taller shape: the wide scenes are then smaller, with
+black above and below. It works with **Detect black bars** off too. **Keep
+subtitles in view** still makes room for subtitles in a bar. Brightness is
+measured on the detected picture, so this does not change the tone mapping.
 
-### Non-linear stretch
+Also: **Shape → If the shape changes** in the on-screen menu (left / right steps
+through the choices, OK locks the current shape or lets go), the remote's Aspect
+or Zoom button (`KEY_ZOOM`: locks the current shape, or lets go), and `ASPECT` on
+the automation server. A change shows on the screen for a moment.
 
-Used with Fit = nls. It works in both directions:
+**Also moves with the shape** says whether the projector's lens and the masking
+follow, and how long each waits; it leads to their pages.
+
+### Stretching
+
+Shown while **Fill, stretch the edges** is chosen (non-linear stretch, NLS). It
+works in both directions:
 
 - **Picture narrower than the screen** (16:9 on a scope screen): the sides are
   stretched outwards, most of it near the edges where it is least noticed.
@@ -299,12 +332,23 @@ picture.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| NLS strength | 0 to 1 | 0.5 | 0: even stretch across the picture. 1: the centre keeps its true shape and the edges take everything. |
-| Protected centre | 0 to 1 | 0.6 | Part of the picture (across its width and height) kept (almost) unstretched. |
-| Squeeze share | 0 to 1 | 0.3 | 0: only the stretched axis changes. Higher: that share of the change of shape (in stops) is done by squeezing the other axis — the top and bottom for 16:9 on scope, the sides for scope on 16:9 — again mostly at its edges. |
-| Crop first | 0 to 0.25 | 0 | Share of the picture cut off before stretching: top and bottom for a narrower picture, the sides for a wider one. Less is then left to stretch. Never cuts more than a plain zoom to fill would. |
+| Leave the middle alone | 0 to 1 | 0.5 | 0: even stretch across the picture. 1: the centre keeps its true shape and the edges take everything. |
+| Size of the middle | 0 to 1 | 0.6 | Part of the picture (across its width and height) kept (almost) unstretched. |
+| Share with the other direction | 0 to 1 | 0.3 | 0: only the stretched axis changes. Higher: that share of the change of shape (in stops) is done by squeezing the other axis — the top and bottom for 16:9 on scope, the sides for scope on 16:9 — again mostly at its edges. |
+| Cut a little first | 0 to 0.25 | 0 | Share of the picture cut off before stretching: top and bottom for a narrower picture, the sides for a wider one. Less is then left to stretch. Never cuts more than a plain zoom to fill would. |
 
-### Masks
+### Advanced: lens, black bars, masks
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Anamorphic lens | 1.0 to 2.0 | 1.0 | 1.0 without a lens. With an anamorphic lens, its stretch factor (commonly 1.25, 1.33 or 1.5). Kestrel then squeezes the picture so the lens stretches it back. |
+| Vertical position | Centre, Top, Bottom | Centre | For a scope picture on a 16:9 screen (constant image width): move it to the top or bottom of the screen. |
+| Always fill one way | off, height, width | off | **Height:** films wider than the screen are cut at the sides, narrower ones get bars there. **Width:** taller films are cut at the top and bottom, wider ones get bars there. |
+| Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). Dark sides count as bars only when both are equally wide and there are no bars above and below: a shot against black is not a narrower film. |
+| Bar threshold | 0.005 to 0.2 (PQ) | 0.04 | Rows darker than this count as bar. Raise it if dark film grain at the edges is mistaken for picture. |
+| Hold before shrinking | 1 to 240 frames | 6 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
+| Ignore dark frames | 0 to 50 nits | 8 | Frames with nothing brighter than this keep the current shape: in a night scene the picture's edges can't be told from the bars. 0 judges every frame. |
+| Keep subtitles in view | on / off | on | When subtitles sit in the lower bar of a scope film, shrink the picture just enough to keep them on the screen. |
 
 Black masks over the edges of the output (top, bottom, left, right), each 0 to
 0.45 of the output size. Use them to hide light spilling onto the screen frame
@@ -476,7 +520,7 @@ convergence (with the zones) and the grid size.
 ### Suggested order
 
 1. Projector: lens shift, zoom, focus; its own keystone and warping off.
-2. Picture shape tab: set Screen shape, lens and Fit.
+2. Shape page: your screen, and the lens under Advanced.
 3. Geometry on, pattern **Grid**.
 4. **Keystone**: move the four corners onto the screen's corners, then the
    edge centres to straighten the edges.
@@ -533,7 +577,7 @@ Memory numbers: **JVC** 1–10 are the Installation memories 1–10. **Sony** 1 
 1.85:1, 2 = 2.35:1, 3 onwards = Custom 1, 2, 3 (as the projector names its
 Picture Positions).
 
-The shape comes from black-bar detection (Picture shape → Detect black bars),
+The shape comes from black-bar detection (Shape → Advanced → Detect black bars),
 so keep that on. Commands go out on their own thread: a projector that is off
 or unreachable never holds up the picture.
 
@@ -597,10 +641,11 @@ Motion interpolation makes in-between frames so 24 fps films move smoothly at
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Interpolation | on / off | off | Make in-between frames. |
+| Smooth motion | on / off | off | Make in-between frames. |
 | Method | repeat, blend, flow | flow | **flow**: motion-compensated (the real thing). **blend**: cross-fade between frames, for comparison. **repeat**: show each frame several times, as without interpolation. |
-| Output rate | Standard rates: 24, 25, 30, 48, 50, 59.94, 60, 72, 90, 100, 119.88, 120, 144, 240 Hz | 120 | The display rate to aim for. Kestrel picks, from the modes the display really offers, the standard rate nearest to it that is at least twice the source rate: a whole multiple (24 → 120, 25 → 100) or a half step (23.976 → 59.94) is preferred when about as close, but any standard rate works, since Motion makes every frame at its own moment (23.976 → 60.000 on a 4K link that stops at 60 Hz). Rates a hair off a multiple (24.000 on 119.88) are never picked. 1:1 only when nothing else is offered: there is nothing to make there. "Whole multiples of the source only" (0): no other rates. |
+| Screen rate to aim for | Standard rates: 24, 25, 30, 48, 50, 59.94, 60, 72, 90, 100, 119.88, 120, 144, 240 Hz | 120 | The display rate to aim for. Kestrel picks, from the modes the display really offers, the standard rate nearest to it that is at least twice the source rate: a whole multiple (24 → 120, 25 → 100) or a half step (23.976 → 59.94) is preferred when about as close, but any standard rate works, since Motion makes every frame at its own moment (23.976 → 60.000 on a 4K link that stops at 60 Hz). Rates a hair off a multiple (24.000 on 119.88) are never picked. 1:1 only when nothing else is offered: there is nothing to make there. "Whole multiples of the source only" (0): no other rates. |
 | Smoothness | 0 to 1 | 1 | 1: full motion. Lower values keep the in-between frames nearer the real ones, keeping some of the film's cadence. |
+| Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
 | Motion estimator | cpu, tensorrt, nvof | cpu | **cpu**: works on any machine, lowest quality. **tensorrt**: RIFE on the GPU, the quality target (needs a model, see `docs/build.md`). **nvof**: not built yet; falls back to cpu. |
 | Model / engine file | path | (empty) | ONNX model or TensorRT engine for the tensorrt estimator. |
 | Estimation width | 128 to 3840 px | 480 | Motion is measured on a copy of the picture this wide. Wider is more accurate and slower. |
@@ -609,7 +654,7 @@ Motion interpolation makes in-between frames so 24 fps films move smoothly at
 | Scene cut | 0.5 to 50 % PQ | 6 | Never make in-between frames across a jump this large in average light. |
 
 If Late in the live strip climbs, motion estimation is too slow for the frame
-rate: lower Estimation width or the Output rate.
+rate: lower Estimation width or the screen rate to aim for.
 
 ## Display
 
@@ -625,8 +670,8 @@ gamut and timing all depend on them.
 | Display black | 0 to 5 nits | 0.005 | The display's measured black. Lets the curve keep shadow detail above the display's floor. |
 | Gamma (SDR) | bt1886, 2.2, 2.4 | bt1886 | The display's calibrated gamma for SDR outputs. |
 | Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
-| Width / Height | 640–7680 / 360–4320 | 3840 × 2160 | Output resolution. |
-| Refresh | From the source, or a standard rate | From the source | From the source: the film's own rate with Motion off; with Motion on, chosen from Motion → Output rate, since made frames need a faster display. Otherwise a fixed rate; without Motion, a rate that isn't a whole multiple of the film (24 on 60) gives 3:2 judder. |
+| Largest picture size | 4K, 1080p, 4K DCI, 8K, 720p, or another size typed | 3840 × 2160 | Output resolution. |
+| Refresh | From the source, or a standard rate | From the source | From the source: the film's own rate with Motion off; with Motion on, chosen from Motion → Screen rate to aim for, since made frames need a faster display. Otherwise a fixed rate; without Motion, a rate that isn't a whole multiple of the film (24 on 60) gives 3:2 judder. |
 | Finished frames waiting for the screen | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode always uses 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
 | Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
 | AI upscaling | off, artcnn_c4f16, artcnn_c4f32, file | off | A small neural network (ArtCNN) enlarges the film to twice its size, once per film frame; the Upscaler does the rest (720p) and the colour planes. c4f32 is about four times the work of c4f16. Used only with **Upscale to display size** on, for films smaller than the output by more than 1.3 times, and not in game mode, for Kodi's menus, set-up patterns or RGB sources; films that already are 4K are left alone. **file**: the shader below. ArtCNN is made for animation: judge live-action films by eye with Compare → upscaler. |
@@ -642,7 +687,7 @@ film. It is switched off when the shader fails, or when its GPU time stays over
 needed for Motion and the display. A short slow moment doesn't count, nor do
 the first two seconds after a pause, a seek or a change of model. The film plays on with the normal upscaler.
 The next film, or choosing it again, gives it another try. The same line is on
-the remote's Information page, and its time under Debug → Load.
+the remote's Information page, and its time on the Status page.
 
 It can be switched while a film plays. While the film is paused, the frame on
 the screen is read again with the new choice (files only; with a capture input
@@ -755,7 +800,18 @@ menu. Turning it off carries on with the film. It is never saved as on.
 
 ## Input
 
-![Input tab](img/ui/tab-input.png)
+![Input page](img/ui/tab-input.png)
+
+**Choose an input** lists everything there is to watch, each with its signal
+and a **Use** button: devices you have named, **Kodi and films**, and the box's
+capture inputs. **Rename** gives a capture input a name of your own. **Add a
+device behind a receiver** is for devices that share one cable: each keeps its
+own picture settings (`docs/capture.md`, "Virtual inputs"); the settings it
+keeps are listed under it, and a click on one goes back to the shared value.
+
+Below it: the settings of the input in use, and for HDMI sources the audio delay
+to start from. The rest is under **Advanced**. [Game mode](#motion) is on the
+Motion and Watch pages.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
@@ -768,11 +824,9 @@ menu. Turning it off carries on with the film. It is never saved as on.
 | Kodi socket | path | /run/kestrel/kodi-wayland | Where Kestrel listens for Kodi (Kodi runs in = kestrel). |
 | sway compositor | path | /run/kestrel-kodi | Kodi runs in = sway only: the folder of the headless sway, or its Wayland socket. |
 | Hardware decoding | auto, cuda, vaapi, vulkan, v4l2request, no | auto | **auto** tries the Nvidia decoder, then VA-API, Vulkan and V4L2 request (ARM boards; needs an FFmpeg built with it, see `docs/build.md`), and falls back to the CPU. |
-| DeckLink device | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
-| V4L2 device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |
-| Virtual inputs | up to 16 | none | Named sources that share a capture port, each with its own picture settings. See "Virtual inputs" in `docs/capture.md`. |
-| Capture signal | auto, sdr, hdr10, hlg | auto | What a capture input carries. **auto:** as the device reports it. Some HDMI receivers do not report HDR; if HDR looks washed out, set **hdr10** (or **hlg**). |
-| Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
+| DeckLink input number | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
+| Other capture device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |
+| Signal type | auto, sdr, hdr10, hlg | auto | What a capture input carries. **auto:** as the device reports it. Some HDMI receivers do not report HDR; if HDR looks washed out, set **hdr10** (or **hlg**). |
 
 Changing the source or file switches straight away. Input settings belong to
 the box and are never part of a profile.
@@ -862,7 +916,7 @@ so they can be copied between boxes or edited by hand.
 
 ## Security
 
-![Security tab](img/ui/tab-security.png)
+![Security page](img/ui/tab-security.png)
 
 By default anyone on the network can open the page. Set a password here and
 the web UI, the REST API and the automation server all ask for it.
@@ -887,7 +941,15 @@ The box speaks plain HTTP, which is not encrypted, so the password crosses the
 network as typed. Keep the box on your home network; to reach it from outside,
 use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
 
-## System
+## Status
+
+![Status page](img/ui/tab-status.png)
+
+How busy the box is, against Kestrel's own deadlines, how long a picture takes
+from the source to the screen, and how the capture card is. The header's load
+line opens it. Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. While a DeckLink card is the input, **Capture card** follows: see `docs/capture.md`, "How the card is doing". The header shows a short version (CPU, GPU, temperature) on every page, coloured by the worst of these.
+
+## Services
 
 Kestrel's three services with their state (running for how long, stopped,
 failed, restarted by itself n times) and a Restart (or Start) button each:
@@ -926,7 +988,6 @@ For finding out where something goes wrong. More in `docs/debugging.md`.
 
 | Section | What it does |
 |---|---|
-| **Load** | Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. While a DeckLink card is the input, **Capture card** follows: see `docs/capture.md`, "How the card is doing". The header shows a short version (CPU, GPU, temperature) on every page, coloured by the worst of these. |
 | **Bypass a stage** | Switch off tone mapping, interpolation, geometry / NLS or the 3D LUT without losing their settings. Turn the switch off to bring the stage back. Bypasses are not saved. |
 | **Freeze & step** | Freeze holds the current frame on the screen; Step advances one frame while frozen. |
 | **Frame trace** | Writes one line of JSON per output frame (which source frames, interpolation position, whether motion was used, peak, fitted peak, stage timings) to the path on the box. Stop ends it. |
@@ -955,18 +1016,22 @@ after 30 seconds without a key.
 | Info (or **I**) | Open the Information page straight away |
 
 Changes apply at once, like in the web UI, and are kept after a restart only
-when you press Save there.
+once you choose **Save**, here or there. Lines and pages have the names of the
+web UI.
 
 | Page | What is on it |
 |---|---|
-| Picture | Tone mapping on/off, curve, brightness (0.1 stop steps), contrast recovery, display peak (5 nits), 3D LUT on/off, side-by-side compare, its layout and line position |
-| Picture shape | Fit, screen shape (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), vertical position, black-bar detection, keeping subtitles in view, NLS strength, NLS squeeze, NLS crop |
-| Motion | Interpolation on/off, method, smoothness, game mode |
-| Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
+| (first page) | Input (once devices are named), Brightness, the pages below, **Save** (says whether anything is unsaved) |
+| Tone mapping | On/off, Brightness (0.1 stop steps), Shadow detail, Contrast, Saturation, Highlight desaturation; Curve: its shape, Scene brightness, Knee, Steepness, Contrast recovery |
+| Shape | Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
+| Motion | Smooth motion, Smoothness, Smooth only motion faster than, Game mode, Method |
 | Geometry | Correction on/off, alignment pattern |
+| Display | Display peak (5 nits), 3D LUT, Enlarge in Kestrel, AI upscaling |
+| Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
+| Compare | What the right half shows, layout, line position |
 | Information | Source and output format, frame peak and fitted peak, shape, interpolated / late / dropped frames, clock and game mode. Updates twice a second. |
 
-![Picture page](img/ui/osd-picture.png)
+![Shape page](img/ui/osd-shape.png)
 ![Information page](img/ui/osd-info.png)
 
 The full settings (geometry points, projector, calibration and so on) stay in
@@ -974,11 +1039,11 @@ the web UI.
 
 **Remotes.** Kestrel's window takes key presses: a keyboard, or a TV remote
 through HDMI-CEC with a CEC-to-keyboard bridge. The direct display output has
-no keyboard input of its own; use the web UI's **Remote** (on the Input tab),
+no keyboard input of its own; use the web UI's **Remote** (on the Watch page),
 or send keys over the API (`POST /api/key/<name>`) from a CEC bridge or home
 automation.
 
-![Remote in the web UI](img/ui/tab-input.png)
+
 
 ## Remote and keyboard
 
@@ -1006,7 +1071,7 @@ from home automation. Every response is JSON; errors come back as
 `{"error": "..."}` with status 400 (bad request), 404, or 503 (engine not
 answering).
 
-When a password is set (Security tab), every call except `/api/auth*` needs
+When a password is set (Security page), every call except `/api/auth*` needs
 the session cookie or HTTP Basic authentication (`curl -u :PASSWORD`);
 without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 429 while an address is waiting after too many wrong passwords.
@@ -1134,12 +1199,12 @@ curl -s -X POST $B/projector -d '{"memory":2}'
 | A grid stays over the film | An alignment pattern was left on: Geometry → Pattern **Off**, or press Back / Stop on the remote. |
 | Picture soft after geometry correction | Large corrections resample a lot. Correct optically first (lens shift, zoom, placement) and keep digital corrections small. |
 | Geometry looks fine in the UI preview but wrong on the screen | The preview shows the picture before geometry correction. Judge geometry on the screen with a pattern. |
-| Something misbehaves and you don't know why | Set-up → Logs, **Show: Problems**. Set Log level to debug while you repeat it, then download the log for a bug report. |
-| Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Output rate, or check Debug → Timings for the slow stage. |
+| Something misbehaves and you don't know why | System → Logs, **Show: Problems**. Set Log level to debug while you repeat it, then download the log for a bug report. |
+| Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Screen rate to aim for, or check Debug → Timings for the slow stage. |
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
 | No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |
 | Subtitle file not found | It must sit in the film's folder and start with the film's file name: `Film.mkv` → `Film.en.srt`. |
 | Pattern generator stays "Connecting…" | Start the software's Resolve pattern generator first, check the IP address, and allow incoming TCP 20002 in that computer's firewall. |
 | Measured levels look shifted | Set the software to full-range (PC level) patches; Kestrel converts to the output's levels itself. |
-| Menu doesn't appear | It shows only while a film plays. With the direct display output, use the web UI's Remote (Input tab) or the API: that output has no keyboard. |
+| Menu doesn't appear | It shows only while a film plays. With the direct display output, use the web UI's Remote (Watch page) or the API: that output has no keyboard. |
 | Lens doesn't move | Projector tab → press a test button and read the line under it. Network control must be on in the projector's menu; JVC accepts one controller at a time. In "film" mode the lens never moves back to a narrower memory during a film, by design. |

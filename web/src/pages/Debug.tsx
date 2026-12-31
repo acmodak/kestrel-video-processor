@@ -4,9 +4,8 @@ import { post } from "../api";
 import { useStore } from "../store";
 import { Group, Note, Row, Switch } from "../ui";
 import { errMsg } from "../util";
-import { LoadStrip } from "../layout/LoadStrip";
 
-const BYPASS: [string, string][] = [["tonemap", "Tone mapping"], ["interp", "Interpolation"], ["warp", "Geometry / NLS"], ["lut", "3D LUT"], ["ai_limit", "AI upscaling time limit"]];
+const BYPASS: [string, string][] = [["tonemap", "Tone mapping"], ["interp", "Smooth motion"], ["warp", "Geometry and stretch"], ["lut", "3D LUT"], ["ai_limit", "AI upscaling time limit"]];
 
 export function Debug() {
   const { status, toast } = useStore();
@@ -23,10 +22,8 @@ export function Debug() {
   }
   return (
     <>
-      <Group title="Load">
-        <LoadStrip />
-      </Group>
       <Group title="Bypass a stage">
+        <Note>To see what a stage does, or to rule it out. Not saved.</Note>
         {BYPASS.map(([k, n]) => (
           <Row key={k} name={n}>
             <Switch checked={!!b[k]} label={n} onChange={(c) => dbg("bypass", { [k]: c })} />

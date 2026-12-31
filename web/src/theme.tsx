@@ -48,7 +48,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeChoice; onChange:
     <label className="theme">
       <select aria-label="Theme" title="Theme: Auto follows this device's setting" value={value}
         onChange={(e) => onChange(e.target.value as ThemeChoice)}>
-        <option value="auto">Auto theme</option>
+        <option value="auto">Auto</option>
         <option value="light">Light</option>
         <option value="dark">Dark</option>
       </select>

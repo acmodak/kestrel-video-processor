@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 
 namespace kestrel {
 
@@ -45,55 +46,73 @@ json patch_for(const std::string &path, const json &value)
 Menu::Menu()
 {
     using K = Kind;
+    // Pages and lines are named as in the web UI. No page may be longer than
+    // the screen (OsdRenderer::kMaxRows; tested): split it rather than scroll.
+    auto when = [](Item it, const char *path, const char *is) {
+        it.when_path = path;
+        it.when_is = is;
+        return it;
+    };
     pages_ = {
         {"main", "Kestrel", {
-            {"Picture", K::Link, "picture"},
-            {"Picture shape", K::Link, "shape"},
+            when({"Input", K::Input, "input.selected"}, "input.virtual_inputs", "!{}"),
+            {"Brightness", K::Number, "tonemap.brightness", 0.1, {}, " stops", 1},
+            {"Tone mapping", K::Link, "tone"},
+            {"Shape", K::Link, "shape"},
             {"Motion", K::Link, "motion"},
-            {"Subtitles and audio", K::Link, "subs"},
             {"Geometry", K::Link, "geometry"},
-            {"Input", K::Input, "input.selected"},
+            {"Display", K::Link, "display"},
+            {"Subtitles and audio", K::Link, "subs"},
+            {"Compare", K::Link, "compare"},
             {"Information", K::Link, "info"},
+            {"Save", K::Save, ""},
             {"Close", K::Close, ""},
         }},
-        {"picture", "Picture", {
+        {"tone", "Tone mapping", {
             {"Tone mapping", K::Bool, "tonemap.enabled"},
-            {"Curve", K::Choice, "tonemap.curve"},
             {"Brightness", K::Number, "tonemap.brightness", 0.1, {}, " stops", 1},
-            {"Scene brightness", K::Number, "tonemap.scene_target", 5, {}, "", 0},
-            {"Highlight knee", K::Number, "tonemap.knee", 0.05, {}, "", 2},
-            {"Highlight steepness", K::Number, "tonemap.steepness", 0.05, {}, "", 2},
-            {"Contrast recovery", K::Number, "tonemap.contrast_recovery", 0.05, {}, "", 2},
             {"Shadow detail", K::Number, "look.shadows", 0.05, {}, "", 2},
             {"Contrast", K::Number, "look.contrast", 0.05, {}, "", 2},
             {"Saturation", K::Number, "look.saturation", 0.05, {}, "", 2},
-            {"Highlight desat", K::Number, "look.highlight_desat", 0.05, {}, "", 2},
-            {"Display peak", K::Number, "display.peak_nits", 5, {}, " nits", 0},
-            {"3D LUT", K::Bool, "calibration.enabled"},
-            {"AI upscaling", K::Choice, "scaling.ai_upscaler"},
-            {"Compare", K::Choice, "compare.mode"},
-            {"Compare layout", K::Choice, "compare.layout"},
-            {"Compare line", K::Number, "compare.split", 0.05, {}, "", 2},
+            {"Highlight desaturation", K::Number, "look.highlight_desat", 0.05, {}, "", 2},
+            {"Curve", K::Link, "curve"},
         }},
-        {"shape", "Picture shape", {
-            {"Fit", K::Choice, "aspect.mode"},
-            {"Screen shape", K::Presets, "aspect.screen_aspect", 0, {1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40}, "", 2},
+        {"curve", "Curve", {
+            {"Curve shape", K::Choice, "tonemap.curve"},
+            when({"Scene brightness", K::Number, "tonemap.scene_target", 5, {}, "", 0}, "tonemap.curve", "kestrel"),
+            when({"Knee", K::Number, "tonemap.knee", 0.05, {}, "", 2}, "tonemap.curve", "kestrel"),
+            when({"Steepness", K::Number, "tonemap.steepness", 0.05, {}, "", 2}, "tonemap.curve", "kestrel"),
+            {"Contrast recovery", K::Number, "tonemap.contrast_recovery", 0.05, {}, "", 2},
+        }},
+        {"shape", "Shape", {
+            {"Your screen", K::Presets, "aspect.screen_aspect", 0, {1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40}, "", 2},
+            {"Other film shapes", K::Choice, "aspect.mode"},
+            {"If the shape changes", K::Lock, "aspect.lock"},
+            when({"Keep for the next film", K::Bool, "aspect.lock_keep"}, "aspect.lock", "!auto"),
             {"Vertical position", K::Choice, "aspect.vertical_anchor"},
-            {"Aspect lock", K::Lock, "aspect.lock"},
-            {"Keep lock for next film", K::Bool, "aspect.lock_keep"},
             {"Detect black bars", K::Bool, "aspect.auto_detect"},
             {"Keep subtitles in view", K::Bool, "aspect.keep_subtitles"},
-            {"NLS strength", K::Number, "aspect.nls_strength", 0.05, {}, "", 2},
-            {"NLS squeeze", K::Number, "aspect.nls_squeeze", 0.05, {}, "", 2},
-            {"NLS crop", K::Number, "aspect.nls_crop", 0.01, {}, "", 2},
+            when({"Leave the middle alone", K::Number, "aspect.nls_strength", 0.05, {}, "", 2}, "aspect.mode", "nls"),
+            when({"Share with the other direction", K::Number, "aspect.nls_squeeze", 0.05, {}, "", 2}, "aspect.mode", "nls"),
+            when({"Cut a little first", K::Number, "aspect.nls_crop", 0.01, {}, "", 2}, "aspect.mode", "nls"),
         }},
         {"motion", "Motion", {
-            {"Interpolation", K::Bool, "interp.enabled"},
-            {"Method", K::Choice, "interp.mode"},
+            {"Smooth motion", K::Bool, "interp.enabled"},
             {"Smoothness", K::Number, "interp.strength", 0.1, {}, "", 1},
             {"Smooth only motion faster than", K::Number, "interp.adapt_seconds", 1, {}, " s", 0},
-            {"Fully smooth or film", K::Bool, "interp.adapt_whole"},
+            when({"All or nothing", K::Bool, "interp.adapt_whole"}, "interp.adapt_seconds", "!0"),
             {"Game mode", K::Choice, "input.game_mode"},
+            {"Method", K::Choice, "interp.mode"},
+        }},
+        {"geometry", "Geometry", {
+            {"Geometry correction", K::Bool, "geometry.enabled"},
+            {"Pattern", K::Choice, "geometry.pattern"},
+        }},
+        {"display", "Display", {
+            {"Display peak", K::Number, "display.peak_nits", 5, {}, " nits", 0},
+            {"3D LUT", K::Bool, "calibration.enabled"},
+            {"Enlarge in Kestrel", K::Bool, "scaling.upscale"},
+            when({"AI upscaling", K::Choice, "scaling.ai_upscaler"}, "scaling.upscale", "true"),
         }},
         {"subs", "Subtitles and audio", {
             {"Subtitles", K::SubTrack, "subtitles.track"},
@@ -103,9 +122,10 @@ Menu::Menu()
             {"Subtitle brightness", K::Number, "subtitles.nits", 10, {}, " nits", 0},
             {"Lip sync", K::Number, "audio.delay_ms", 10, {}, " ms", 0},
         }},
-        {"geometry", "Geometry", {
-            {"Geometry correction", K::Bool, "geometry.enabled"},
-            {"Pattern", K::Choice, "geometry.pattern"},
+        {"compare", "Compare", {
+            {"Right half", K::Choice, "compare.mode"},
+            {"Layout", K::Choice, "compare.layout"},
+            when({"Line position", K::Number, "compare.split", 0.05, {}, "", 2}, "compare.layout", "split"),
         }},
         {"info", "Information", {
             {"", K::Info, ""},
@@ -114,6 +134,32 @@ Menu::Menu()
 }
 
 const Menu::Page &Menu::page() const { return pages_[size_t(page_)]; }
+
+bool Menu::shown(const Item &it, const json &settings)
+{
+    if (it.when_path.empty())
+        return true;
+    const json *v = json_at(settings, it.when_path);
+    if (!v)
+        return false;
+    const bool other = it.when_is[0] == '!';
+    const std::string want = other ? it.when_is.substr(1) : it.when_is;
+    // Numbers as numbers: a float setting reads 0.0.
+    const std::string is = v->is_string() ? v->get<std::string>()
+                           : v->is_number() ? (v->get<double>() == 0 ? "0" : "1") : v->dump();
+    return (is == want) != other;
+}
+
+void Menu::step(int dir, const json &settings)
+{
+    const auto &items = page().items;
+    const int n = int(items.size());
+    for (int i = 0; i < n; i++) {
+        sel_ = (sel_ + dir + n) % n;
+        if (shown(items[size_t(sel_)], settings))
+            return;
+    }
+}
 
 void Menu::close()
 {
@@ -132,10 +178,29 @@ static std::string fmt_num(double v, int decimals, const std::string &unit)
     return s == "-0" + unit ? "0" + unit : s;
 }
 
-static std::string nice(const std::string &s)
+// The names the web UI uses (web/src/labels.ts), for the choices whose names in
+// the settings file say too little.
+static std::string nice(const std::string &path, const std::string &s)
 {
+    static const std::map<std::string, std::map<std::string, std::string>> names = {
+        {"aspect.mode", {{"fit", "Show everything"}, {"crop_fill", "Fill, cut the edges"}, {"nls", "Fill, stretch"},
+                         {"fill_height", "Fill the height"}, {"fill_width", "Fill the width"}}},
+        {"aspect.vertical_anchor", {{"center", "Centre"}}},
+        {"compare.layout", {{"whole", "Whole pictures"}, {"split", "Cut by a line"}}},
+        {"compare.mode", {{"held", "Before"}, {"motion", "Film frames"}, {"upscaler", "Without AI"}}},
+        {"input.game_mode", {{"auto", "Automatic"}}},
+        {"interp.mode", {{"flow", "Follow the motion"}, {"blend", "Fade"}, {"repeat", "Repeat frames"}}},
+        {"scaling.ai_upscaler", {{"artcnn_c4f16", "ArtCNN, faster"}, {"artcnn_c4f32", "ArtCNN, better"}, {"file", "Own shader"}}},
+        {"subtitles.mode", {{"auto", "Automatic"}, {"off", "Never"}, {"forced", "Forced only"}, {"on", "Always"}}},
+        {"tonemap.curve", {{"bt2390", "BT.2390"}, {"bt2446a", "BT.2446 A"}, {"st2094_40", "ST 2094-40"}}},
+    };
+    if (auto p = names.find(path); p != names.end())
+        if (auto n = p->second.find(s); n != p->second.end())
+            return n->second;
     std::string o = s;
     std::replace(o.begin(), o.end(), '_', ' ');
+    if (!o.empty())
+        o[0] = char(toupper(static_cast<unsigned char>(o[0])));
     return o;
 }
 
@@ -180,9 +245,11 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
         v.hint = "Back: return";
         return v;
     }
-    v.hint = page_ == 0 ? "OK: open · Back: close" : "← → change · Back: return";
+    v.hint = page_ == 0 ? "OK: open · ← → change · Back: close" : "← → change · Back: return";
     for (size_t i = 0; i < p.items.size(); i++) {
         const Item &it = p.items[i];
+        if (!shown(it, settings))
+            continue;
         MenuLine l;
         l.label = it.label;
         l.selected = int(i) == sel_;
@@ -190,8 +257,9 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
         switch (it.kind) {
         case Kind::Link: l.link = true; break;
         case Kind::Close: break;
+        case Kind::Save: l.value = status.value("unsaved", false) ? "Changes not saved" : "All saved"; break;
         case Kind::Bool: l.value = cur && cur->is_boolean() && cur->get<bool>() ? "On" : "Off"; break;
-        case Kind::Choice: l.value = cur && cur->is_string() ? nice(cur->get<std::string>()) : "–"; break;
+        case Kind::Choice: l.value = cur && cur->is_string() ? nice(it.path, cur->get<std::string>()) : "–"; break;
         case Kind::Number:
         case Kind::Presets:
             l.value = cur && cur->is_number() ? fmt_num(cur->get<double>(), it.decimals, it.unit) : "–";
@@ -224,9 +292,9 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
         case Kind::Lock: {
             const std::string m = cur && cur->is_string() ? cur->get<std::string>() : "auto";
             const json *r = json_at(settings, "aspect.lock_ratio");
-            l.value = m == "ratio" && r && r->is_number() ? fmt_num(r->get<double>(), 2, "") + " locked"
-                      : m == "widen"                      ? "Widen only"
-                                                          : "Auto";
+            l.value = m == "ratio" && r && r->is_number() ? fmt_num(r->get<double>(), 2, "") .insert(0, "Stay at ")
+                      : m == "widen"                      ? "Only get wider"
+                                                          : "Follow the film";
             break;
         }
         case Kind::Info: break;
@@ -294,10 +362,12 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
         open_ = true;
         page_ = sel_ = 0;
         stack_.clear();
+        if (!shown(page().items[0], settings))
+            step(1, settings);
         if (k == "info")
             for (size_t i = 0; i < pages_.size(); i++)
                 if (pages_[i].id == "info") {
-                    stack_.push_back({0, 0});
+                    stack_.push_back({0, sel_});
                     page_ = int(i);
                 }
         rev_++;
@@ -305,7 +375,6 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
     }
     rev_++;
     const Page &p = page();
-    const int n = int(p.items.size());
     if (k == "menu" || k == "info") {
         close();
         return true;
@@ -322,8 +391,10 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
     }
     if (p.id == "info")
         return true; // read-only; swallow other keys
-    if (k == "up") { sel_ = (sel_ + n - 1) % n; return true; }
-    if (k == "down") { sel_ = (sel_ + 1) % n; return true; }
+    if (k == "up") { step(-1, settings); return true; }
+    if (k == "down") { step(1, settings); return true; }
+    if (!shown(p.items[size_t(sel_)], settings)) // gone since, from the web page
+        step(1, settings);
     const Item &it = p.items[size_t(sel_)];
     if (k == "ok" && it.kind == Kind::Link) {
         for (size_t i = 0; i < pages_.size(); i++)
@@ -332,6 +403,10 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
                 page_ = int(i);
                 sel_ = 0;
             }
+        return true;
+    }
+    if (k == "ok" && it.kind == Kind::Save) {
+        save_ = true;
         return true;
     }
     if (k == "ok" && it.kind == Kind::Close) {

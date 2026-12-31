@@ -16,44 +16,52 @@ function trackLabel(t: Track, audio = false) {
   return bits.join(" · ");
 }
 
-export function Subtitles() {
+/** Sound and subtitles of the film that is playing. */
+export function Tracks({ quiet }: { quiet?: boolean }) {
   const { settings, status, change } = useStore();
   const tr = status?.tracks || {};
   const playing = Array.isArray(tr.audio);
   const a = settings.audio || {}, s = settings.subtitles || {};
   const audioNow = playing ? (tr.audio as Track[]).find((t) => t.id === tr.audio_current) : undefined;
   const subNow = playing ? (tr.subtitles as Track[]).find((t) => t.id === tr.subtitle_current) : undefined;
+  if (quiet && !playing) return null;
+  return (
+    <Group title="This film">
+      {playing ? (
+        <>
+          <Row name="Audio track" help={"Now: " + (audioNow ? trackLabel(audioNow, true) : "none")}>
+            <select aria-label="Audio track" value={a.track} onChange={(e) => change("audio.track", +e.target.value)}>
+              <option value={-1}>Automatic (by language)</option>
+              {(tr.audio as Track[]).map((t) => (
+                <option key={t.id} value={t.id}>{trackLabel(t, true)}</option>
+              ))}
+            </select>
+          </Row>
+          <Row name="Subtitle track" help={"Now: " + (subNow ? trackLabel(subNow) : "none")}>
+            <select aria-label="Subtitle track" value={s.track} onChange={(e) => change("subtitles.track", +e.target.value)}>
+              <option value={-1}>Automatic (by language)</option>
+              <option value={-2}>Off</option>
+              {(tr.subtitles as Track[]).map((t) => (
+                <option key={t.id} value={t.id}>{trackLabel(t)}</option>
+              ))}
+            </select>
+          </Row>
+          <Note>
+            Changing the audio track restarts the film from the same point (a short pause). Choices here last for this
+            film only. On the remote: <b>S</b> or Subtitle cycles subtitles, <b>A</b> cycles audio.
+          </Note>
+        </>
+      ) : (
+        <Note>No film is playing. Track choices appear here while one plays.</Note>
+      )}
+    </Group>
+  );
+}
+
+export function Subtitles() {
   return (
     <>
-      <Group title="This film">
-        {playing ? (
-          <>
-            <Row name="Audio track" help={"Now: " + (audioNow ? trackLabel(audioNow, true) : "none")}>
-              <select aria-label="Audio track" value={a.track} onChange={(e) => change("audio.track", +e.target.value)}>
-                <option value={-1}>Automatic (by language)</option>
-                {(tr.audio as Track[]).map((t) => (
-                  <option key={t.id} value={t.id}>{trackLabel(t, true)}</option>
-                ))}
-              </select>
-            </Row>
-            <Row name="Subtitle track" help={"Now: " + (subNow ? trackLabel(subNow) : "none")}>
-              <select aria-label="Subtitle track" value={s.track} onChange={(e) => change("subtitles.track", +e.target.value)}>
-                <option value={-1}>Automatic (by language)</option>
-                <option value={-2}>Off</option>
-                {(tr.subtitles as Track[]).map((t) => (
-                  <option key={t.id} value={t.id}>{trackLabel(t)}</option>
-                ))}
-              </select>
-            </Row>
-            <Note>
-              Changing the audio track restarts the film from the same point (a short pause). Choices here last for this
-              film only. On the remote: <b>S</b> or Subtitle cycles subtitles, <b>A</b> cycles audio.
-            </Note>
-          </>
-        ) : (
-          <Note>No film is playing. Track choices appear here while one plays.</Note>
-        )}
-      </Group>
+      <Tracks />
       <Group title="Choosing">
         <Controls paths={["subtitles.mode", "subtitles.languages"]} />
       </Group>

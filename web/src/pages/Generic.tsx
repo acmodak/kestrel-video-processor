@@ -1,24 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Pages that are plain lists of settings, drawn from the engine's schema.
+// The remote on the page.
 import { post } from "../api";
 import { useStore } from "../store";
-import { Controls, Group, Note } from "../ui";
+import { Note } from "../ui";
 import { errMsg } from "../util";
-
-export type Groups = [string, string[]][];
-
-export function GroupsPage({ groups, children }: { groups: Groups; children?: React.ReactNode }) {
-  return (
-    <>
-      {groups.map(([title, paths]) => (
-        <Group key={title} title={title}>
-          <Controls paths={paths} />
-        </Group>
-      ))}
-      {children}
-    </>
-  );
-}
 
 // A remote for the on-screen menu (also the way to reach it with the direct
 // display output, which has no keyboard of its own).
@@ -31,7 +16,7 @@ export function Remote() {
     </button>
   );
   return (
-    <Group title="Remote">
+    <>
       <div className="remote">
         <div>
           <B k="menu">Menu</B>
@@ -56,6 +41,6 @@ export function Remote() {
         Works the on-screen menu on the projector while a film plays. With the menu closed, the arrows seek, OK
         pauses and Back stops, as on a real remote.
       </Note>
-    </Group>
+    </>
   );
 }
