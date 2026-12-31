@@ -42,6 +42,32 @@ TEST(peak_tracker_delays_by_lookahead)
     CHECK(emitted == 10);
 }
 
+TEST(peak_tracker_shorter_lookahead_lets_the_held_frames_go)
+{
+    // Seen on the box: game mode on after a look-ahead of 2, and every picture
+    // stayed two frames behind, half of them never shown.
+    PeakTrackerParams p;
+    p.lookahead = 8;
+    PeakTracker t(p);
+    uint64_t next = 0;
+    auto feed = [&](int i) {
+        for (auto d = t.push(synth(i, 200)); d; d = t.overdue())
+            CHECK(d->index == next++); // every frame, in order
+    };
+    for (int i = 0; i < 20; i++)
+        feed(i);
+    CHECK(next == 12);
+    p.lookahead = 0;
+    t.set_params(p);
+    feed(20);
+    CHECK(next == 21 && t.pending() == 0);
+    p.lookahead = 3; // longer again: held back again
+    t.set_params(p);
+    for (int i = 21; i < 30; i++)
+        feed(i);
+    CHECK(next == 27 && t.pending() == 3);
+}
+
 TEST(peak_tracker_resets_on_cut_first_frame)
 {
     PeakTrackerParams p;

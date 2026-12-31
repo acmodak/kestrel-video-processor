@@ -76,6 +76,10 @@ public:
     std::optional<ToneDecision> push(const FrameStats &st);
     // Emit the remaining frames (end of stream).
     std::optional<ToneDecision> flush();
+    // A frame still held though the look-ahead has become shorter: call until
+    // empty. push() alone lets out one frame per frame taken in, so the old
+    // look-ahead would stay for good.
+    std::optional<ToneDecision> overdue();
     void reset();
     size_t pending() const { return q_.size(); }
 
