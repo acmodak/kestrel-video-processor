@@ -1,6 +1,7 @@
 # Install
 
-Kestrel comes as Debian packages for **Ubuntu 24.04** (x86-64):
+Kestrel comes as Debian packages for **Ubuntu 24.04 and 26.04** (x86-64), from its
+own apt repository:
 
 | Package | What it holds |
 |---|---|
@@ -9,10 +10,13 @@ Kestrel comes as Debian packages for **Ubuntu 24.04** (x86-64):
 | `kestrel-ncnn` | optional: RIFE motion estimation on any Vulkan GPU, e.g. GTX 10xx (a plugin; nothing else needed) |
 
 **Only test builds exist so far.** Every change that passes the automated tests
-on `main` is published as a GitHub *pre-release* named like
-`0.1.0~alpha20261206.77bf798` (date and commit). These have passed tests on a
-software GPU but have not been run on real hardware yet. The first stable
-release (`0.1.0`) comes after that, and upgrades cleanly over any test build.
+on `main` is published, with a version like
+`0.1.0~alpha20261231.195336.77bf798+ubuntu26.04` (date, time in UTC, commit). They
+are tested on a software GPU, not on a real box first. The first release
+(`0.1.0`) upgrades cleanly over any of them.
+
+Already installed with `scripts/install.sh`? See
+[Moving from a source install](#moving-from-a-source-install).
 
 **64-bit ARM boards** (RK3588, such as the Radxa ROCK 5 ITX) have no packages
 yet: see [ARM boards](#arm-boards-rk3588) below. To build from source on a PC
@@ -51,23 +55,35 @@ replaces the other). With Secure Boot on, enrol the module key on the next boot
 
 ## 2. Install Kestrel
 
-Download `kestrel_<version>_amd64.deb` (and `kestrel-tensorrt_…` if you want
-RIFE) from the newest release on the
-[Releases page](https://github.com/acmodak/kestrel-video-processor/releases),
-then:
+Add Kestrel's repository. The script adds two files (the signing key and the
+repository's address, for apt) and nothing else; read it first if you like:
 
 ```sh
-sudo apt install ./kestrel_*_amd64.deb
+curl -fsSLO https://acmodak.github.io/kestrel-video-processor/setup-apt.sh
+sudo bash setup-apt.sh --test      # test builds; without --test only releases
 ```
 
-Use `apt` with the `./` path, not `dpkg -i`: apt fetches the libraries Kestrel
-needs (libass, shaderc and others) from Ubuntu. FFmpeg and libplacebo are built in.
+Then:
+
+```sh
+sudo apt install kestrel
+sudo apt install kestrel-tensorrt  # optional: RIFE on RTX 20xx and newer (step 5)
+sudo apt install kestrel-ncnn      # optional: RIFE on any GPU (step 5)
+```
+
+Without the repository: download the `.deb` files whose names end in your Ubuntu
+version from the [Releases page](https://github.com/acmodak/kestrel-video-processor/releases)
+and `sudo apt install ./kestrel_*.deb` (`apt` with the `./` path, not `dpkg -i`).
+
+apt fetches the libraries Kestrel needs (libass, shaderc and others) from Ubuntu.
+FFmpeg and libplacebo are built in.
 
 Installing creates the `kestrel` service user and these files:
 
 | Path | |
 |---|---|
 | `/usr/bin/kestreld`, `/usr/bin/kestrel-play` | engine, Kodi launcher |
+| `/usr/bin/kestrel-update` | updates ([Update](#update)) |
 | `/etc/kestrel/kestrel.json` | settings (the web UI saves here; kept on upgrade) |
 | `/var/lib/kestrel/` | profiles, LUTs, resume positions (kept on upgrade) |
 | `/var/cache/kestrel/` | built shaders, so films and AI upscaling models start faster (safe to delete) |
@@ -159,7 +175,7 @@ Both plugins can be installed together. The motion size is the same for both:
 
 ### On any GPU: RIFE on Vulkan (`kestrel-ncnn`)
 
-1. `sudo apt install ./kestrel-ncnn_*_amd64.deb`. Nothing else to install:
+1. `sudo apt install kestrel-ncnn`. Nothing else to install:
    ncnn is built in and uses the NVIDIA (or Mesa) Vulkan driver you already have.
 2. Make the model on any computer with Python (a GPU is not needed), from a
    RIFE checkout as in `docs/build.md` ("Motion interpolation with RIFE"):
@@ -174,16 +190,17 @@ Both plugins can be installed together. The motion size is the same for both:
 
 ### RTX 20xx and newer: RIFE on TensorRT (`kestrel-tensorrt`)
 
-1. Install the plugin: `sudo apt install ./kestrel-tensorrt_*_amd64.deb`.
-2. Install NVIDIA's **TensorRT 10** with the **CUDA 12** runtime, from NVIDIA's
+1. Install the plugin: `sudo apt install kestrel-tensorrt`.
+2. Install NVIDIA's **TensorRT 10 or 11** with the **CUDA 12 or 13** runtime, from NVIDIA's
    apt repository (TensorRT installation guide, "Debian/Ubuntu" section);
    for an RTX 50xx card, TensorRT 10.8 or later and CUDA 12.8 or later.
    Include `trtexec` (package `libnvinfer-bin`) to build engines. Check:
    ```sh
-   ldconfig -p | grep -E 'libnvinfer\.so\.10|libcudart\.so\.12'
+   ldconfig -p | grep -E 'libnvinfer\.so\.1[01]|libcudart\.so\.1[23]'
    ```
-   The release plugin is built for these versions. For another TensorRT
-   version, build the plugin from source (`docs/build.md`).
+   The package has a plugin for each pair of these versions (TensorRT 10.8 or
+   later, any 11) and Kestrel uses the one that fits. For another version, build
+   it from source (`docs/build.md`).
 3. Export a RIFE model and build an engine **on the PC with the card** (an
    engine only runs on the GPU model it was built for), as in `docs/build.md`;
    the export tool is installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
@@ -295,26 +312,36 @@ If `per_refresh` is close to `budget`, lower the work: output at 1080p
 
 ## Update
 
-Download the newer `.deb` files and install them the same way
-(`sudo apt install ./kestrel_*.deb ./kestrel-tensorrt_*.deb`). Settings,
-profiles and LUTs stay; running services restart on the new version. Both
-packages must have the same version (apt enforces this).
-
-## Going back to an earlier version
-
-Every test build stays on the
-[releases page](https://github.com/acmodak/kestrel-video-processor/releases)
-(the newest 10). To go back, download that version's `.deb` files and install
-them allowing a downgrade:
-
 ```sh
-sudo apt install --allow-downgrades ./kestrel_<version>_amd64.deb ./kestrel-tensorrt_<version>_amd64.deb ./kestrel-ncnn_<version>_amd64.deb
+kestrel-update                     # what is installed, is there something newer
+sudo kestrel-update install        # update
+sudo kestrel-update undo           # back to the version before
 ```
 
-Settings, profiles, base settings, backups and LUTs stay. If the older version
-does not know a setting, it ignores it. If the settings themselves are the
-problem, restore a backup in the web UI (Profiles & backups → Backups), or
-Restore base.
+`install` downloads the new version, notes what works now, installs, and checks
+that all of it works again: the services (restarted, and still up after 15
+seconds), the graphics card, the capture card, the display, the motion plugins
+and the web UI. **If something is lost, it puts the old version back by itself**
+and says what was wrong. A copy of the old version is kept on the box, so going
+back needs no network. It does not judge the picture: look at a film you know.
+
+- The picture stops for some seconds, so it refuses while something is playing.
+  `--now` updates all the same.
+- Only the kestrel packages are changed. The graphics driver, kernel,
+  Blackmagic's driver, TensorRT and Kodi are left alone, and an update that
+  would remove any package is refused.
+- Settings, profiles and LUTs stay, both ways. An older version ignores settings
+  it does not know.
+- `sudo kestrel-update channel stable` (or `test`) chooses between releases and
+  test builds. A box never goes to an older version because of it.
+- `sudo kestrel-update install VERSION` installs a particular one, also an older
+  one; `apt-cache madison kestrel` lists them (the newest 10 test builds).
+
+A plain `sudo apt upgrade` also updates Kestrel, but without the checks and the
+way back. To keep it to `kestrel-update`:
+`sudo apt-mark hold kestrel kestrel-tensorrt kestrel-ncnn`.
+If the settings themselves are the problem, restore a backup in the web UI
+(Profiles & backups → Backups), or Restore base.
 
 ## Remove
 
@@ -325,29 +352,35 @@ sudo apt purge kestrel kestrel-tensorrt kestrel-ncnn    # deletes them too
 
 ## Moving from a source install
 
-`scripts/install.sh` installs under `/usr/local` (older versions also used
-`/opt/kestrel` and `/etc/systemd/system`). Remove those files before installing
-the package, so the packaged ones are used; settings in `/etc/kestrel` stay
-and the package keeps using them. `sudo scripts/uninstall.sh` from the checkout
-does this (docs/build.md); by hand:
+On a box where `scripts/install.sh` was used, from the checkout:
 
 ```sh
-sudo systemctl disable --now kestreld kestrel-ui
-sudo rm -f /usr/local/bin/kestreld /usr/local/bin/kestrel-play \
-           /usr/local/lib/systemd/system/kestrel*.service /etc/systemd/system/kestrel*.service
-sudo rm -rf /usr/local/share/kestrel /usr/local/lib/kestrel /opt/kestrel
-sudo systemctl daemon-reload
+git checkout main && git pull
+sudo scripts/setup-apt.sh --test --switch
 ```
 
-The package warns at install time if it finds old unit files in
-`/etc/systemd/system`.
+It adds the repository, downloads the packages (with the RIFE plugins if the box
+had them), then removes the source build (`scripts/uninstall.sh`), installs the
+packages and turns the same services back on. Settings, profiles, LUTs, models
+and Kodi's folder stay where they are. If the download fails, nothing is
+removed. To go back to building from source: `sudo apt remove kestrel`, then
+`sudo scripts/install.sh` with the options you used.
+
+Changes made with `systemctl edit` stay too. Any that name `/usr/local/bin` need
+`/usr/bin` instead.
 
 ## How the packages are made
 
-`scripts/build-packages.sh` builds both packages exactly as releases are built.
-It fetches only public headers (DeckLink SDK headers carried by OBS Studio,
-TensorRT's headers, CUDA's runtime headers). `scripts/test-package-install.sh`
-installs them, runs the engine and web UI, and purges them.
-`.github/workflows/prerelease.yml` runs both after CI passes on `main`. The
-install test runs on a clean Ubuntu 24.04 container, and the newest 10 test
-builds are kept.
+`scripts/build-packages.sh` builds the packages for the Ubuntu version it runs
+on, exactly as published ones are built. It fetches only public headers (DeckLink
+SDK headers carried by OBS Studio, TensorRT's headers, CUDA's runtime headers).
+After CI passes on `main`, `.github/workflows/prerelease.yml` builds them on
+Ubuntu 24.04 and 26.04; on a clean system of each it installs, runs and purges
+them (`scripts/test-package-install.sh`) and tries an update, a broken version
+and undo (`scripts/test-package-update.sh`); then it publishes them.
+
+The apt repository is made again each time from the packages of all GitHub
+releases (`scripts/build-apt-repo.sh`), signed, and served by GitHub Pages. For
+a full release: Actions → Pre-release → Run workflow, on `main`, with the version
+in the box. Set-up, once: `scripts/make-apt-key.sh`. Until its key is stored on
+GitHub, everything but the repository is published.

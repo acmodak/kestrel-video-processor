@@ -24,7 +24,7 @@ option(KESTREL_BUILD_TESTS   "Unit tests"                                  ON)
 set(DECKLINK_SDK_DIR "" CACHE PATH "Path to the DeckLink SDK's Linux/include directory")
 
 # Version shown by `kestreld --version` and used for packages. Pre-release builds
-# pass e.g. -DKESTREL_PACKAGE_VERSION=0.1.0~alpha20261206.77bf798 ("~" sorts
+# pass e.g. -DKESTREL_PACKAGE_VERSION=0.1.0~alpha20261231.195336.77bf798 ("~" sorts
 # before the final 0.1.0, so the release upgrades over every alpha).
 set(KESTREL_PACKAGE_VERSION "${PROJECT_VERSION}" CACHE STRING "Version string for kestreld --version and packages")
 
@@ -256,37 +256,66 @@ if(KESTREL_WITH_TENSORRT)
     "Link the plugin against empty stand-ins for libnvinfer/libcudart (package builds on machines without TensorRT; needs only the headers)" OFF)
   set(KESTREL_TENSORRT_MAJOR 10 CACHE STRING "TensorRT major version the plugin is built for (stub builds)")
   set(KESTREL_CUDA_MAJOR 12 CACHE STRING "CUDA runtime major version the plugin is built for (stub builds)")
-  find_path(TENSORRT_INCLUDE NvInfer.h HINTS ${TENSORRT_DIR}/include REQUIRED)
+  # Packages carry one plugin per pair of major versions, because the library
+  # names differ (libnvinfer.so.10 / .11, libcudart.so.12 / .13); kestreld takes
+  # the first that loads (interp/flow.cpp). Only NVIDIA's plain C calls are used
+  # from CUDA, the same in 12 and 13, so one set of CUDA headers does for both.
+  set(KESTREL_TENSORRT_VARIANTS "" CACHE STRING
+    "Stub builds: list of TENSORRT_MAJOR|CUDA_MAJOR|TENSORRT_INCLUDE_DIR, one plugin each (libkestrel-rife-trt-11-13.so)")
 
-  add_library(kestrel_rife_trt MODULE src/interp/flow_tensorrt.cpp)
-  set_target_properties(kestrel_rife_trt PROPERTIES OUTPUT_NAME kestrel-rife-trt PREFIX lib)
-  target_include_directories(kestrel_rife_trt PRIVATE src)
-  target_include_directories(kestrel_rife_trt SYSTEM PRIVATE ${TENSORRT_INCLUDE})
-  target_link_libraries(kestrel_rife_trt PRIVATE nlohmann_json::nlohmann_json)
+  function(kestrel_add_trt target output include)
+    add_library(${target} MODULE src/interp/flow_tensorrt.cpp)
+    set_target_properties(${target} PROPERTIES OUTPUT_NAME ${output} PREFIX lib)
+    target_include_directories(${target} PRIVATE src)
+    target_include_directories(${target} SYSTEM PRIVATE ${include})
+    target_link_libraries(${target} PRIVATE nlohmann_json::nlohmann_json)
+    install(TARGETS ${target} LIBRARY DESTINATION lib/kestrel COMPONENT tensorrt)
+  endfunction()
+
+  # Empty libraries carrying NVIDIA's sonames: the plugin records the right
+  # DT_NEEDED entries and resolves the real libraries on the user's machine.
+  function(kestrel_link_trt_stubs target trt_major cuda_major)
+    target_include_directories(${target} SYSTEM PRIVATE ${CUDA_INCLUDE_DIR})
+    # The stand-ins define nothing, so keep the linker from dropping them.
+    target_link_options(${target} PRIVATE "-Wl,--no-as-needed")
+    foreach(stub nvinfer:${trt_major} cudart:${cuda_major})
+      string(REPLACE ":" ";" parts ${stub})
+      list(GET parts 0 name)
+      list(GET parts 1 major)
+      set(lib stub_${name}_${major})
+      if(NOT TARGET ${lib})
+        add_library(${lib} SHARED cmake/empty.c)
+        set_target_properties(${lib} PROPERTIES OUTPUT_NAME ${name}_stub_${major}
+          LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs NO_SONAME ON)
+        target_link_options(${lib} PRIVATE "-Wl,-soname,lib${name}.so.${major}")
+      endif()
+      target_link_libraries(${target} PRIVATE ${lib})
+    endforeach()
+  endfunction()
 
   if(KESTREL_TENSORRT_STUBS)
     set(CUDA_INCLUDE_DIR "" CACHE STRING "Directories with the CUDA runtime headers, ;-separated (stub builds)")
-    target_include_directories(kestrel_rife_trt SYSTEM PRIVATE ${CUDA_INCLUDE_DIR})
-    # The stand-ins define nothing, so keep the linker from dropping them.
-    target_link_options(kestrel_rife_trt PRIVATE "-Wl,--no-as-needed")
-    # Empty libraries carrying NVIDIA's sonames: the plugin records the right
-    # DT_NEEDED entries and resolves the real libraries on the user's machine.
-    foreach(stub nvinfer:libnvinfer.so.${KESTREL_TENSORRT_MAJOR} cudart:libcudart.so.${KESTREL_CUDA_MAJOR})
-      string(REPLACE ":" ";" parts ${stub})
-      list(GET parts 0 name)
-      list(GET parts 1 soname)
-      add_library(stub_${name} SHARED cmake/empty.c)
-      set_target_properties(stub_${name} PROPERTIES OUTPUT_NAME ${name}_stub
-        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs NO_SONAME ON)
-      target_link_options(stub_${name} PRIVATE "-Wl,-soname,${soname}")
-      target_link_libraries(kestrel_rife_trt PRIVATE stub_${name})
+  endif()
+  if(KESTREL_TENSORRT_STUBS AND KESTREL_TENSORRT_VARIANTS)
+    foreach(v IN LISTS KESTREL_TENSORRT_VARIANTS)
+      string(REPLACE "|" ";" parts "${v}")
+      list(GET parts 0 trt)
+      list(GET parts 1 cuda)
+      list(GET parts 2 inc)
+      kestrel_add_trt(kestrel_rife_trt_${trt}_${cuda} kestrel-rife-trt-${trt}-${cuda} ${inc})
+      kestrel_link_trt_stubs(kestrel_rife_trt_${trt}_${cuda} ${trt} ${cuda})
     endforeach()
   else()
-    find_package(CUDAToolkit REQUIRED)
-    find_library(NVINFER nvinfer HINTS ${TENSORRT_DIR}/lib REQUIRED)
-    target_link_libraries(kestrel_rife_trt PRIVATE ${NVINFER} CUDA::cudart)
+    find_path(TENSORRT_INCLUDE NvInfer.h HINTS ${TENSORRT_DIR}/include REQUIRED)
+    kestrel_add_trt(kestrel_rife_trt kestrel-rife-trt ${TENSORRT_INCLUDE})
+    if(KESTREL_TENSORRT_STUBS)
+      kestrel_link_trt_stubs(kestrel_rife_trt ${KESTREL_TENSORRT_MAJOR} ${KESTREL_CUDA_MAJOR})
+    else()
+      find_package(CUDAToolkit REQUIRED)
+      find_library(NVINFER nvinfer HINTS ${TENSORRT_DIR}/lib REQUIRED)
+      target_link_libraries(kestrel_rife_trt PRIVATE ${NVINFER} CUDA::cudart)
+    endif()
   endif()
-  install(TARGETS kestrel_rife_trt LIBRARY DESTINATION lib/kestrel COMPONENT tensorrt)
 endif()
 
 # ---- RIFE on ncnn (Vulkan): a plugin, for GPUs TensorRT does not support ------
@@ -316,6 +345,8 @@ endforeach()
 
 install(TARGETS kestreld RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play DESTINATION ${CMAKE_INSTALL_BINDIR})
+# Updates from Kestrel's apt repository, with checks and undo (docs/install.md).
+install(PROGRAMS packaging/kestrel-update DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}/packaging/kestrel-ui.service
         ${CMAKE_BINARY_DIR}/packaging/kestrel-kodi.service
         DESTINATION lib/systemd/system)
@@ -422,4 +453,16 @@ if(KESTREL_BUILD_TESTS)
     endif()
     add_dependencies(kestrel_tests ${tgt})
   endforeach()
+  # One that needs a library that is not there (like a plugin for another
+  # TensorRT version): linked against a stand-in whose name exists nowhere.
+  add_library(kestrel_missing_stub SHARED cmake/empty.c)
+  set_target_properties(kestrel_missing_stub PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs NO_SONAME ON)
+  target_link_options(kestrel_missing_stub PRIVATE "-Wl,-soname,libkestrel-missing.so.99")
+  add_library(kestrel_fake_flow_missing MODULE tests/fake_flow_plugin.cpp)
+  set_target_properties(kestrel_fake_flow_missing PROPERTIES OUTPUT_NAME kestrel-fake-flow-missing PREFIX lib)
+  target_include_directories(kestrel_fake_flow_missing PRIVATE src)
+  target_link_options(kestrel_fake_flow_missing PRIVATE "-Wl,--no-as-needed")
+  target_link_libraries(kestrel_fake_flow_missing PRIVATE nlohmann_json::nlohmann_json kestrel_missing_stub)
+  add_dependencies(kestrel_tests kestrel_fake_flow_missing)
 endif()

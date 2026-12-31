@@ -90,6 +90,28 @@ TEST(flow_plugin_failures_are_explained)
     CHECK(why.find("another Kestrel version") != std::string::npos);
 }
 
+TEST(flow_plugin_built_for_the_installed_libraries_is_used)
+{
+    std::string why;
+    // Not installed, then built for a library this box has not: the third is used.
+    auto e = load_first_flow_plugin({"libkestrel-nonexistent.so", "libkestrel-fake-flow-missing.so",
+                                     "libkestrel-fake-flow.so"}, "good.model", 32, 18, &why);
+    CHECK(e != nullptr);
+    // None fits: the reason is the missing library, not "not installed".
+    e = load_first_flow_plugin({"libkestrel-nonexistent.so", "libkestrel-fake-flow-missing.so"},
+                               "good.model", 32, 18, &why);
+    CHECK(e == nullptr);
+    CHECK(why.find("libkestrel-missing.so.99") != std::string::npos);
+    // The one that fits cannot load the model: that is the answer, others are not tried.
+    e = load_first_flow_plugin({"libkestrel-fake-flow.so", "libkestrel-fake-flow-missing.so"},
+                               "bad.model", 32, 18, &why);
+    CHECK(e == nullptr);
+    CHECK(why.find("could not load model") != std::string::npos);
+    e = load_first_flow_plugin({"libkestrel-nonexistent.so"}, "good.model", 32, 18, &why);
+    CHECK(e == nullptr);
+    CHECK(why.find("not installed") != std::string::npos);
+}
+
 TEST(tensorrt_backend_without_plugin_falls_back_to_cpu)
 {
     InterpSettings s;
