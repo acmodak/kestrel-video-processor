@@ -82,7 +82,7 @@ double ClockSync::source_time(double now, double audio_clock)
     return first_pts_;
 }
 
-double RefreshClock::next(double reference, double period)
+double RefreshClock::next(double reference, double period, bool catch_up)
 {
     if (!init_ || period <= 0) {
         last_err_ = 0;
@@ -94,6 +94,12 @@ double RefreshClock::next(double reference, double period)
     t_ += period;
     const double err = reference - t_; // > 0: the frames are behind the clock
     last_err_ = err / period;
+    if (catch_up && err > kLateAt * period) {
+        late_++;
+        behind_ = false;
+        t_ = reference;
+        return t_;
+    }
     if (std::fabs(err) > kResyncAt * period) {
         t_ = reference;
         behind_ = false;

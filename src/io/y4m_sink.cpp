@@ -56,27 +56,55 @@ class NullSink final : public OffscreenSink {
 public:
     NullSink(GpuContext &ctx, DisplayMode m, bool paced) : OffscreenSink(ctx, m), paced_(paced) {}
     const char *name() const override { return paced_ ? "null-paced" : "null"; }
-    // Paced: behaves like a display (one frame per refresh, runs until stopped),
-    // for testing real-time behaviour without a screen.
+    // Paced: behaves like a display, for testing real-time behaviour without a
+    // screen. Like a FIFO swapchain with one buffer more than its depth (what
+    // libplacebo asks for): each frame takes the next free refresh, and a buffer
+    // comes free when the refresh that replaces it on screen does.
     bool realtime() const override { return paced_; }
+    void set_queue_depth(int frames) override { depth_ = std::max(1, frames); }
+    bool set_mode(const DisplayMode &m) override
+    {
+        if (m.refresh != mode_.refresh)
+            last_ = -1; // new refresh times
+        return OffscreenSink::set_mode(m);
+    }
+    void wait_ready() override
+    {
+        if (paced_ && last_ >= 0)
+            std::this_thread::sleep_until(at(last_ - depth_ + 1));
+    }
+    bool begin(pl_frame *t) override
+    {
+        wait_ready();
+        return OffscreenSink::begin(t);
+    }
     bool present() override
     {
         pl_gpu_finish(ctx_.gpu());
         if (paced_) {
-            using clk = std::chrono::steady_clock;
-            auto period = std::chrono::duration_cast<clk::duration>(
-                std::chrono::duration<double>(1.0 / std::max(mode_.refresh, 1.0)));
-            if (next_.time_since_epoch().count() == 0 || clk::now() > next_ + period * 4)
-                next_ = clk::now();
-            next_ += period;
-            std::this_thread::sleep_until(next_);
+            if (last_ < 0)
+                first_ = clk::now(), last_ = 0;
+            const double gone = std::chrono::duration<double>(clk::now() - first_).count() * hz();
+            last_ = std::max(last_ + 1, int64_t(std::floor(gone)) + 1);
         }
         return true;
     }
+    double shown_at() const override
+    {
+        return paced_ && last_ >= 0 ? std::chrono::duration<double>(at(last_).time_since_epoch()).count() : -1;
+    }
 
 private:
+    using clk = std::chrono::steady_clock;
+    double hz() const { return std::max(mode_.refresh, 1.0); }
+    clk::time_point at(int64_t refresh) const
+    {
+        return first_ + std::chrono::duration_cast<clk::duration>(std::chrono::duration<double>(double(refresh) / hz()));
+    }
     bool paced_;
-    std::chrono::steady_clock::time_point next_{};
+    int depth_ = 3;
+    int64_t last_ = -1; // refresh the last frame is shown on
+    clk::time_point first_{};
 };
 
 class Y4mSink final : public OffscreenSink {

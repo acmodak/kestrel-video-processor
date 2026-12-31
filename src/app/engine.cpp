@@ -234,9 +234,11 @@ bool Engine::open_source()
         return false;
 #endif
     } else if (in.source == "testcapture") {
-        double a = 1e9, b = 1e9;
+        double a = 1e9, b = 1e9, rate = 0;
         std::sscanf(in.path.c_str(), "%lf-%lf", &a, &b);
-        src = make_testcapture_source(a, b);
+        if (const size_t at = in.path.find('@'); at != std::string::npos)
+            rate = std::atof(in.path.c_str() + at + 1);
+        src = make_testcapture_source(a, b, rate > 0 ? rate : 24000.0 / 1001.0);
     } else if (in.source == "kodi") {
 #ifdef KESTREL_WITH_WAYLAND
         if (in.kodi_host == "kestrel") {
@@ -647,11 +649,14 @@ void Engine::apply_settings_if_changed()
             }
         }
         // Display queue: frames rendered ahead of their refresh. Game mode keeps
-        // the shortest that still double-buffers.
-        const int depth = game ? 2 : settings_.output.queue_frames;
+        // it short: from a card, each picture is drawn in the refresh before its
+        // own, where a refresh is long enough for that (not at 100 Hz and up).
+        const int depth = !game ? settings_.output.queue_frames : quick_pick() && out_hz_ < 90 && !quick_slow_ ? 1 : 2;
         if (sink_ && depth != queue_depth_) {
             sink_->set_queue_depth(depth);
             queue_depth_ = depth;
+            quick_late_.clear();
+            quick_from_ = now();
         }
     }
     // Track changes on the open film.
@@ -723,6 +728,13 @@ void Engine::apply_settings_if_changed()
         }
     }
     placed_ = false; // recompute placement
+}
+
+// Game mode from a capture card: the picture is chosen as late as possible.
+// Not Kodi's menus, whose frames come as Kodi draws them, not at a steady rate.
+bool Engine::quick_pick() const
+{
+    return game_active_ && delay_from(settings_.input.source) == DelayFrom::Card;
 }
 
 // ---- ingest lane ---------------------------------------------------------------
@@ -867,7 +879,8 @@ bool Engine::ingest_one(bool block)
         return true;
     }
     if (is_capture_source(settings_.input.source)) {
-        clock_.observe_arrival(rec->pts, now());
+        // Chosen late: the time it was ready, not when this loop came round to it.
+        clock_.observe_arrival(rec->pts, quick_pick() ? now() - steady_seconds() + rec->times.ready : now());
         last_arrival_ = clk::now();
         no_signal_shown_ = false;
         // The source changed format (resolution, rate, HDR): status, game mode
@@ -887,6 +900,8 @@ bool Engine::ingest_one(bool block)
                 src_info_ = si;
                 src_info_.hdr = rec->hdr;
             }
+            if (rate_changed || size_changed)
+                quick_slow_ = false; // another load: try the short queue again
             if (rate_changed || size_changed || hdr_changed)
                 settings_version_++; // re-evaluates game mode, the look-ahead and the output mode
         }
@@ -1456,7 +1471,13 @@ bool Engine::present_one()
     // is started with it, so start again when it changes (game mode, look-ahead
     // or the input's rate) even if the display keeps its rate. With game mode's
     // one frame there is never a next frame to make in-between frames towards.
-    const double latency = (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
+    // Chosen late (quick_pick): the nearest frame to half a frame ago is the
+    // newest one, once it is kFresh old. That margin keeps small differences in
+    // arrival from showing one frame twice and skipping the next.
+    constexpr double kFresh = 0.003;
+    const bool quick = quick_pick() && live_capture;
+    const double latency = quick ? 0.5 / fps + kFresh
+                                 : (game_active_ ? 1 : settings_.tonemap.lookahead_frames + 2) / fps;
     if (!first_present_ && live_capture && !frozen_ && !paused_ && std::fabs(latency - clock_latency_) > 0.001)
         first_present_ = true;
     if (first_present_ && live_capture && !newest_decided() && !wait_for_signal())
@@ -1478,6 +1499,7 @@ bool Engine::present_one()
                          : src_info_.has_audio                      ? ClockMode::Audio
                                                                     : ClockMode::Wall;
         clock_latency_ = latency;
+        quick_from_ = now();
         // Paused (a file opened or a seek made while paused): hold this picture.
         // The paused time still belongs to what was shown before, unless only
         // the output changed and it is within the frames kept; and the reset
@@ -1499,7 +1521,7 @@ bool Engine::present_one()
         if (mode == ClockMode::Live) {
             const double to_now = now() - steady_seconds();
             for (auto &r : recs_)
-                clock_.observe_arrival(r->pts, r->times.ingested + to_now);
+                clock_.observe_arrival(r->pts, (quick ? r->times.ready : r->times.ingested) + to_now);
         }
         if (paused_)
             clock_.pause(now());
@@ -1513,6 +1535,15 @@ bool Engine::present_one()
         KLOGI("engine", "clock: %s", clock_name(mode));
     }
 
+    // Game mode: wait for the screen's free buffer first, then choose. The other
+    // way round, the chosen picture grows older during the wait (up to a refresh).
+    double t_wait = 0;
+    if (quick && !first_present_ && !frozen_ && !paused_) {
+        auto t_r = clk::now();
+        sink_->wait_ready();
+        t_wait = ms_since(t_r);
+    }
+
     double t = clock_.source_time(now(), source_->clock());
     // On a display, each frame is shown `queue_depth_ - 1` refreshes after it is
     // rendered (the queue is full in steady state). With the sound as master,
@@ -1522,7 +1553,7 @@ bool Engine::present_one()
         if (clock_.mode() == ClockMode::Audio && queue_depth_ > 1)
             t += (queue_depth_ - 1) / out_hz_;
         const int64_t late_before = refresh_.late();
-        t = refresh_.next(t, 1.0 / out_hz_);
+        t = refresh_.next(t, 1.0 / out_hz_, quick);
         if (pt_on_) {
             pt_.late = refresh_.late() != late_before;
             pt_.behind = refresh_.last_error();
@@ -1565,6 +1596,10 @@ bool Engine::present_one()
             break; // don't stall the refresh; count it below if we fell behind
         if (one_a_refresh && taken > 0 && nd && nd->pts >= t + 0.5 / fps)
             break; // ahead of the clock: the next refresh takes the next frame
+        // Chosen late: the frame to show is here. One that came in meanwhile
+        // can't be shown yet, and taking it too made this refresh late.
+        if (quick && taken > 0 && nd && nd->pts >= t - 0.5 / fps)
+            break;
         if (ingest_one(!realtime || !nd))
             taken++;
     }
@@ -1853,7 +1888,7 @@ bool Engine::present_one()
     auto t_w = clk::now();
     pl_frame target{};
     bool ok = sink_->begin(&target);
-    double t_wait = ms_since(t_w);
+    t_wait += ms_since(t_w);
     auto t_r = clk::now();
     if (ok && sink_->realtime())
         fit_target_color(target);
@@ -1918,7 +1953,9 @@ bool Engine::present_one()
         if (time_delay)
             delay_.add(delay_parts(part > 0 ? between(A->times, B->times, part) : shown_rec->times, drawn,
                                    (t_synth + t_render) / 1000.0, delay_from(open_input_.source) == DelayFrom::Card ? 1.0 / fps : 0.0,
-                                   out_hz_ > 0 ? std::max(0, queue_depth_ - 1) / out_hz_ : 0.0),
+                                   sink_->shown_at() >= 0 ? std::max(0.0, sink_->shown_at() - drawn)
+                                   : out_hz_ > 0          ? queue_depth_ / out_hz_
+                                                          : 0.0),
                        drawn);
         counters_.presented++;
         counters_.late_refreshes = refresh_.late();
@@ -1948,6 +1985,23 @@ bool Engine::present_one()
         last_step_ = step;
     }
     drop_before(A->index);
+    // Drawing each picture in the refresh before its own leaves no reserve: a
+    // box that keeps missing refreshes that way gets the longer queue back,
+    // until the input or its rate changes.
+    if (quick && queue_depth_ == 1 && refresh_.late() != quick_late_seen_ &&
+        now() - quick_from_ > kQuickSettle) {
+        const double at = now();
+        quick_late_.push_back(at);
+        while (at - quick_late_.front() > kQuickLateSeconds)
+            quick_late_.pop_front();
+        if (int(quick_late_.size()) >= kQuickLate) {
+            KLOGW("engine", "game mode: %d late refreshes in %.0f s, using the longer display queue", kQuickLate,
+                  kQuickLateSeconds);
+            quick_slow_ = true;
+            applied_version_ = 0; // apply_settings_if_changed sets the queue
+        }
+    }
+    quick_late_seen_ = refresh_.late();
     if (pt_on_) {
         pt_.begin = t_wait;
         pt_.render = t_render;
@@ -2081,6 +2135,7 @@ void Engine::restart_source()
     first_present_ = true;
     last_shown_ = -1;
     reopen_ = false;
+    quick_slow_ = false;
     {
         std::lock_guard<std::mutex> lk(status_m_);
         src_meta_ = {};

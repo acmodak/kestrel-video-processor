@@ -90,8 +90,8 @@ public:
 
 std::unique_ptr<VideoSource> make_testpattern_source(int w, int h, double fps, int frames);
 // The test pattern as a live capture with no frames from gap_start to gap_end
-// seconds after opening (source "testcapture", for tests; input.path = "START-END").
-std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end);
+// seconds after opening (source "testcapture", for tests; input.path = "START-END" and "@FPS", both optional).
+std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end, double fps);
 // Built-in set-up patterns (io/setup_patterns.hpp), drawn at w x h.
 std::unique_ptr<VideoSource> make_setup_pattern_source(int w, int h, const std::string &name, bool hdr, float level);
 #ifdef KESTREL_WITH_FFMPEG

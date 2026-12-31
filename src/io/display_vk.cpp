@@ -71,6 +71,7 @@ public:
     DisplaySink(GpuContext &ctx, int index) : ctx_(ctx), index_(index) {}
     ~DisplaySink() override
     {
+        drop_held();
         pl_swapchain_destroy(&sw_);
         destroy_surface();
     }
@@ -141,6 +142,7 @@ public:
         if (!sw_)
             return; // used when the swapchain is created
         KLOGI("display", "display queue: %d frames", depth_);
+        drop_held();
         pl_swapchain_destroy(&sw_);
         create_swapchain();
     }
@@ -154,6 +156,7 @@ public:
             return true;
         KLOGI("display", "switching to %ux%u @ %.3f Hz", best->parameters.visibleRegion.width,
               best->parameters.visibleRegion.height, best->parameters.refreshRate / 1000.0);
+        drop_held();
         pl_swapchain_destroy(&sw_);
         destroy_surface();
         if (!create_surface(m))
@@ -164,11 +167,42 @@ public:
     void set_color(const pl_color_space &c) override
     {
         color_ = c;
+        drop_held();
         if (sw_)
             pl_swapchain_colorspace_hint(sw_, &color_);
     }
 
+    void wait_ready() override
+    {
+        if (!held_)
+            held_ = start();
+    }
+
     bool begin(pl_frame *t) override
+    {
+        if (!held_ && !start())
+            return false;
+        held_ = false;
+        pl_frame_from_swapchain(t, &frame_);
+        return true;
+    }
+
+    // Worked out, not measured: the buffer came free when a refresh began, and
+    // the frames still queued (libplacebo asks for one buffer more than the
+    // depth) go before this one.
+    double shown_at() const override { return cur_.refresh > 0 ? acquired_ + depth_ / cur_.refresh : -1; }
+
+    bool present() override
+    {
+        if (!pl_swapchain_submit_frame(sw_))
+            return false;
+        pl_swapchain_swap_buffers(sw_); // FIFO: waits for a free refresh slot
+        return true;
+    }
+
+private:
+    // Take the next buffer; waits until the screen lets go of one.
+    bool start()
     {
         if (!sw_)
             return false;
@@ -187,19 +221,23 @@ public:
             KLOGI("display", "drawing on the display again (after %d failed tries)", fails_);
             fails_ = 0;
         }
-        pl_frame_from_swapchain(t, &frame_);
+        acquired_ = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         return true;
     }
 
-    bool present() override
+    // A buffer taken by wait_ready() and not drawn on (the signal went, a
+    // setting changed): libplacebo's swapchain is locked until it is submitted,
+    // so hand it back black before touching the swapchain.
+    void drop_held()
     {
-        if (!pl_swapchain_submit_frame(sw_))
-            return false;
-        pl_swapchain_swap_buffers(sw_); // FIFO: waits for a free refresh slot
-        return true;
+        if (!held_)
+            return;
+        held_ = false;
+        const float black[4] = {0, 0, 0, 1};
+        pl_tex_clear(ctx_.gpu(), frame_.fbo, black);
+        present();
     }
 
-private:
     // The display refused a frame: most often another program holds it (the
     // first to open /dev/dri/cardN gets it). Said once, then every ~10 s.
     void failed_frame()
@@ -315,6 +353,8 @@ private:
     pl_swapchain sw_ = nullptr;
     int depth_ = 3;                     // display queue (swapchain depth)
     pl_swapchain_frame frame_{};
+    bool held_ = false;    // frame_ was taken by wait_ready() and waits for begin()
+    double acquired_ = 0;  // when frame_ was taken (steady clock, s)
     int fails_ = 0; // frames refused in a row
     std::chrono::steady_clock::time_point retry_at_{};
     pl_color_space color_{};

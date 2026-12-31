@@ -103,6 +103,19 @@ TEST(refresh_clock_counts_a_missed_refresh_and_catches_up)
     CHECK(std::fabs(lag) < 0.01 * P); // caught up smoothly, no skip
 }
 
+TEST(refresh_clock_catches_up_at_once_in_game_mode)
+{
+    const double P = 1.0 / 60;
+    RefreshClock rc;
+    for (int k = 0; k < 100; k++)
+        rc.next(k * P, P, true);
+    const double ref = 101 * P; // one refresh missed
+    CHECK_NEAR(rc.next(ref, P, true), ref, 1e-9);
+    CHECK(rc.late() == 1);
+    CHECK_NEAR(rc.next(ref + P, P, true), ref + P, 1e-9);
+    CHECK(rc.late() == 1);
+}
+
 TEST(refresh_clock_reports_how_far_behind_the_last_refresh_was)
 {
     const double P = 1.0 / 60;

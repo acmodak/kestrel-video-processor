@@ -29,6 +29,12 @@ public:
     virtual void set_color(const pl_color_space &c) = 0;
     // Acquire the next target. `target.color` describes what the sink expects.
     virtual bool begin(pl_frame *target) = 0;
+    // Wait until begin() would not have to: a display hands over a free buffer
+    // only when a refresh comes round. For choosing the picture after that wait
+    // instead of before it (game mode). begin() must follow soon.
+    virtual void wait_ready() {}
+    // When the last frame presented comes on screen (steady clock, s); < 0: not known.
+    virtual double shown_at() const { return -1; }
     // Submit; for displays this returns after the frame was queued for scan-out.
     virtual bool present() = 0;
     // Frames the display queue may hold (rendered ahead of their refresh).

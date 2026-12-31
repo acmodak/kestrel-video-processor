@@ -77,7 +77,7 @@ static void usage()
                  "  -c, --config FILE      settings (JSON); default /etc/kestrel/kestrel.json\n"
                  "  -i, --input SPEC       testpattern | patterns:NAME | file:PATH | decklink[:N]\n"
                  "                         | v4l2[:/dev/videoN] | kodi (hosted) | kodi:SOCKET (sway)\n"
-                 "                         | testcapture[:START-END] (test: live, no frames START..END s)\n"
+                 "                         | testcapture[:[START-END][@FPS]] (test: live, no frames START..END s)\n"
                  "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"

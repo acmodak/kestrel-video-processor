@@ -556,7 +556,7 @@ then pass "no-signal input does not block the engine"; else fail "no-signal inpu
 kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
 
 say "Game mode on and off on a live input, same display rate"
-# The delay follows (one frame in game mode, the look-ahead and two more
+# The delay follows (the newest frame in game mode, the look-ahead and two more
 # without), or Motion never has a next frame to make in-between frames towards.
 "$K" -c /dev/null --socket "$GSOCK" -i testcapture -o null-paced \
     -s '{"display":{"width":160,"height":90,"refresh_hz":47.952},"scaling":{"upscale":false,"upscaler":"bilinear"},"input":{"game_mode":"on"},"interp":{"enabled":true,"mode":"blend","target_hz":47.952}}' >"$WORK/gmode.log" 2>&1 &
@@ -577,6 +577,7 @@ def wait(what, ok):
     raise AssertionError((what, st["game_mode"], st["clock"], st["counters"], st["output"]))
 frame = 1001 / 24000
 delay = lambda n: lambda st: abs(st["clock"]["latency"] - n * frame) < 0.005
+quick = lambda st: abs(st["clock"]["latency"] - (frame / 2 + 0.003)) < 0.001  # game mode: the newest frame
 def measured(what, ok):
     # Source to display: the parts add up, and none is negative.
     d = wait(what, lambda s: s["delay"] and ok(s["delay"]["total_ms"]))["delay"]
@@ -585,7 +586,7 @@ def measured(what, ok):
     assert min(p["ms"] for p in d["parts"]) >= 0 and d["worst_ms"] >= d["total_ms"] - 0.01, d
     print(what, "%.0f ms:" % d["total_ms"], ", ".join("%s %.1f" % (p["id"], p["ms"]) for p in d["parts"]))
     return d["total_ms"]
-hz = wait("game mode: one frame", delay(1))["output"]["refresh"]
+hz = wait("game mode: the newest frame", quick)["output"]["refresh"]
 measured("measured delay, game mode", lambda ms: ms > 0)
 ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "auto"}}})
 st = wait("game mode off: look-ahead", delay(10))
@@ -595,7 +596,7 @@ wait("in-between frames made", lambda s: s["counters"]["synthesized"] > made + 5
 # Ten frames of look-ahead are 417 ms.
 measured("measured delay, look-ahead", lambda ms: ms > 400)
 ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "on"}}})
-wait("game mode on again", delay(1))
+wait("game mode on again", quick)
 # The frames held for the look-ahead are let go (they stayed, and with them the
 # delay), and the picture goes on (a live clock waiting for a new frame froze it).
 last = measured("measured delay, game mode again", lambda ms: ms < 350)
@@ -616,7 +617,7 @@ ask({"cmd": "set_settings", "patch": {"interp": {"enabled": True}}})
 wait("Motion uses it", delay(10))
 n = ask({"cmd": "status"})["status"]["counters"]["ingested"]
 wait("still going", lambda s: s["counters"]["ingested"] > n + 24)
-print("delay 1 -> 10 -> 1 frames at an unchanged %.3f Hz, frames made" % hz)
+print("game mode -> 10 frames -> game mode at an unchanged %.3f Hz, frames made" % hz)
 PYEOF
 then pass "delay follows game mode, and is measured"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi
 kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
