@@ -40,6 +40,12 @@ export function DelayCard() {
         <p className="note">Shown while a picture is playing.</p>
       </div>
     );
+  // Settings that are not in effect now would only mislead.
+  const setBy: Record<string, string> = status?.game_mode
+    ? { hold: "Game mode: as short as it goes", queue: "Game mode: as short as it goes" }
+    : status?.lookahead_skipped
+      ? { ...SET_BY, hold: "Look-ahead skipped: SDR or no tone mapping, and no Motion" }
+      : d.from === "kodi" ? { queue: SET_BY.queue } : SET_BY;
   const [title, note] = FROM[d.from] || FROM.card;
   return (
     <div className="delay">
@@ -55,7 +61,7 @@ export function DelayCard() {
       {d.parts.map((p) => (
         <div className="delay-row" key={p.id} title={NAMES[p.id]?.[1]}>
           <span className={"delay-dot " + p.kind} aria-hidden="true" />
-          <span className="load-name">{NAMES[p.id]?.[0] || p.id}{SET_BY[p.id] ? <small>{SET_BY[p.id]}</small> : null}</span>
+          <span className="load-name">{NAMES[p.id]?.[0] || p.id}{setBy[p.id] ? <small>{setBy[p.id]}</small> : null}</span>
           <small>{p.estimated ? "estimated" : ""}</small>
           <span className="load-val">{ms(p.ms)}</span>
         </div>

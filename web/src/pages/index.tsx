@@ -32,7 +32,7 @@ export const PAGES: Page[] = [
       ["Curve", ["tonemap.enabled", "tonemap.curve", "tonemap.brightness", "tonemap.scene_target", "tonemap.knee", "tonemap.steepness", "tonemap.contrast_recovery", "tonemap.knee_offset"]],
       ["Look", ["look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress"]],
       ["Measuring", ["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits", "tonemap.bright_area_limit"]],
-      ["Timing", ["tonemap.lookahead_frames", "tonemap.smoothing_frames", "tonemap.target_speed", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]],
+      ["Timing", ["tonemap.lookahead_frames", "tonemap.lookahead_auto", "tonemap.smoothing_frames", "tonemap.target_speed", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]],
     ]}>
       <Compare />
     </GroupsPage>) },
