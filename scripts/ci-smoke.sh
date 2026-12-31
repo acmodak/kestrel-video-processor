@@ -520,7 +520,7 @@ for _ in range(100):
     st = ask({"cmd": "status"})["status"]
     if st["source"]["description"] == "test pattern" and st["counters"]["presented"] > 0:
         assert st["capture"] is None, st["capture"]
-        assert st["delay"] is None, st["delay"]
+        assert not st["delay"] or st["delay"]["from"] == "film", st["delay"]
         break
     time.sleep(0.1)
 else:
@@ -556,6 +556,7 @@ def measured(what, ok):
     # Source to display: the parts add up, and none is negative.
     d = wait(what, lambda s: s["delay"] and ok(s["delay"]["total_ms"]))["delay"]
     assert abs(sum(p["ms"] for p in d["parts"]) - d["total_ms"]) < 0.01, d
+    assert d["from"] == "card" and len(d["parts"]) == 7, d
     assert min(p["ms"] for p in d["parts"]) >= 0 and d["worst_ms"] >= d["total_ms"] - 0.01, d
     print(what, "%.0f ms:" % d["total_ms"], ", ".join("%s %.1f" % (p["id"], p["ms"]) for p in d["parts"]))
     return d["total_ms"]
@@ -590,7 +591,14 @@ def ask(req):
     return json.loads(f.readline())
 st = ask({"cmd": "status"})
 assert st.get("ok") and "counters" in st["status"], st
-assert st["status"]["delay"] is None, st["status"]["delay"]  # a file: nothing to delay the sound by
+import time
+for _ in range(100):  # a film: the steps from the decoded frame on, adding up
+    d = ask({"cmd": "status"})["status"]["delay"]
+    if d: break
+    time.sleep(0.1)
+assert d and d["from"] == "film" and [p["id"] for p in d["parts"]] == ["intake", "hold", "draw", "queue"], d
+assert abs(sum(p["ms"] for p in d["parts"]) - d["total_ms"]) < 0.01 and min(p["ms"] for p in d["parts"]) >= 0, d
+print("film delay %.0f ms" % d["total_ms"])
 s = ask({"cmd": "get_settings"})
 assert s.get("ok") and "tonemap" in s["settings"], s
 r = ask({"cmd": "set_settings", "patch": {"tonemap": {"brightness": 0.5}}})
@@ -1392,6 +1400,9 @@ def call(req):
     s.close(); return json.loads(b)
 call({"cmd": "scopes", "preview_width": 320}); time.sleep(0.6)
 p = call({"cmd": "scopes", "preview_width": 320})["preview"]
+d = call({"cmd": "status"})["status"]["delay"]  # still menus too: the picture is repeated
+assert d and d["from"] == "kodi" and d["parts"][0]["id"] == "pickup" and min(q["ms"] for q in d["parts"]) >= 0, d
+print("Kodi delay %.0f ms" % d["total_ms"])
 rgb = base64.b64decode(p["rgb_b64"]); w, h = p["width"], p["height"]
 i = ((h * 3 // 4) * w + w * 3 // 4) * 3
 print("host preview colour", tuple(rgb[i:i + 3]))

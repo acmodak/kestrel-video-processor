@@ -79,10 +79,16 @@ up to the total, averaged over 10 seconds:
 | **Drawing the picture** | In-between frames, tone mapping, scaling, geometry. |
 | **Waiting for the screen** | Finished pictures waiting for their refresh (`output.queue_frames`). *Estimated*: the queue's length less one, in refreshes. |
 
+The two waits you can change: **Frames to look ahead** (Tone mapping page) and
+**Finished frames waiting for the screen** (Display page).
+
 A picture held for several refreshes counts when it first appears. The same
-figures are in `GET /api/status` under `delay`; `null` for films (their sound
-follows the picture), Kodi, while paused, and without a signal. `clock.latency`
-is only the look-ahead Kestrel aims for, not the whole delay.
+figures are in `GET /api/status` under `delay`; `null` while paused and without
+a picture. `from` says where the way starts: `card` (the cable), `kodi` (Kodi
+showing the picture) or `film` (the decoded frame being taken in). Steps an
+input does not have are left out. A film's sound is timed to match its picture,
+so there is no delay to set for it. `clock.latency` is only the look-ahead
+Kestrel aims for, not the whole delay.
 
 When the card is chosen, the display keeps its refresh until the source's real
 rate is known, so the TV switches once at most.

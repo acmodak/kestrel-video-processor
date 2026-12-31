@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How long a captured picture takes from the source's cable to the display's,
-// and where that time goes. The parts follow each other, so they always add up
+// How long a picture takes from the source to the display, and where that time
+// goes: from the cable (capture card), from Kodi showing it, or, for a film,
+// from the moment the engine takes the decoded frame. The parts follow each other, so they always add up
 // to the total. (Stage timings don't: Motion works while its frames wait in the
 // look-ahead.) Plain arithmetic on times given by the caller (seconds on any
 // steady clock), so it is tested without a card. Not thread-safe: the caller
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 namespace kestrel {
 
@@ -18,9 +20,18 @@ inline double steady_seconds()
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// When one captured frame passed each point.
+// Where the way starts.
+enum class DelayFrom { Card, Kodi, Film };
+inline DelayFrom delay_from(const std::string &source)
+{
+    return source == "decklink" || source == "v4l2" || source == "testcapture" ? DelayFrom::Card
+           : source == "kodi"                                                  ? DelayFrom::Kodi
+                                                                               : DelayFrom::Film;
+}
+
+// When one frame passed each point.
 struct FrameTimes {
-    double arrived = -1; // the card handed it over; < 0: not known (not a capture)
+    double arrived = -1; // handed over (card, Kodi) or taken (film); < 0: not known
     double ready = 0;    // copied and unpacked, waiting for the engine
     double taken = 0;    // the engine took it
     double ingested = 0; // on the GPU, in the working format
