@@ -798,6 +798,8 @@ bool Engine::ingest_one(bool block)
     rec->index = frame->index;
     rec->pts = frame->pts;
     rec->hdr = frame->hdr;
+    if (frame->arrived >= 0)
+        rec->times = {frame->arrived, std::max(frame->arrived, frame->ready), steady_seconds(), 0};
     pl_frame pf{};
     auto t_map = clk::now();
     const bool mapped = frame->map(ctx_->gpu(), &pf);
@@ -883,6 +885,7 @@ bool Engine::ingest_one(bool block)
         }
     }
     rec->ingest_ms = ms_since(t0);
+    rec->times.ingested = steady_seconds();
     if (pt_on_) {
         pt_.starts += ms_since(t_st);
         pt_.ingest += rec->ingest_ms;
@@ -1461,6 +1464,11 @@ bool Engine::present_one()
             clock_.pause(now());
         refresh_.reset();
         phase_off_ = 0;
+        {
+            auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
+            delay_.reset();
+        }
+        delay_shown_ = -1;
         KLOGI("engine", "clock: %s", clock_name(mode));
     }
 
@@ -1826,6 +1834,7 @@ bool Engine::present_one()
     cmp.line = settings_.compare.line;
     ok = ok && pipeline_->render(*show, nearest->hdr, tone, placement_, target, cmp.b ? &cmp : nullptr);
     double t_render = ms_since(t_r);
+    const double drawn = steady_seconds();
     if (ok && cmp.b && capture_wanted_)
         take_capture(target);
     const CpuWorkTally work = take_cpu_work();
@@ -1855,8 +1864,21 @@ bool Engine::present_one()
     if (realtime)
         flow_needed_from_ = step.a;
 
+    // The delay of the moment on screen: a real frame, or one between two.
+    const double part = show == &synth_out_ ? step.t : 0;
+    const FrameRecord *shown_rec = part > 0 ? A : nearest;
+    const double moment = double(shown_rec->index) + part;
+    const bool time_delay = ok && live_capture && !frozen_ && shown_rec->times.arrived >= 0 && moment != delay_shown_;
+    if (time_delay)
+        delay_shown_ = moment;
+
     {
         auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
+        if (time_delay)
+            delay_.add(delay_parts(part > 0 ? between(A->times, B->times, part) : shown_rec->times, drawn,
+                                   (t_synth + t_render) / 1000.0, 1.0 / fps,
+                                   out_hz_ > 0 ? std::max(0, queue_depth_ - 1) / out_hz_ : 0.0),
+                       drawn);
         counters_.presented++;
         counters_.late_refreshes = refresh_.late();
         if (nearest->tone && nearest->tone->scene_cut && nearest->index != last_cut_) {
@@ -2877,6 +2899,25 @@ json Engine::gpu_timings() const
     return j;
 }
 
+// Source to display, for the status: the parts in order, adding up to the
+// total. null: not a capture input, or nothing new shown lately.
+static json delay_json(const DelayMeter &m)
+{
+    DelayParts d;
+    double worst = 0;
+    if (!m.read(steady_seconds(), &d, &worst))
+        return nullptr;
+    struct Name { const char *id, *kind; bool estimated; };
+    static const Name names[DelayParts::Count] = {
+        {"receive", "wait", true}, {"capture", "work", false}, {"pickup", "wait", false}, {"intake", "work", false},
+        {"hold", "wait", false},   {"draw", "work", false},    {"queue", "wait", true}};
+    json parts = json::array();
+    for (int i = 0; i < DelayParts::Count; i++)
+        parts.push_back({{"id", names[i].id}, {"ms", d.s[i] * 1000.0}, {"kind", names[i].kind},
+                         {"estimated", names[i].estimated}});
+    return {{"total_ms", d.total() * 1000.0}, {"worst_ms", worst * 1000.0}, {"parts", parts}};
+}
+
 json Engine::status_json()
 {
     std::lock_guard<std::mutex> lk(status_m_);
@@ -2898,6 +2939,7 @@ json Engine::status_json()
                                    ? (signal_lost_ ? "none" : "locked") : ""}}},
         // The capture card and its signal; null for other inputs.
         {"capture", capture_json(card_stats_)},
+        {"delay", delay_json(delay_)},
         // A DeckLink card in the box that is not the input; null: none, or in use.
         {"idle_card", !idle_card_ || card_stats_ ? json(nullptr)
                           : json{{"card", idle_card_->card},

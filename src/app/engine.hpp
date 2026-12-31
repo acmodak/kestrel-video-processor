@@ -18,6 +18,7 @@
 #include "control/projector.hpp"
 #include "osd/menu.hpp"
 #include "osd/osd_render.hpp"
+#include "core/delay_meter.hpp"
 #include "core/cpu_work.hpp"
 #include "core/realtime.hpp"
 #include "core/settings.hpp"
@@ -64,6 +65,7 @@ struct FrameRecord {
     double pts = 0;
     bool hdr = false;
     WorkingFrame working;                 // ingest
+    FrameTimes times;                     // ingest: for the delay (captured frames)
     // The same film frame made with a comparison's other upscaler, only while
     // one is on that needs it (alt_wanted_).
     WorkingFrame alt;
@@ -318,6 +320,11 @@ private:
     std::atomic<int> preview_every_ms_{200};  // 0: every frame (recording the demo)
     int64_t preview_done_ms_ = 0;           // ingest lane only
     CadenceStep last_step_;
+    // Source to display, captured inputs only (status_m_), and the moment last
+    // measured (frame index and fraction; present lane): a picture held for
+    // several refreshes counts when it first appears.
+    DelayMeter delay_;
+    double delay_shown_ = -1;
     FILE *trace_ = nullptr;      // under status_m_
     std::atomic<bool> trace_on_{false}; // trace_ is open: the present lane times its stages (pt_)
     // Per-refresh timings of the present lane, written to the trace as "pt".

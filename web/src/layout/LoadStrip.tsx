@@ -5,6 +5,7 @@
 // and the present thread's render step on the CPU (one refresh).
 import { usePoll, useStore } from "../store";
 import { CaptureCard, CaptureCardIdle, captureLevel } from "./CaptureCard";
+import { DelayCard } from "./Delay";
 
 export interface LoadSample {
   cpu?: number;
@@ -73,6 +74,7 @@ export function LoadStrip() {
           <Bar key={d.name} name={d.name} share={d.used / d.budget} help={d.help}
             text={`${d.used.toFixed(1)} / ${d.budget.toFixed(1)} ms`} />
         )) : <p className="note">Shown while something plays.</p>}
+        <DelayCard />
       </div>
       <div className="load-col">
         <h4>The box</h4>
@@ -124,6 +126,7 @@ export function LoadPill() {
   const bits = [`CPU ${l.cpu.toFixed(0)}%`];
   if (l.gpu?.busy !== undefined) bits.push(`GPU ${l.gpu.busy.toFixed(0)}%`);
   if (l.gpu?.temp_c !== undefined) bits.push(`${l.gpu.temp_c.toFixed(0)} °C`);
+  if (status?.delay) bits.push(`delay ${Math.round(status.delay.total_ms)} ms`);
   return (
     <a className={"load-pill " + lv} href="#debug" title="How busy the box is (Debug page for details)">
       {bits.join(" · ")}

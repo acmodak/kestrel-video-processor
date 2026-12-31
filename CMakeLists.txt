@@ -357,6 +357,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_capture_image.cpp
     tests/test_v4l2.cpp
     tests/test_capture_meter.cpp
+    tests/test_delay_meter.cpp
     tests/test_kodi.cpp
     tests/test_ai_upscale.cpp
   )

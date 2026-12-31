@@ -258,6 +258,16 @@ code { font-size: 14px; background: var(--raise); padding: 1px 5px; border-radiu
 .load-val.bad, .load .bad { color: var(--bad, #d1553f); }
 .cap { margin-top: 14px; }
 .cap-row { display: flex; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 14px; }
+.delay { margin-top: 14px; }
+.delay-bar { display: flex; gap: 2px; height: 12px; border-radius: 4px; overflow: hidden; margin: 0 0 8px; }
+.delay-bar span { flex: 0 1 0; min-width: 2px; }
+.delay-bar .wait, .delay-dot.wait { background: var(--line2); }
+.delay-bar .work, .delay-dot.work { background: var(--ok); }
+.delay-row { display: grid; grid-template-columns: 10px 1fr auto 5em; align-items: center; gap: 10px; margin: 5px 0; font-size: 14px; }
+.delay-row small { color: var(--ink3); }
+.delay-key { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+.delay-key .work { margin-left: 10px; }
+.delay-dot { width: 10px; height: 10px; border-radius: 3px; }
 .load-pill { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink2); text-decoration: none;
   padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
 .load-pill.warn { color: var(--warn, #d9a441); border-color: currentColor; }

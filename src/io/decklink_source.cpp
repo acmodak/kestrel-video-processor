@@ -36,6 +36,7 @@ namespace kestrel {
 namespace {
 
 struct CapturedFrame {
+    double arrived = -1, ready = -1; // SourceFrame's
     int w = 0, h = 0;
     bool rgb = false;          // true: 12-bit RGB 4:4:4, false: 10-bit YCbCr 4:2:2
     bool hdr = false;          // PQ transfer signalled
@@ -244,10 +245,13 @@ public:
         q_.pop_front();
         const double pts = f->pts;
         const bool hdr = f->hdr;
+        const double arrived = f->arrived, ready = f->ready;
         auto out = std::make_unique<DeckLinkFrame>(std::move(f), up_);
         out->index = next_index_++;
         out->pts = pts;
         out->hdr = hdr;
+        out->arrived = arrived;
+        out->ready = ready;
         return out;
     }
 
@@ -324,6 +328,7 @@ public:
         f->rgb = frame->GetPixelFormat() == bmdFormat12BitRGBLE;
 
         const double arrived = steady_s();
+        f->arrived = arrived;
         BMDTimeValue t = 0, dur = 0;
         const bool stamped = frame->GetHardwareReferenceTimestamp(1000000, &t, &dur) == S_OK;
         if (stamped)
@@ -376,6 +381,7 @@ public:
         buf->EndAccess(bmdBufferAccessRead);
         buf->Release();
 #endif
+        f->ready = steady_s();
         std::lock_guard<std::mutex> lk(m_);
         info_.hdr = f->hdr;
         space_ = f->space;

@@ -520,6 +520,7 @@ for _ in range(100):
     st = ask({"cmd": "status"})["status"]
     if st["source"]["description"] == "test pattern" and st["counters"]["presented"] > 0:
         assert st["capture"] is None, st["capture"]
+        assert st["delay"] is None, st["delay"]
         break
     time.sleep(0.1)
 else:
@@ -533,7 +534,7 @@ say "Game mode on and off on a live input, same display rate"
 # The delay follows (one frame in game mode, the look-ahead and two more
 # without), or Motion never has a next frame to make in-between frames towards.
 "$K" -c /dev/null --socket "$GSOCK" -i testcapture -o null-paced \
-    -s '{"display":{"width":320,"height":180,"refresh_hz":47.952},"input":{"game_mode":"on"},"interp":{"enabled":true,"mode":"blend","target_hz":47.952}}' >"$WORK/gmode.log" 2>&1 &
+    -s '{"display":{"width":160,"height":90,"refresh_hz":47.952},"scaling":{"upscale":false,"upscaler":"bilinear"},"input":{"game_mode":"on"},"interp":{"enabled":true,"mode":"blend","target_hz":47.952}}' >"$WORK/gmode.log" 2>&1 &
 GPID=$!
 for _ in $(seq 50); do [[ -S "$GSOCK" ]] && break; sleep 0.1; done
 if timeout 60 python3 - "$GSOCK" <<'PYEOF'
@@ -551,17 +552,27 @@ def wait(what, ok):
     raise AssertionError((what, st["game_mode"], st["clock"], st["counters"], st["output"]))
 frame = 1001 / 24000
 delay = lambda n: lambda st: abs(st["clock"]["latency"] - n * frame) < 0.005
+def measured(what, ok):
+    # Source to display: the parts add up, and none is negative.
+    d = wait(what, lambda s: s["delay"] and ok(s["delay"]["total_ms"]))["delay"]
+    assert abs(sum(p["ms"] for p in d["parts"]) - d["total_ms"]) < 0.01, d
+    assert min(p["ms"] for p in d["parts"]) >= 0 and d["worst_ms"] >= d["total_ms"] - 0.01, d
+    print(what, "%.0f ms:" % d["total_ms"], ", ".join("%s %.1f" % (p["id"], p["ms"]) for p in d["parts"]))
+    return d["total_ms"]
 hz = wait("game mode: one frame", delay(1))["output"]["refresh"]
+measured("measured delay, game mode", lambda ms: ms > 0)
 ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "auto"}}})
 st = wait("game mode off: look-ahead", delay(10))
 assert st["output"]["refresh"] == hz, (hz, st["output"])
 made = st["counters"]["synthesized"]
 wait("in-between frames made", lambda s: s["counters"]["synthesized"] > made + 5)
+# Ten frames of look-ahead are 417 ms.
+measured("measured delay, look-ahead", lambda ms: ms > 400)
 ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "on"}}})
 wait("game mode on again", delay(1))
 print("delay 1 -> 10 -> 1 frames at an unchanged %.3f Hz, frames made" % hz)
 PYEOF
-then pass "delay follows game mode"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi
+then pass "delay follows game mode, and is measured"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi
 kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
@@ -579,6 +590,7 @@ def ask(req):
     return json.loads(f.readline())
 st = ask({"cmd": "status"})
 assert st.get("ok") and "counters" in st["status"], st
+assert st["status"]["delay"] is None, st["status"]["delay"]  # a file: nothing to delay the sound by
 s = ask({"cmd": "get_settings"})
 assert s.get("ok") and "tonemap" in s["settings"], s
 r = ask({"cmd": "set_settings", "patch": {"tonemap": {"brightness": 0.5}}})

@@ -511,6 +511,7 @@ private:
             return;
         }
         if (b.index < bufs_.size() && !(b.flags & V4L2_BUF_FLAG_ERROR)) {
+            const double arrived = mono_now();
             auto f = make_frame(bufs_[b.index], mplane_ ? planes : nullptr);
             if (!f) {
                 xioctl(fd_, VIDIOC_QBUF, &b);
@@ -519,6 +520,8 @@ private:
             f->pts = (b.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC
                          ? double(b.timestamp.tv_sec) + double(b.timestamp.tv_usec) * 1e-6
                          : mono_now();
+            f->arrived = arrived;
+            f->ready = mono_now();
             std::lock_guard<std::mutex> lk(m_);
             if (q_.size() >= 8) {
                 q_.pop_front(); // the engine fell behind: keep the newest pictures
