@@ -42,8 +42,8 @@ public:
     // Compressed size of the frame's packet, bytes: only while diagnostics are on
     // (VideoSource::set_diagnostics), else -1.
     int64_t packet_bytes = -1;
-    // Capture cards: when the card handed the frame over, and when it was
-    // unpacked and queued (steady_seconds()). < 0: not known.
+    // Capture cards and Kodi: when the frame was handed over, and when it was
+    // unpacked and queued (steady_seconds()). < 0: not known (films).
     double arrived = -1, ready = -1;
     // Make the frame available to libplacebo. `unmap` is called once it has been
     // converted into the working format.

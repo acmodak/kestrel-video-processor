@@ -60,6 +60,36 @@ TEST(bars_pillarbox)
     CHECK_NEAR(a.right, 24.0 / 192, 1e-6);
 }
 
+// A lit object on black: columns x0..x1 of a picture with `bar` rows of letterbox.
+static FrameStats object_on_black(int bar, int x0, int x1)
+{
+    AnalysisImage im;
+    im.width = 192;
+    im.height = 108;
+    im.rgba.assign(size_t(im.width) * im.height * 4, 0.0f);
+    for (int y = bar; y < im.height - bar; y++)
+        for (int x = x0; x < x1; x++)
+            for (int c = 0; c < 3; c++)
+                im.rgba[(size_t(y) * im.width + x) * 4 + c] = pq_from_nits(80) * (0.6f + 0.04f * ((x * 7 + y * 3) % 10));
+    return measure_frame(im);
+}
+
+TEST(bars_dark_sides_are_not_bars)
+{
+    // Seen on the box: a 2.35:1 film, a torch on a black background, read as 1.84:1.
+    BarDetector d;
+    CHECK_NEAR(d.detect(object_on_black(13, 30, 156)).aspect(16.0f / 9.0f), 2.34, 0.02);
+    CHECK_NEAR(d.detect(object_on_black(13, 40, 152)).aspect(16.0f / 9.0f), 2.34, 0.02); // in the middle too
+    // No letterbox: sides of different widths are the scene, not bars.
+    CHECK_NEAR(d.detect(object_on_black(0, 30, 172)).aspect(16.0f / 9.0f), 16.0 / 9.0, 0.01);
+    // The shape holds through such shots.
+    BarDetector f;
+    f.update(letterbox(13));
+    for (int i = 0; i < 100; i++)
+        f.update(object_on_black(13, 30, 156));
+    CHECK_NEAR(f.current().aspect(16.0f / 9.0f), 2.34, 0.02);
+}
+
 TEST(bars_hysteresis_grow_now_shrink_later)
 {
     BarDetectorParams p;

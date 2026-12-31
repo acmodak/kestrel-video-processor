@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace kestrel {
 
@@ -55,6 +56,13 @@ ActiveArea BarDetector::detect(const FrameStats &st) const
     int right = 0;
     while (right < w / 2 && st.col_max[w - 1 - right] < p_.threshold_pq)
         right++;
+    // Side bars come in pairs of one width, and not together with bars above
+    // and below. Anything else is a shot against black: cropping its dark sides
+    // would make the picture jump and read too narrow. (A picture with bars all
+    // round is then taken as letterboxed only: nothing is lost.)
+    const int edge = std::max(2, h / 50);
+    if ((top >= edge && bot >= edge) || std::abs(left - right) > 2)
+        left = right = 0;
 
     a.top = float(top) / h;
     a.bottom = float(bot) / h;

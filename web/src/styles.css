@@ -267,6 +267,7 @@ code { font-size: 14px; background: var(--raise); padding: 1px 5px; border-radiu
 .delay-row small { color: var(--ink3); }
 .delay-key { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; }
 .delay-key .work { margin-left: 10px; }
+.delay-row .load-name small { display: block; font-size: 12.5px; }
 .delay-dot { width: 10px; height: 10px; border-radius: 3px; }
 .load-pill { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink2); text-decoration: none;
   padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }

@@ -65,7 +65,7 @@ struct FrameRecord {
     double pts = 0;
     bool hdr = false;
     WorkingFrame working;                 // ingest
-    FrameTimes times;                     // ingest: for the delay (captured frames)
+    FrameTimes times;                     // ingest: for the delay
     // The same film frame made with a comparison's other upscaler, only while
     // one is on that needs it (alt_wanted_).
     WorkingFrame alt;
@@ -320,7 +320,7 @@ private:
     std::atomic<int> preview_every_ms_{200};  // 0: every frame (recording the demo)
     int64_t preview_done_ms_ = 0;           // ingest lane only
     CadenceStep last_step_;
-    // Source to display, captured inputs only (status_m_), and the moment last
+    // Source to display (status_m_), and the moment last
     // measured (frame index and fraction; present lane): a picture held for
     // several refreshes counts when it first appears.
     DelayMeter delay_;

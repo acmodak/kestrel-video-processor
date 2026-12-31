@@ -529,6 +529,7 @@ private:
             fr->layout = shm_layout(slot_format_);
             fr->y_invert = y_invert_;
             fr->pts = mono_now();
+            fr->arrived = fr->ready = fr->pts;
             pending_slot_ = -1;
             std::lock_guard<std::mutex> lk(m_);
             if (q_.size() >= 3)

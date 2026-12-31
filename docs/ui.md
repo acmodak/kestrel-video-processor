@@ -193,7 +193,7 @@ can really show. SDR sources are not tone mapped.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Look-ahead | 0 to 16 frames | 8 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it: it makes room over these frames (8 ≈ a third of a second at 24 fps). Each frame adds one frame of delay; game mode uses none. |
+| Frames to look ahead | 0 to 16 frames | 8 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it: it makes room over these frames (8 ≈ a third of a second at 24 fps). Each frame adds one frame of delay; game mode uses none. |
 | Smoothing | 1 to 500 frames | 60 | How slowly the curve relaxes after a bright moment within a scene (60 ≈ 2.5 s at 24 fps). Higher is calmer but slower to recover in dark scenes. A cut resets it at once. |
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
@@ -251,7 +251,7 @@ non-linear stretch and masks.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). |
+| Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). Dark sides count as bars only when both are equally wide and there are no bars above and below: a shot against black is not a narrower film. |
 | Bar threshold | 0.005 to 0.2 (PQ) | 0.04 | Rows darker than this count as bar. Raise it if dark film grain at the edges is mistaken for picture. |
 | Hold before shrinking | 1 to 240 frames | 6 | A *smaller* picture must last this long before the zoom follows, so a dark scene doesn't make the picture jump. A *larger* picture is followed at once, so nothing is ever cut off. |
 | Ignore dark frames | 0 to 50 nits | 8 | Frames with nothing brighter than this keep the current shape: in a night scene the picture's edges can't be told from the bars. 0 judges every frame. |
@@ -626,7 +626,7 @@ gamut and timing all depend on them.
 | Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
 | Width / Height | 640–7680 / 360–4320 | 3840 × 2160 | Output resolution. |
 | Refresh | From the source, or a standard rate | From the source | From the source: the film's own rate with Motion off; with Motion on, chosen from Motion → Output rate, since made frames need a faster display. Otherwise a fixed rate; without Motion, a rate that isn't a whole multiple of the film (24 on 60) gives 3:2 judder. |
-| Frames rendered ahead | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode always uses 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
+| Finished frames waiting for the screen | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode always uses 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
 | Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
 | AI upscaling | off, artcnn_c4f16, artcnn_c4f32, file | off | A small neural network (ArtCNN) enlarges the film to twice its size, once per film frame; the Upscaler does the rest (720p) and the colour planes. c4f32 is about four times the work of c4f16. Used only with **Upscale to display size** on, for films smaller than the output by more than 1.3 times, and not in game mode, for Kodi's menus, set-up patterns or RGB sources; films that already are 4K are left alone. **file**: the shader below. ArtCNN is made for animation: judge live-action films by eye with Compare → upscaler. |
 | AI shader file | path | (empty) | For AI upscaling = file: an mpv user shader (`.glsl`) on the box. It must hook `LUMA`. |

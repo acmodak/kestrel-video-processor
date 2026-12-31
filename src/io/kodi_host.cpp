@@ -90,6 +90,7 @@ struct Picture {
     std::shared_ptr<DmaBuf> dma; // GPU buffer: imported when mapped
     std::shared_ptr<Shared> shared;
     int w = 0, h = 0;
+    double shown_at = 0; // when Kodi showed it
     ~Picture()
     {
         if (dma && shared) {
@@ -275,8 +276,10 @@ public:
         q_cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return !q_.empty(); });
         std::shared_ptr<Picture> pic;
         const double now = mono_now();
+        double arrived = now; // a repeat starts now
         if (!q_.empty()) {
             pic = std::move(q_.front());
+            arrived = pic->shown_at;
             q_.pop_front();
         } else if (current_ && now - last_given_ >= 0.1) {
             pic = current_;
@@ -287,6 +290,7 @@ public:
         auto f = std::make_unique<HostFrame>();
         f->pic = std::move(pic);
         f->pts = now;
+        f->arrived = f->ready = arrived;
         return f;
     }
 
@@ -528,6 +532,7 @@ private:
             last_w_ = f->w;
             last_h_ = f->h;
         }
+        f->shown_at = mono_now();
         std::lock_guard<std::mutex> lk(q_m_);
         while (q_.size() >= 2)
             q_.pop_front(); // the engine fell behind: keep the newest (a GPU buffer goes back to Kodi)
