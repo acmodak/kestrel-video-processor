@@ -4,7 +4,7 @@ import { Monitor } from "./layout/Monitor";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { PAGES } from "./pages";
 import { useStore } from "./store";
-import { ThemePicker, useTheme } from "./theme";
+import { useTheme } from "./theme";
 
 export function App() {
   const [page, go] = useHashPage();
@@ -14,19 +14,19 @@ export function App() {
   const p = PAGES.find((x) => x.id === page)!;
   return (
     <>
-      <TopBar theme={<ThemePicker value={theme} onChange={setTheme} />} />
+      <TopBar />
       <Chain page={page} go={go} />
-      <div className="shell">
+      <div className={"shell" + (page === "watch" ? " watching" : "")}>
         <Rail page={page} go={go} />
         <main className="settings">
           <h1>{p.title}</h1>
           {/* A key per page, so each page starts from the current settings. */}
           <div key={page}>
-            <ErrorBoundary reset={page}>{p.render()}</ErrorBoundary>
+            <ErrorBoundary reset={page}>{p.render({ theme, setTheme })}</ErrorBoundary>
           </div>
         </main>
-        <ErrorBoundary>
-          <Monitor />
+        <ErrorBoundary reset={page}>
+          <Monitor graphs={p.graphs} first={p.first?.()} beside={p.beside?.()} />
         </ErrorBoundary>
       </div>
       <div className={"toast" + (toastMsg ? " show" : "")} role="status" aria-live="polite">{toastMsg}</div>

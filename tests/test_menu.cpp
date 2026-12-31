@@ -12,6 +12,26 @@ struct Rig {
     Menu m;
     json settings = Settings{};
     json schema = settings_schema();
+    // Open a page from the main one by its name.
+    void open(const std::string &label)
+    {
+        key("menu");
+        go(label);
+        key("ok");
+    }
+    void go(const std::string &label)
+    {
+        for (size_t i = 0; i < 40 && selected().label != label; i++)
+            key("down");
+        CHECK(selected().label == label);
+    }
+    MenuLine selected() const
+    {
+        for (const auto &l : view().lines)
+            if (l.selected)
+                return l;
+        return {};
+    }
     json status = {{"tracks", {{"audio", json::array({{{"id", 1}, {"lang", "eng"}, {"codec", "truehd"}, {"channels", 8}},
                                                      {{"id", 2}, {"lang", "jpn"}, {"codec", "ac3"}, {"channels", 6}}})},
                                {"subtitles", json::array({{{"id", 3}, {"lang", "eng"}, {"codec", "subrip"}},
@@ -37,7 +57,7 @@ TEST(menu_keys_pass_through_when_closed)
     CHECK(r.m.key("menu", r.settings, r.schema, r.status, &patch));
     CHECK(r.m.open());
     CHECK(r.view().title == "Kestrel");
-    CHECK(r.view().lines[0].selected && r.view().lines[0].link);
+    CHECK(r.view().lines[0].selected && r.view().lines[0].label == "Brightness");
     r.key("menu");
     CHECK(!r.m.open());
 }
@@ -45,25 +65,21 @@ TEST(menu_keys_pass_through_when_closed)
 TEST(menu_changes_numbers_with_steps_and_limits)
 {
     Rig r;
-    r.key("menu");
-    r.key("ok");            // Picture
-    r.key("down");
-    r.key("down");          // Brightness
-    CHECK(r.view().lines[2].selected && r.view().lines[2].label == "Brightness");
+    r.open("Tone mapping");
+    r.go("Brightness");
     r.key("right");
     r.key("right");
     CHECK_NEAR(r.settings["tonemap"]["brightness"].get<double>(), 0.2, 1e-6);
-    CHECK(r.view().lines[2].value == "0.2 stops");
+    CHECK(r.selected().value == "0.2 stops");
     for (int i = 0; i < 40; i++)
         r.key("left");
     CHECK_NEAR(r.settings["tonemap"]["brightness"].get<double>(), -2.0, 1e-6); // schema minimum
-    r.key("up");
     r.key("up");            // Tone mapping
     r.key("ok");
     CHECK(r.settings["tonemap"]["enabled"] == false);
     CHECK(r.view().lines[0].value == "Off");
-    r.key("back");          // to the main page, Picture still selected
-    CHECK(r.view().title == "Kestrel" && r.view().lines[0].selected);
+    r.key("back");          // to the main page, Tone mapping still selected
+    CHECK(r.view().title == "Kestrel" && r.selected().label == "Tone mapping");
     r.key("back");
     CHECK(!r.m.open());
 }
@@ -71,12 +87,12 @@ TEST(menu_changes_numbers_with_steps_and_limits)
 TEST(menu_choices_and_presets_wrap)
 {
     Rig r;
-    r.key("menu");
-    r.key("down");
-    r.key("ok");            // Picture shape
-    r.key("left");          // Fit: fit -> crop_fill (wraps)
+    r.open("Shape");
+    r.go("Other film shapes");
+    r.key("left");          // fit -> crop_fill (wraps)
     CHECK(r.settings["aspect"]["mode"] == "crop_fill");
-    r.key("down");          // Screen shape presets
+    CHECK(r.selected().value == "Fill, cut the edges"); // as in the web UI
+    r.go("Your screen");
     r.key("right");
     CHECK_NEAR(r.settings["aspect"]["screen_aspect"].get<double>(), 1.85, 1e-6);
     r.settings["aspect"]["screen_aspect"] = 2.38; // typed in the web UI: off the presets
@@ -87,10 +103,7 @@ TEST(menu_choices_and_presets_wrap)
 TEST(menu_cycles_tracks_through_off)
 {
     Rig r;
-    r.key("menu");
-    for (int i = 0; i < 3; i++)
-        r.key("down");
-    r.key("ok");            // Subtitles and audio
+    r.open("Subtitles and audio");
     CHECK(r.view().lines[0].value == "Off");
     CHECK(r.view().lines[1].value == "ENG truehd 7.1");
     json p = r.key("right");
@@ -105,6 +118,67 @@ TEST(menu_cycles_tracks_through_off)
     r.key("down");
     p = r.key("left");
     CHECK(p["audio"]["track"] == 2);
+}
+
+TEST(menu_leaves_out_what_does_nothing)
+{
+    Rig r;
+    auto has = [&](const std::string &label) {
+        for (const auto &l : r.view().lines)
+            if (l.label == label)
+                return true;
+        return false;
+    };
+    r.open("Shape");
+    CHECK(!has("Leave the middle alone") && !has("Keep for the next film"));
+    r.settings["aspect"]["mode"] = "nls";
+    r.settings["aspect"]["lock"] = "widen";
+    CHECK(has("Leave the middle alone") && has("Keep for the next film"));
+    r.go("Cut a little first");
+    r.settings["aspect"]["mode"] = "fit"; // changed from the web page while selected
+    r.key("down");
+    CHECK(!r.selected().label.empty());
+    r.key("back");
+    r.key("back");
+    r.open("Motion");
+    CHECK(!has("All or nothing"));
+    r.settings["interp"]["adapt_seconds"] = 5.0;
+    CHECK(has("All or nothing"));
+}
+
+TEST(menu_saves)
+{
+    Rig r;
+    r.status["unsaved"] = true;
+    r.key("menu");
+    r.go("Save");
+    CHECK(r.selected().value == "Changes not saved");
+    CHECK(!r.m.take_save());
+    CHECK(r.key("ok").is_null() && r.m.open());
+    CHECK(r.m.take_save() && !r.m.take_save()); // once
+    r.status["unsaved"] = false;
+    CHECK(r.selected().value == "All saved");
+}
+
+// Every page with every line showing fits the screen, hint included.
+TEST(menu_pages_fit_the_screen)
+{
+    Rig r;
+    r.settings["aspect"]["mode"] = "nls";
+    r.settings["aspect"]["lock"] = "widen";
+    r.settings["interp"]["adapt_seconds"] = 5.0;
+    r.settings["scaling"]["upscale"] = true;
+    r.settings["compare"]["layout"] = "split";
+    r.settings["input"]["virtual_inputs"] = {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}}};
+    r.key("menu");
+    CHECK(int(r.view().lines.size()) <= OsdRenderer::kMaxRows);
+    for (const char *page : {"Tone mapping", "Shape", "Motion", "Geometry", "Display", "Subtitles and audio", "Compare"}) {
+        r.go(page);
+        r.key("ok");
+        CHECK(r.view().title == page);
+        CHECK(int(r.view().lines.size()) <= OsdRenderer::kMaxRows);
+        r.key("back");
+    }
 }
 
 TEST(menu_info_page_and_info_key)
@@ -167,52 +241,46 @@ TEST(menu_steps_through_virtual_inputs)
 {
     Rig r;
     r.key("menu");
-    for (int i = 0; i < 5; i++)
-        r.key("down");
-    CHECK(r.view().lines[5].selected && r.view().lines[5].label == "Input");
-    CHECK(r.view().lines[5].value == "none set up");
-    CHECK(r.key("right").is_null());
+    CHECK(r.view().lines[0].label != "Input"); // none set up: no line for it
     r.settings["input"]["virtual_inputs"] = {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}},
                                              {"in02", {{"name", "Console"}, {"port", "decklink:0"}}}};
+    r.go("Input");
     r.key("right");
-    CHECK(r.view().lines[5].value == "Apple TV");
+    CHECK(r.selected().value == "Apple TV");
     r.key("right");
-    CHECK(r.view().lines[5].value == "Console");
+    CHECK(r.selected().value == "Console");
     r.key("right");
-    CHECK(r.view().lines[5].value == "Apple TV");
+    CHECK(r.selected().value == "Apple TV");
 }
 
 TEST(menu_aspect_lock)
 {
     Rig r;
-    r.key("menu");
-    r.key("down");
-    r.key("ok"); // Picture shape
-    while (!(r.view().lines[3].selected))
-        r.key("down");
-    auto line = [&] { return r.view().lines[3]; };
-    CHECK(line().label == "Aspect lock" && line().value == "Auto");
+    r.open("Shape");
+    r.go("If the shape changes");
+    auto line = [&] { return r.selected(); };
+    CHECK(line().value == "Follow the film");
     CHECK(r.key("ok")["aspect"]["lock"] == "hold"); // the engine turns this into a ratio
     r.settings["aspect"]["lock"] = "auto";
     r.key("right");
-    CHECK(line().value == "Widen only");
+    CHECK(line().value == "Only get wider");
     r.key("right");
-    CHECK(line().value == "1.78 locked");
+    CHECK(line().value == "Stay at 1.78");
     r.key("left");
-    CHECK(line().value == "Widen only");
+    CHECK(line().value == "Only get wider");
     r.key("left");
     r.key("left");
-    CHECK(line().value == "2.40 locked"); // round the end
+    CHECK(line().value == "Stay at 2.40"); // round the end
     r.key("right");
-    CHECK(line().value == "Auto");
+    CHECK(line().value == "Follow the film");
     // From a shape in between, to its neighbours.
     r.settings["aspect"]["lock"] = "ratio";
     r.settings["aspect"]["lock_ratio"] = 2.1;
     r.key("right");
-    CHECK(line().value == "2.20 locked");
+    CHECK(line().value == "Stay at 2.20");
     r.settings["aspect"]["lock_ratio"] = 2.1;
     r.key("left");
-    CHECK(line().value == "2.00 locked");
+    CHECK(line().value == "Stay at 2.00");
     CHECK(r.key("ok")["aspect"]["lock"] == "auto"); // let go
 }
 

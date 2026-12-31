@@ -128,7 +128,7 @@ export function LoadPill() {
   if (l.gpu?.temp_c !== undefined) bits.push(`${l.gpu.temp_c.toFixed(0)} °C`);
   if (status?.delay?.from === "card") bits.push(`delay ${Math.round(status.delay.total_ms)} ms`);
   return (
-    <a className={"load-pill " + lv} href="#debug" title="How busy the box is (Debug page for details)">
+    <a className={"load-pill " + lv} href="#status" title="How busy the box is (Status page for details)">
       {bits.join(" · ")}
     </a>
   );

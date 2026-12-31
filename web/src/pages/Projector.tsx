@@ -17,6 +17,7 @@ export function Projector() {
   const { settings, status, change, toast } = useStore();
   const pj = settings.projector || {};
   const st = status?.projector || {};
+  const known = pj.type === "jvc" || pj.type === "sony";
   const [last, setLast] = useState<string>("");
 
   const ask = async (body: object, what: string) => {
@@ -60,9 +61,15 @@ export function Projector() {
   return (
     <>
       <Group title="Connection">
-        <Controls paths={["projector.type", "projector.host", "projector.port", "projector.password"]} />
+        <Controls paths={["projector.type", ...(known ? ["projector.host", "projector.port", "projector.password"] : [])]} />
+        {!known && (
+          <Note>
+            Choose a JVC or Sony projector and Kestrel can recall its lens memories when the film&rsquo;s shape changes, and
+            switch its picture mode between SDR and HDR.
+          </Note>
+        )}
       </Group>
-      <Group title="Lens memories">
+      {known && <Group title="Lens memories">
         <Controls paths={["projector.memory_narrow", "projector.memory_medium", "projector.memory_wide", "projector.follow", "projector.hold_seconds"]} />
         <Row name="Recall a memory now"
           help={last || (st.error ? "Last attempt: " + st.error : st.memory ? "Last recalled: memory " + st.memory : "Nothing sent yet")}>
@@ -80,9 +87,8 @@ export function Projector() {
           Film mode never moves the lens back to a narrower memory until the next film, so IMAX sections and studio
           logos don't swing it around.
         </Note>
-      </Group>
-      <Group title="Picture mode">
-        {pj.type === "jvc" || pj.type === "sony" ? (
+      </Group>}
+      {known && <Group title="Picture mode">
           <>
             {modeRow("picture_mode_sdr", "For SDR films and sources", "Sent when the content becomes SDR")}
             {modeRow("picture_mode_hdr", "For HDR films and sources",
@@ -94,10 +100,7 @@ export function Projector() {
               Sent when the content changes between SDR and HDR, and when you change the choice here.
             </Note>
           </>
-        ) : (
-          <Note>Choose a JVC or Sony projector above to switch its picture mode with the content.</Note>
-        )}
-      </Group>
+      </Group>}
     </>
   );
 }

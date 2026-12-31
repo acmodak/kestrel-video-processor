@@ -95,6 +95,22 @@ Engine::Engine(const Settings &s, EngineOptions o) : doc_(s), opt_(std::move(o))
 // Changes since the last save (live-only choices such as patterns do not count).
 bool Engine::unsaved_locked() const { return json(persistable(doc_)) != json(keep_watching(saved_, doc_)); }
 
+// Keep the settings after a restart. "all": the selected input's changes since
+// the last save become shared.
+bool Engine::save_locked(const std::string &scope, std::string *err)
+{
+    const Settings next = scope == "all" ? share_input_changes(doc_, saved_) : doc_;
+    if (opt_.config_path.empty() || !save_settings(opt_.config_path, next, err)) {
+        if (err->empty())
+            *err = "no config path";
+        return false;
+    }
+    saved_ = persistable(next);
+    if (scope == "all")
+        set_doc_locked(next);
+    return true;
+}
+
 void Engine::set_doc_locked(Settings doc)
 {
     if (doc.input.selected != doc_.input.selected) {
@@ -2360,6 +2376,12 @@ void Engine::do_action(const std::string &a)
             }
             if (menu_.key(k, cur, settings_schema(), st, &patch)) {
                 osd_last_key_ = now();
+                if (menu_.take_save()) {
+                    std::string err;
+                    std::lock_guard<std::mutex> lk(settings_m_);
+                    if (!save_locked("input", &err))
+                        KLOGW("engine", "Save from the menu failed: %s", err.c_str());
+                }
                 if (!patch.is_null()) {
                     std::lock_guard<std::mutex> lk(settings_m_);
                     const Settings before = pending_;
@@ -2451,11 +2473,14 @@ void Engine::update_osd()
         t - osd_drawn_at_ < 0.5)
         return;
     json cur;
+    bool unsaved;
     {
         std::lock_guard<std::mutex> lk(settings_m_);
         cur = pending_;
+        unsaved = unsaved_locked();
     }
     json st = status_json();
+    st["unsaved"] = unsaved;
     MenuView v = menu_.view(cur, settings_schema(), st);
     pipeline_->set_osd(osd_.render(v, osd_area(), std::max(settings_.aspect.anamorphic_factor, 1.0f)));
     osd_shown_ = true;
@@ -3349,13 +3374,8 @@ json Engine::handle(const json &req)
         const std::string scope = req.value("scope", std::string("input"));
         if (scope != "input" && scope != "all")
             return {{"ok", false}, {"error", "scope: input | all"}};
-        // all: the selected input's changes since the last save become shared.
-        const Settings next = scope == "all" ? share_input_changes(doc_, saved_) : doc_;
-        if (opt_.config_path.empty() || !save_settings(opt_.config_path, next, &err))
-            return {{"ok", false}, {"error", err.empty() ? "no config path" : err}};
-        saved_ = persistable(next);
-        if (scope == "all")
-            set_doc_locked(next);
+        if (!save_locked(scope, &err))
+            return {{"ok", false}, {"error", err}};
         return {{"ok", true}};
     }
     if (cmd == "timings") {

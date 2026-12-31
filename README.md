@@ -11,7 +11,7 @@ processed on the GPU and sent straight to the projector or TV.
 
 - **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
   scene cut's first frame and makes room for highlights before they appear.
-- **Picture shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
+- **Shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
   stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
   the bars kept in view.
 - **Geometry:** 8-point keystone, a fine warp grid (up to 17 × 17 points),

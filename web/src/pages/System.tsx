@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, post } from "../api";
 import { usePoll, useStore } from "../store";
 import { ConfirmButton, Group, Note, Row } from "../ui";
+import { ThemePicker, type ThemeChoice } from "../theme";
 import { errMsg } from "../util";
 
 interface Service {
@@ -47,7 +48,7 @@ function state(s: Service): [string, string] {
   }
 }
 
-export function System() {
+export function System({ theme, setTheme }: { theme: ThemeChoice; setTheme: (c: ThemeChoice) => void }) {
   const { toast } = useStore();
   const [s, reload] = usePoll<SystemInfo>("system", 3000);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
@@ -125,7 +126,7 @@ export function System() {
           <Note>{s.error}</Note>
         </Group>
       )}
-      <Group title="Services">
+      <Group title="Kestrel's parts">
         {s.services.map((x) => {
           const [text, cls] = state(x);
           const running = x.active === "active" || x.active === "activating";
@@ -150,6 +151,11 @@ export function System() {
           Restarting the engine stops the picture for a few seconds; Kodi restarts with it. Kodi is restarted by
           &ldquo;all&rdquo; only when it is switched on. Settings you haven&rsquo;t saved are lost.
         </Note>
+      </Group>
+      <Group title="This web page">
+        <Row name="Colours" help="Kept in this browser. Auto follows the device">
+          <ThemePicker value={theme} onChange={setTheme} />
+        </Row>
       </Group>
       <Group title="The box">
         <Row name={s.hostname || "This box"} help={`Up for ${ago(s.uptime_s)}`}>

@@ -86,6 +86,7 @@ jobs:
         working-directory: web
         run: |
           npm ci --no-audit --no-fund
+          npm test
           npm run build
           if [ -n "$(git status --porcelain -- ../ui/kestrel_ui/web)" ]; then
             git status --short -- ../ui/kestrel_ui/web

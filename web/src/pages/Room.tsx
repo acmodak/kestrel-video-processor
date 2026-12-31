@@ -44,17 +44,7 @@ export function Room() {
 
   return (
     <>
-      <Group title="Now">
-        <div className="chips">
-          {Object.keys(EVENT_NAMES).map((k) => (
-            <span className="chip" key={k}>
-              <small>{EVENT_NAMES[k]}</small> {R.state[k] ? VALUE_NAMES[R.state[k]] || R.state[k] : "–"}
-            </span>
-          ))}
-        </div>
-      </Group>
-
-      <Group title="Triggers">
+      <Group title="Masking, lights and other devices">
         <Note>
           Send a message to another device when something changes: screen masking, a receiver or processor, lights, a
           control system. Triggers are kept at once (no Save needed) and are part of backups.
@@ -105,6 +95,16 @@ export function Room() {
               setEdit(null);
             }} />
         )}
+      </Group>
+
+      <Group title="Now">
+        <div className="chips">
+          {Object.keys(EVENT_NAMES).map((k) => (
+            <span className="chip" key={k}>
+              <small>{EVENT_NAMES[k]}</small> {R.state[k] ? VALUE_NAMES[R.state[k]] || R.state[k] : "–"}
+            </span>
+          ))}
+        </div>
       </Group>
 
       <Group title="Automation server">

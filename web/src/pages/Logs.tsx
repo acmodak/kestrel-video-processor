@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, post } from "../api";
 import { useStore } from "../store";
 import { errMsg } from "../util";
-import { Controls, Group, Note, NumberBox, Row, Seg, Switch } from "../ui";
+import { Advanced, Controls, Group, Note, NumberBox, Row, Seg, Switch } from "../ui";
 
 interface Line { seq: number; time: number; level: string; module: string; message: string }
 interface Reply {
@@ -175,13 +175,6 @@ export function Logs() {
 
   return (
     <>
-      <Group title="Engine logging">
-        <Controls paths={["log_level", "log_debug_hours"]} />
-        <Note>
-          Debug shows every decision (motion pairs, tone, FFmpeg's own messages) and is meant for chasing a problem;
-          info is the everyday level. The change applies at once.
-        </Note>
-      </Group>
       <Group title="Recent lines">
         <Row name="Show" help={`${counts.error} errors and ${counts.warn} warnings among the last ${lines.length} lines`}>
           <Seg value={min} options={LEVELS.map((l) => [l, l === "debug" ? "All" : l === "info" ? "Info +" : l === "warn" ? "Problems" : "Errors"])}
@@ -210,6 +203,14 @@ export function Logs() {
           ))}
         </div>
       </Group>
+      <Group title="Engine logging">
+        <Controls paths={["log_level", "log_debug_hours"]} />
+        <Note>
+          Debug shows every decision (motion pairs, tone, FFmpeg's own messages) and is meant for chasing a problem;
+          info is the everyday level. The change applies at once.
+        </Note>
+      </Group>
+      <Advanced about="Daily files, the box's own journal">
       <DailyFiles />
       <Group title="On the box">
         <Note>
@@ -218,6 +219,7 @@ export function Logs() {
           counted, not written), and debug logging turns itself back to info after the hours set above.
         </Note>
       </Group>
+      </Advanced>
     </>
   );
 }

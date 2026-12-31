@@ -4,12 +4,35 @@
 import { useState } from "react";
 import { post, postDownload } from "../api";
 import { useStore } from "../store";
-import { Controls, Group, Note } from "../ui";
+import { Advanced, Controls, Group, Note, Picks } from "../ui";
 import { errMsg } from "../util";
+
+type Mode = "off" | "original" | "held" | "motion" | "upscaler";
+const NAMES: Record<Mode, [string, string]> = {
+  off: ["Off", "Shows the film twice on the screen, side by side, to judge a change."],
+  original: ["Original", "Right half: the film with tone mapping, look, debanding, 3D LUT and motion all off. In SDR, highlights above the display's peak then clip to white."],
+  held: ["Before", "Right half: your settings as they were when you turned this on. Change something and watch the left half."],
+  motion: ["Film frames", "Right half: the nearest real film frame instead of the made one. Needs Smooth motion on."],
+  upscaler: ["Without AI", "Right half: the same picture enlarged without AI upscaling."],
+};
+
+/** The choice of what to compare with, for the pages it helps on. */
+export function CompareBar({ modes }: { modes: Mode[] }) {
+  const { settings, change } = useStore();
+  const now = (settings.compare?.mode ?? "off") as Mode;
+  const shown = modes.includes(now) ? modes : [...modes, now];
+  return (
+    <Group title="Compare on the screen">
+      <Picks label="Compare with" value={now} options={shown.map((m) => [m, NAMES[m][0]])} onChange={(m) => change("compare.mode", m)} />
+      <Note>{NAMES[now][1]}</Note>
+    </Group>
+  );
+}
 
 export function Compare() {
   const { settings, setSettings, toast } = useStore();
   const [saving, setSaving] = useState(false);
+  const on = (settings.compare?.mode ?? "off") !== "off";
   const capture = () => {
     setSaving(true);
     postDownload("compare/capture", "kestrel-compare.png")
@@ -21,34 +44,27 @@ export function Compare() {
     post<{ compare?: unknown }>("compare/hold")
       .then((r) => {
         if (r.compare) setSettings({ ...settings, compare: r.compare });
-        toast("Held as the right half");
+        toast("The right half now keeps these settings");
       })
       .catch((e) => toast(errMsg(e)));
-  const paths = ["compare.mode", "compare.layout", "compare.split", "compare.line"];
-  // The line can only be moved when one picture is cut.
-  const shown = settings?.compare?.layout === "whole" ? paths.filter((p) => p !== "compare.split") : paths;
+  const paths = ["compare.layout", "compare.split", "compare.line"];
   return (
-    <Group title="Compare (side by side)">
-      <Controls paths={shown} />
-      <div className="buttons">
-        <button type="button" className="btn ghost" onClick={hold}>
-          Hold current settings as the right half
-        </button>
-        <button type="button" className="btn ghost" onClick={capture}
-          disabled={saving || (settings?.compare?.mode ?? "off") === "off"}>
-          {saving ? "Saving…" : "Save as a picture"}
-        </button>
-      </div>
-      <Note>
-        Whole shows the full picture in both halves; split cuts one full-size picture. Left: the settings as you
-        change them. Original: the right half is the film with tone mapping, look, debanding, 3D LUT and motion all off
-        (on an SDR signal, highlights above the display peak then clip to white). Held: the right half keeps the settings from when compare
-        was turned on (or Hold was pressed) for the tone curve, look, scaling and 3D LUT; both halves share the
-        measured scene brightness and its timing. Motion: the right half shows the nearest real film frame instead of
-        the made one (needs Motion on). Upscaler: the right half is the same picture enlarged by ewa_lanczossharp without AI
-        upscaling. Save as a picture downloads both halves as they are on the screen now, without
-        subtitles or the menu. A comparison is never saved and costs a second picture render while it is on.
-      </Note>
-    </Group>
+    <section className="pane">
+      <CompareBar modes={["off", "original", "held", "motion", "upscaler"]} />
+      {on && (
+        <div className="buttons">
+          <button type="button" className="btn ghost" onClick={hold}>Keep the settings of now as &ldquo;Before&rdquo;</button>
+          <button type="button" className="btn ghost" onClick={capture} disabled={saving}>{saving ? "Saving…" : "Save as a picture"}</button>
+        </div>
+      )}
+      <Advanced title="Layout" about="Two whole pictures, or one cut by a line">
+        {/* The line can only be moved when one picture is cut. */}
+        <Controls paths={settings.compare?.layout === "whole" ? paths.filter((p) => p !== "compare.split") : paths} />
+        <Note>
+          Both halves share the measured scene brightness and its timing. A comparison is never saved and costs a second
+          picture render while it is on. A saved picture has no subtitles or menu in it.
+        </Note>
+      </Advanced>
+    </section>
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The monitor column: the processed picture, the waveform, and one of the tone
 // curve, histogram or peak history.
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { drawCurve, drawHist, drawHistory, drawWaveform, type Curve, type HistoryPoint, type Waveform } from "../scopes";
 import { usePoll, useStore } from "../store";
 import { Seg } from "../ui";
@@ -51,7 +51,10 @@ function usePreviewWidth(ref: RefObject<HTMLDivElement | null>) {
   return w;
 }
 
-export function Monitor() {
+/** curve: the tone curve, then the waveform. */
+export type Graphs = "curve" | "waveform";
+
+export function Monitor({ graphs, first, beside }: { graphs?: Graphs; first?: ReactNode; beside?: ReactNode }) {
   const { status } = useStore();
   const previewRef = useRef<HTMLDivElement>(null);
   const pw = usePreviewWidth(previewRef);
@@ -75,7 +78,7 @@ export function Monitor() {
   useEffect(() => {
     if (scopes?.waveform && wfRef.current) drawWaveform(wfRef.current, scopes.waveform, scopes.curve?.target_peak_nits, wf.gain);
     if (scopes?.curve && curveRef.current) drawCurve(curveRef.current, scopes.curve);
-  }, [scopes, wf.gain, graph]);
+  }, [scopes, wf.gain, graph, graphs]);
 
   useEffect(() => {
     const tn = status?.tone;
@@ -85,57 +88,63 @@ export function Monitor() {
     while (h.length && h[h.length - 1].t - h[0].t > 20) h.shift();
     if (graph === "hist" && histRef.current) drawHist(histRef.current, status.histogram, tn.target_peak_nits);
     if (graph === "history" && histoRef.current) drawHistory(histoRef.current, h);
-  }, [status, graph]);
+  }, [status, graph, graphs]);
 
   const c = scopes?.curve;
+  const waveform = (
+    <section className="pane">
+      <div className="pane-head">
+        <h2>Waveform</h2>
+        <Seg label="Waveform type" value={wf.mode} onChange={(mode) => set({ mode })}
+          options={[["max", "Brightest"], ["luma", "Luma"], ["rgb", "RGB"], ["parade", "Parade"]]} />
+      </div>
+      <div className="pane-opts">
+        <select aria-label="Waveform scale" value={wf.scale} onChange={(e) => set({ scale: e.target.value as WfOpts["scale"] })}>
+          <option value="source">Source nits</option>
+          <option value="display">On the display</option>
+        </select>
+        <label className="check">
+          <input type="checkbox" checked={wf.colour} disabled={wf.mode === "rgb" || wf.mode === "parade"}
+            onChange={(e) => set({ colour: e.target.checked })} />
+          Picture colours
+        </label>
+        <label className="gain">
+          Trace
+          <input type="range" min={0.3} max={3} step={0.05} value={wf.gain} aria-label="Trace brightness"
+            onChange={(e) => set({ gain: +e.target.value })} />
+        </label>
+      </div>
+      <canvas ref={wfRef} width={760} height={400} />
+      <p className="cap">
+        {LEGEND[wf.mode]} Ticks along the top: {wf.scale === "display" ? "clipped on the display" : "at 10,000 nits"}; along the bottom: black.
+      </p>
+    </section>
+  );
+  const graph3 = (
+    <section className="pane">
+      <Seg label="Graph" value={graph} onChange={setGraph} wide
+        options={[["curve", "Tone curve"], ["hist", "Histogram"], ["history", "Peak, 20 s"]]} />
+      <canvas ref={curveRef} width={760} height={400} hidden={graph !== "curve"} />
+      <canvas ref={histRef} width={760} height={300} hidden={graph !== "hist"} />
+      <canvas ref={histoRef} width={760} height={300} hidden={graph !== "history"} />
+      <p className="cap">
+        {graph === "curve" && c && <>Source nits across, display nits up. Fitted to {nits(c.target_peak_nits)} nits (slate) for a {nits(c.display_peak_nits)}-nit display (rust); dashed: as mastered.</>}
+        {graph === "hist" && <>How many pixels sit at each source brightness; past the fitted peak in rust.</>}
+        {graph === "history" && <>Frame peak (grey) and the fitted peak (rust) over the last 20 seconds; bars are scene cuts.</>}
+      </p>
+    </section>
+  );
   return (
-    <aside className="monitor" aria-label="Picture and scopes">
+    <aside className="monitor" aria-label="Picture and graphs">
+      {first}
       <section className="pane picture">
         <div className="preview" ref={previewRef}>{scopes?.preview && <img src={scopes.preview.src} alt="Live picture" />}</div>
         <p className="cap">Processed picture, before geometry correction</p>
         <Transport />
       </section>
-
-      <section className="pane">
-        <div className="pane-head">
-          <h2>Waveform</h2>
-          <Seg label="Waveform type" value={wf.mode} onChange={(mode) => set({ mode })}
-            options={[["max", "Brightest"], ["luma", "Luma"], ["rgb", "RGB"], ["parade", "Parade"]]} />
-        </div>
-        <div className="pane-opts">
-          <select aria-label="Waveform scale" value={wf.scale} onChange={(e) => set({ scale: e.target.value as WfOpts["scale"] })}>
-            <option value="source">Source nits</option>
-            <option value="display">On the display</option>
-          </select>
-          <label className="check">
-            <input type="checkbox" checked={wf.colour} disabled={wf.mode === "rgb" || wf.mode === "parade"}
-              onChange={(e) => set({ colour: e.target.checked })} />
-            Picture colours
-          </label>
-          <label className="gain">
-            Trace
-            <input type="range" min={0.3} max={3} step={0.05} value={wf.gain} aria-label="Trace brightness"
-              onChange={(e) => set({ gain: +e.target.value })} />
-          </label>
-        </div>
-        <canvas ref={wfRef} width={760} height={400} />
-        <p className="cap">
-          {LEGEND[wf.mode]} Ticks along the top: {wf.scale === "display" ? "clipped on the display" : "at 10,000 nits"}; along the bottom: black.
-        </p>
-      </section>
-
-      <section className="pane">
-        <Seg label="Graph" value={graph} onChange={setGraph} wide
-          options={[["curve", "Tone curve"], ["hist", "Histogram"], ["history", "Peak, 20 s"]]} />
-        <canvas ref={curveRef} width={760} height={400} hidden={graph !== "curve"} />
-        <canvas ref={histRef} width={760} height={300} hidden={graph !== "hist"} />
-        <canvas ref={histoRef} width={760} height={300} hidden={graph !== "history"} />
-        <p className="cap">
-          {graph === "curve" && c && <>Source nits across, display nits up. Fitted to {nits(c.target_peak_nits)} nits (slate) for a {nits(c.display_peak_nits)}-nit display (rust); dashed: as mastered.</>}
-          {graph === "hist" && <>How many pixels sit at each source brightness; past the fitted peak in rust.</>}
-          {graph === "history" && <>Frame peak (grey) and the fitted peak (rust) over the last 20 seconds; bars are scene cuts.</>}
-        </p>
-      </section>
+      {beside}
+      {graphs === "curve" && graph3}
+      {graphs && waveform}
     </aside>
   );
 }

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { post } from "../api";
 import { useStore } from "../store";
-import { ConfirmButton, Controls, Group, Note, NumberBox, Row, Seg, Switch } from "../ui";
+import { Advanced, ConfirmButton, Controls, Group, Note, NumberBox, Row, Seg, Switch } from "../ui";
 import { clone, cssVar, errMsg, type Obj } from "../util";
 
 type Pt = [number, number];
@@ -306,12 +306,15 @@ export function Geometry() {
         )}
       </Group>
 
+      <Advanced about="Lens distortion, curved screen"
+        now={["barrel", "barrel_k2", "curve_edge_height", "curve_smile"].some((k) => g[k]) ? "In use" : ""}>
       <Group title="Lens">
         <Controls paths={["geometry.barrel", "geometry.barrel_k2", "geometry.lens_center_y"]} />
       </Group>
       <Group title="Curved screen">
         <Controls paths={["geometry.curve_edge_height", "geometry.curve_smile"]} />
       </Group>
+      </Advanced>
       <Group title="Reset">
         <div className="buttons">
           <ConfirmButton label="Keystone" confirm="Click again to reset" onConfirm={() => patchNow({ points: K8.map(() => [0, 0]) })} />

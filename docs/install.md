@@ -133,7 +133,7 @@ needs rebuilding: `kestreld --version` already says `capture: DeckLink`.
 sudo systemctl restart kestreld
 ```
 
-Then choose `decklink` in the web UI's Input tab. Details: `docs/capture.md`.
+Then press **Use** next to the card on the web UI's Input page. Details: `docs/capture.md`.
 Without the driver, choosing `decklink` logs "Desktop Video driver not
 installed" and Kestrel keeps retrying every 2 s.
 
@@ -170,7 +170,7 @@ Both plugins can be installed together. The motion size is the same for both:
    ```
    This writes `rife_480.ncnn.param` and `rife_480.ncnn.bin`; `--check`
    compares the result with PyTorch.
-3. Web UI, Motion tab: ncnn model = `/var/lib/kestrel/rife_480.ncnn.param`.
+3. Web UI, Motion → Advanced: ncnn model = `/var/lib/kestrel/rife_480.ncnn.param`.
 
 ### RTX 20xx and newer: RIFE on TensorRT (`kestrel-tensorrt`)
 
@@ -187,7 +187,7 @@ Both plugins can be installed together. The motion size is the same for both:
 3. Export a RIFE model and build an engine **on the PC with the card** (an
    engine only runs on the GPU model it was built for), as in `docs/build.md`;
    the export tool is installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
-4. Web UI, Motion tab: TensorRT engine = the engine file. Rebuild it after
+4. Web UI, Motion → Advanced: TensorRT engine = the engine file. Rebuild it after
    changing cards; until then `auto` falls back to ncnn (if set) or the CPU.
 
 If a plugin cannot load, the engine log says why (for example
@@ -250,8 +250,8 @@ again (your settings are kept).
 
 | Setting | Light | Default | Why |
 |---|---|---|---|
-| Motion → Interpolation (`interp.enabled`) | off | off | interpolation needs a fast GPU |
-| Motion → Method (`interp.mode`) | `repeat` | `flow` | even if Interpolation is switched on, frames are only repeated: no motion estimation, no made frames |
+| Motion → Smooth motion (`interp.enabled`) | off | off | interpolation needs a fast GPU |
+| Motion → Method (`interp.mode`) | `repeat` | `flow` | even if Smooth motion is switched on, frames are only repeated: no motion estimation, no made frames |
 | Motion → Motion estimator (`interp.flow_backend`) | `cpu` | `auto` | no RIFE plugin is ever looked for |
 | Display → Upscaler (`scaling.upscaler`) | `spline36` | `ewa_lanczossharp` | EWA scaling is several times the work |
 | Display → Deband (`scaling.deband`) | off | on | one less pass per frame |

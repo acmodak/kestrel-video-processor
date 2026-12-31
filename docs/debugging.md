@@ -16,7 +16,7 @@ time         level module    message
   priority, so `journalctl -u kestreld -p warning` shows only problems (the
   journal adds the time; the lines then have none of their own). Run by hand,
   they go to the terminal with the local time.
-- **Levels:** `log_level` (web UI, Set-up → Logs; or `-v` for debug when run
+- **Levels:** `log_level` (web UI, System → Logs; or `-v` for debug when run
   by hand) is `debug`, `info` (default), `warn` or `error`, and changes at
   once. Debug adds every decision worth seeing while chasing a problem: each
   motion pair's consistency and speed, FFmpeg's own chatter. kestrel-ui has
@@ -35,7 +35,7 @@ time         level module    message
   saves / reverts / profiles / backups / LUTs, an engine that stops
   answering and comes back, and any internal error with its traceback (the
   request then gets a 500).
-- **In the web UI:** Set-up → **Logs** shows the last 2,000 lines of each
+- **In the web UI:** System → **Logs** shows the last 2,000 lines of each
   program, newest first, filtered by level, source and text, and **Download
   for a bug report** saves both logs with the engine status as one text file
   (no settings: they can hold the projector password). The same over HTTP:
