@@ -4,6 +4,7 @@
 import { usePoll, useStore } from "../store";
 import { Group, Note, TextBox } from "../ui";
 import { errMsg } from "../util";
+import { DelayHint } from "../layout/Delay";
 
 interface Port {
   id: string;
@@ -67,6 +68,7 @@ export function CaptureInputs() {
           })}
         </div>
       )}
+      <DelayHint />
     </Group>
   );
 }

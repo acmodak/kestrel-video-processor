@@ -216,6 +216,7 @@ public:
             bool e = false;
             auto f = pat_.read(0, &e);
             f->pts = due;
+            f->arrived = f->ready = ch::duration<double>(due_at.time_since_epoch()).count();
             meter_.frame(due, due);
             return f;
         }

@@ -60,6 +60,30 @@ number of the fan header:
 `echo "nct6 1" | sudo tee /etc/kestrel/capture-fan`. Kestrel only reads the fan;
 it does not set its speed.
 
+### Delay and lip sync
+
+A captured picture reaches the display later than its sound reaches the
+receiver. The **Input** page says by how much; set that as the audio delay on
+the receiver, then add the screen's own delay (Kestrel cannot see it) by ear.
+
+Debug → **Load** shows where the time goes. The parts follow each other and add
+up to the total, averaged over 10 seconds:
+
+| Part | What it is |
+|---|---|
+| **Frame arriving over HDMI** | The card hands a frame over once all of it has come in. *Estimated*: one source frame. |
+| **Reading it from the capture card** | Copying it into memory the graphics card can reach. |
+| **Waiting its turn** | Until Kestrel's next step has time for it. |
+| **Loading it onto the graphics card** | Upload and conversion. |
+| **Looking ahead at the next frames** | Frames held so tone mapping and Motion see what comes next. Motion does its work in this time. Game mode makes it short. |
+| **Drawing the picture** | In-between frames, tone mapping, scaling, geometry. |
+| **Waiting for the screen** | Finished pictures waiting for their refresh (`output.queue_frames`). *Estimated*: the queue's length less one, in refreshes. |
+
+A picture held for several refreshes counts when it first appears. The same
+figures are in `GET /api/status` under `delay`; `null` for films (their sound
+follows the picture), Kodi, while paused, and without a signal. `clock.latency`
+is only the look-ahead Kestrel aims for, not the whole delay.
+
 When the card is chosen, the display keeps its refresh until the source's real
 rate is known, so the TV switches once at most.
 
