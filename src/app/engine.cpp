@@ -600,6 +600,17 @@ void Engine::apply_settings_if_changed()
             settings_.interp.enabled = false;
             interp_wanted = false;
         }
+        // The look-ahead is for the tone curve (HDR only) and Motion. A captured
+        // picture that uses neither would only come later for it. (A film's
+        // sound follows its picture, so there it costs nothing.)
+        const bool curve_used = src_info_.hdr && settings_.tonemap.enabled;
+        const bool skip = settings_.tonemap.lookahead_auto && !game && settings_.input.source != "kodi" &&
+                          is_capture_source(settings_.input.source) && !src_info_.provisional && !curve_used &&
+                          !settings_.interp.enabled && settings_.tonemap.lookahead_frames > 0;
+        if (skip)
+            settings_.tonemap.lookahead_frames = 0;
+        if (lookahead_skipped_.exchange(skip) != skip)
+            KLOGI("engine", "look-ahead %s", skip ? "off: nothing uses it (no HDR tone mapping, no motion)" : "as set");
         // Motion turned on or off, Output rate / Refresh / Upscale changed while
         // a film plays, or a capture source changed its rate or size: the
         // display mode follows.
@@ -853,14 +864,15 @@ bool Engine::ingest_one(bool block)
             // The first real format counts even when it is the one guessed.
             const bool rate_changed = si.provisional != src_info_.provisional ||
                                       std::fabs(si.fps - src_info_.fps) > 0.001;
+            const bool hdr_changed = src_info_.hdr != rec->hdr;
             const bool size_changed = si.width != src_info_.width || si.height != src_info_.height;
             {
                 auto lk = lock_timed(status_m_, &PresentTimings::wait_status);
                 src_info_ = si;
                 src_info_.hdr = rec->hdr;
             }
-            if (rate_changed || size_changed)
-                settings_version_++; // re-evaluates game mode and the output mode
+            if (rate_changed || size_changed || hdr_changed)
+                settings_version_++; // re-evaluates game mode, the look-ahead and the output mode
         }
         if (signal_lost_.exchange(false)) {
             const SourceInfo si = source_->info();
@@ -1911,7 +1923,7 @@ bool Engine::present_one()
         avg(times_.frame, ms_since(t_frame));
         for (GpuStage g : {GpuStage::Synth, GpuStage::Render, GpuStage::Warp})
             avg(times_.gpu[int(g)], ctx_->take_gpu_ns(g) / 1e6);
-        times_.flow = flow_ms_;
+        times_.flow = settings_.interp.enabled && settings_.interp.mode == "flow" ? flow_ms_.load() : 0.0; // off: not the last one
         last_tone_ = tone;
         position_ = nearest->pts;
         last_area_ = shown;
@@ -2989,6 +3001,7 @@ json Engine::status_json()
                     {"lut", bypass_.lut}, {"ai_limit", bypass_.ai_limit}}},
         {"frozen", frozen_.load()},
         {"game_mode", game_active_},
+        {"lookahead_skipped", lookahead_skipped_.load()},
         {"ai_upscaling", pipeline_ ? pipeline_->ai_status() : json::object()},
         {"calibration", [&] {
              Patch p = generator_.patch();

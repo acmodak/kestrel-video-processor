@@ -577,6 +577,20 @@ last = measured("measured delay, game mode again", lambda ms: ms < 350)
 assert last < 350
 n = ask({"cmd": "status"})["status"]["counters"]["ingested"]
 wait("frames still taken in", lambda s: s["counters"]["ingested"] > n + 24)
+# Nothing uses the look-ahead (no tone mapping, no Motion): skipped, unless told not to.
+ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "off"}, "interp": {"enabled": False}}})
+st = wait("HDR without Motion: the curve uses it", delay(10))
+assert not st["lookahead_skipped"] and st["timings_ms"]["flow"] == 0, st["timings_ms"]
+ask({"cmd": "set_settings", "patch": {"tonemap": {"enabled": False}}})
+assert wait("skipped", delay(2))["lookahead_skipped"]
+ask({"cmd": "set_settings", "patch": {"tonemap": {"lookahead_auto": False}}})
+assert not wait("kept when asked to", delay(10))["lookahead_skipped"]
+ask({"cmd": "set_settings", "patch": {"tonemap": {"lookahead_auto": True}}})
+wait("skipped again", delay(2))
+ask({"cmd": "set_settings", "patch": {"interp": {"enabled": True}}})
+wait("Motion uses it", delay(10))
+n = ask({"cmd": "status"})["status"]["counters"]["ingested"]
+wait("still going", lambda s: s["counters"]["ingested"] > n + 24)
 print("delay 1 -> 10 -> 1 frames at an unchanged %.3f Hz, frames made" % hz)
 PYEOF
 then pass "delay follows game mode, and is measured"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi

@@ -440,6 +440,7 @@ private:
     LensFollower lens_;
     std::string mode_sent_key_;    // projector and picture mode last sent
     bool game_active_ = false;     // low-latency mode in effect
+    std::atomic<bool> lookahead_skipped_{false}; // tonemap.lookahead_auto: nothing uses it now
     RefreshClock refresh_;         // display outputs: one source time per refresh
     int queue_depth_ = 0;          // display queue in effect (0: not set yet)
     SubtitleSettings applied_subs_;

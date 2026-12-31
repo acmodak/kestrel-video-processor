@@ -194,6 +194,7 @@ can really show. SDR sources are not tone mapped.
 | Control | Range | Default | What it does |
 |---|---|---|---|
 | Frames to look ahead | 0 to 16 frames | 8 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it: it makes room over these frames (8 ≈ a third of a second at 24 fps). Each frame adds one frame of delay; game mode uses none. |
+| Skip the look-ahead when not needed | on / off | on | Captured sources only. The look-ahead serves the HDR tone curve and Motion; an SDR picture with Motion off uses neither, so it is shown about 8 frames sooner (330 ms at 24 fps) and looks the same. The delay then changes between SDR and HDR sources, or when Motion is turned on or off: set the audio delay for each, or turn this off to keep one delay. |
 | Smoothing | 1 to 500 frames | 60 | How slowly the curve relaxes after a bright moment within a scene (60 ≈ 2.5 s at 24 fps). Higher is calmer but slower to recover in dark scenes. A cut resets it at once. |
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |

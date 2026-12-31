@@ -24,6 +24,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "tonemap.percentile": ["Peak percentile", "Brightest share of pixels ignored when measuring"],
   "tonemap.min_peak_nits": ["Lowest peak", "Never fit a frame as if it were dimmer than this"],
   "tonemap.max_peak_nits": ["Highest peak", "Treat anything brighter as this"],
+  "tonemap.lookahead_auto": ["Skip the look-ahead when not needed", "Captured SDR with Motion off: shorter delay, same picture. Off: the same delay for every source, so one audio delay fits all"],
   "tonemap.lookahead_frames": ["Frames to look ahead", "Seen before they are shown, for tone mapping and Motion; each adds one film frame of delay"],
   "tonemap.smoothing_frames": ["Smoothing", "How slowly the curve relaxes after bright moments"],
   "tonemap.scene_low": ["Scene change from", "Average-light jump (% PQ) where blending starts"],

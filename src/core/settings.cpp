@@ -19,7 +19,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DisplaySettings, peak_nits, blac
                                                 gamma, primaries, width, height, refresh_hz)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve, percentile,
                                                 min_peak_nits, max_peak_nits, smoothing_frames,
-                                                scene_low, scene_high, scene_window_frames, lookahead_frames, scene_memory_s,
+                                                scene_low, scene_high, scene_window_frames, lookahead_frames, lookahead_auto, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness, knee, steepness,
                                                 scene_target, bright_area_limit, target_speed)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LookSettings, shadows, contrast, saturation, highlight_desat,
@@ -395,7 +395,7 @@ const std::vector<std::string> &per_input_paths()
     static const std::vector<std::string> paths = {
         "tonemap.enabled", "tonemap.curve", "tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits",
         "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames",
-        "tonemap.lookahead_frames", "tonemap.scene_memory_s", "tonemap.contrast_recovery", "tonemap.knee_offset",
+        "tonemap.lookahead_frames", "tonemap.lookahead_auto", "tonemap.scene_memory_s", "tonemap.contrast_recovery", "tonemap.knee_offset",
         "tonemap.brightness", "tonemap.knee", "tonemap.steepness", "tonemap.scene_target",
         "tonemap.bright_area_limit", "tonemap.target_speed",
         "look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress",
@@ -855,7 +855,7 @@ json settings_schema()
         opts.erase(std::remove(opts.begin(), opts.end(), "testcapture"), opts.end());
         out[c.path] = {{"type", "choice"}, {"options", opts}};
     }
-    for (const char *b : {"tonemap.enabled", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep",
+    for (const char *b : {"tonemap.enabled", "tonemap.lookahead_auto", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep",
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.adapt_whole", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};

@@ -31,6 +31,7 @@ struct ToneMapSettings {
     float scene_high = 3.0f;           // ...fully at this difference
     float scene_window_frames = 12.0f; // ...from the average of about this many recent frames (~0.5 s at 24p)
     int lookahead_frames = 8;          // frames held back so the curve knows what comes next (~0.33 s rise at 24p)
+    bool lookahead_auto = true;        // capture: none when nothing uses it (SDR or tone mapping off, no Motion)
     float scene_memory_s = 20.0f;      // a cut back to a shot seen this recently keeps the scene's peak (0 off)
     float contrast_recovery = 0.0f;    // libplacebo contrast recovery (0 off; changes the graded contrast)
     float knee_offset = 1.0f;          // bt2390 knee (libplacebo tone constant)

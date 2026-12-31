@@ -135,6 +135,7 @@
     "enabled": true,
     "knee": 0.5,
     "knee_offset": 1.0,
+    "lookahead_auto": true,
     "lookahead_frames": 8,
     "max_peak_nits": 4000.0,
     "min_peak_nits": 100.0,
