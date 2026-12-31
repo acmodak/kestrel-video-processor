@@ -78,21 +78,38 @@ See /usr/share/doc/kestrel/install.md.")
 set(CPACK_DEBIAN_NCNN_PACKAGE_CONTROL_EXTRA
   "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-ncnn/postrm")
 
+# The full linking permission goes into every package's copyright file: minimal
+# Ubuntu installs keep only that file of /usr/share/doc.
+file(READ "${CMAKE_SOURCE_DIR}/packaging/debian/copyright" _cr_base)
+file(READ "${CMAKE_SOURCE_DIR}/LICENSE-EXCEPTION.md" _text)
+string(APPEND _cr_base "\n\nLICENSE-EXCEPTION.md in full:\n\n${_text}")
+file(WRITE "${CMAKE_BINARY_DIR}/kestrel-tensorrt-copyright" "${_cr_base}")
+
 # libplacebo is linked into kestreld: its licence goes into the copyright file.
-file(READ "${CMAKE_SOURCE_DIR}/packaging/debian/copyright" _cr)
+set(_cr "${_cr_base}")
 set(_lic "${_placebo_dir}/share/licenses/libplacebo-LICENSE.txt")
 if(EXISTS "${_lic}")
   file(READ "${_lic}" _text)
   string(APPEND _cr "\n\nkestreld contains libplacebo (https://github.com/haasn/libplacebo), changed by third_party/libplacebo in Kestrel's source, under these terms:\n\n${_text}")
 endif()
+# So is FFmpeg, when built with scripts/build-ffmpeg.sh (the packages are).
+if(FFMPEG_DIR)
+  set(_lic "${FFMPEG_DIR}/share/licenses/ffmpeg-LICENSE.txt")
+  if(NOT EXISTS "${_lic}")
+    message(FATAL_ERROR "${_lic} missing: build FFmpeg with scripts/build-ffmpeg.sh")
+  endif()
+  file(READ "${_lic}" _text)
+  string(APPEND _cr "\n\n${_text}")
+endif()
 file(WRITE "${CMAKE_BINARY_DIR}/kestrel-copyright" "${_cr}")
 install(FILES "${CMAKE_BINARY_DIR}/kestrel-copyright" DESTINATION share/doc/kestrel
         RENAME copyright COMPONENT kestrel)
-install(FILES packaging/debian/copyright DESTINATION share/doc/kestrel-tensorrt COMPONENT tensorrt)
+install(FILES "${CMAKE_BINARY_DIR}/kestrel-tensorrt-copyright" DESTINATION share/doc/kestrel-tensorrt
+        RENAME copyright COMPONENT tensorrt)
 if(KESTREL_WITH_NCNN)
   # ncnn and glslang are linked into the plugin: their licences go into its
   # copyright file (minimal Ubuntu installs keep only that file of /usr/share/doc).
-  file(READ "${CMAKE_SOURCE_DIR}/packaging/debian/copyright" _cr)
+  set(_cr "${_cr_base}")
   foreach(_part ncnn glslang)
     set(_lic "${NCNN_DIR}/share/licenses/${_part}-LICENSE.txt")
     if(NOT EXISTS "${_lic}")

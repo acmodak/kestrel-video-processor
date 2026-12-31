@@ -150,7 +150,18 @@ if(KESTREL_WITH_X11)
 endif()
 
 if(KESTREL_WITH_FFMPEG)
+  # The packages use their own LGPL build (scripts/build-ffmpeg.sh says why);
+  # everyone else uses the system's.
+  set(FFMPEG_DIR "" CACHE PATH "FFmpeg prefix made by scripts/build-ffmpeg.sh (default: the system's FFmpeg)")
+  set(_pkg_config_path "$ENV{PKG_CONFIG_PATH}")
+  if(FFMPEG_DIR)
+    if(NOT EXISTS "${FFMPEG_DIR}/lib/libavcodec.a")
+      message(FATAL_ERROR "no FFmpeg in ${FFMPEG_DIR}. Build it with: scripts/build-ffmpeg.sh ${FFMPEG_DIR}")
+    endif()
+    set(ENV{PKG_CONFIG_PATH} "${FFMPEG_DIR}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+  endif()
   pkg_check_modules(LIBAV REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswresample)
+  set(ENV{PKG_CONFIG_PATH} "${_pkg_config_path}")
   list(APPEND KESTREL_APP_SOURCES src/io/png_writer.cpp src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c src/io/spdif.cpp)
   list(APPEND KESTREL_APP_LIBS PkgConfig::LIBAV)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_FFMPEG=1)
@@ -227,6 +238,10 @@ set_target_properties(kestreld PROPERTIES ENABLE_EXPORTS ON)
 # But not a static libplacebo's: a library that loads the system's libplacebo
 # into this process must get its own functions, not ours.
 target_link_options(kestreld PRIVATE "-Wl,--exclude-libs,libplacebo.a")
+if(FFMPEG_DIR)
+  target_link_options(kestreld PRIVATE
+    "-Wl,--exclude-libs,libavformat.a:libavcodec.a:libavutil.a:libswresample.a")
+endif()
 if(KESTREL_WITH_DECKLINK)
   target_include_directories(kestreld PRIVATE ${DECKLINK_SDK_DIR})
 endif()

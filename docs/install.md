@@ -61,7 +61,7 @@ sudo apt install ./kestrel_*_amd64.deb
 ```
 
 Use `apt` with the `./` path, not `dpkg -i`: apt fetches the libraries Kestrel
-needs (FFmpeg, libass, shaderc and others) from Ubuntu. libplacebo is built in.
+needs (libass, shaderc and others) from Ubuntu. FFmpeg and libplacebo are built in.
 
 Installing creates the `kestrel` service user and these files:
 

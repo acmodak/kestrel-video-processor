@@ -34,6 +34,12 @@ first; `-DPLACEBO_DIR=PREFIX` names another place. It carries one patch,
 the hues of tone-mapped highlights, and the patch keeps the older ones, which
 Kestrel's defaults were judged with. `kestreld` does not compile without it.
 
+FFmpeg is the system's. The packages use their own LGPL build instead
+(`scripts/build-ffmpeg.sh PREFIX`, then `-DFFMPEG_DIR=PREFIX`), because Ubuntu's
+has GPL parts that may not be shared in one program with the DeckLink and NVIDIA
+libraries (`LICENSE-EXCEPTION.md`). Its security fixes do not come from Ubuntu:
+raise `FFMPEG_TAG` and `FFMPEG_COMMIT` in the script when FFmpeg makes a release.
+
 Options:
 
 | Option | Default | |

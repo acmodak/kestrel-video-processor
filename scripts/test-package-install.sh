@@ -35,6 +35,20 @@ for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rif
 done
 grep -q "Tencent" /usr/share/doc/kestrel-ncnn/copyright && pass "ncnn licence shipped" || fail "ncnn licence missing"
 grep -q "contains libplacebo" /usr/share/doc/kestrel/copyright && pass "libplacebo licence shipped" || fail "libplacebo licence missing"
+C=/usr/share/doc/kestrel/copyright
+grep -q "contains FFmpeg" $C && grep -q "NVIDIA Corporation" $C && pass "FFmpeg licence shipped" || fail "FFmpeg licence missing"
+grep -q "Meta Platforms" $C && grep -q "Niels Lohmann" $C && pass "React and JSON licences shipped" || fail "React or JSON licence missing"
+for p in kestrel kestrel-tensorrt kestrel-ncnn; do
+    grep -q "Additional permission under GNU GPL" /usr/share/doc/$p/copyright && pass "$p: linking permission shipped" \
+        || fail "$p: linking permission missing"
+done
+# Ubuntu's FFmpeg has GPL parts, which must not run in one process with the
+# DeckLink and NVIDIA libraries (scripts/build-ffmpeg.sh). ldd: also indirectly.
+if ldd /usr/bin/kestreld | grep -E "lib(av(codec|format|util|filter)|swresample|swscale|postproc|x264|x265)\.so"; then
+    fail "kestreld loads the system's FFmpeg"
+else
+    pass "FFmpeg is built in (LGPL)"
+fi
 getent passwd kestrel >/dev/null && pass "kestrel user" || fail "no kestrel user"
 [[ "$(stat -c %U /etc/kestrel/kestrel.json)" == kestrel ]] && pass "settings owned by kestrel" || fail "settings owner"
 grep -q "ExecStart=/usr/bin/kestreld" /usr/lib/systemd/system/kestreld.service && pass "unit points at /usr/bin" || fail "unit path"

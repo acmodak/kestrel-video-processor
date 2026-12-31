@@ -15,7 +15,8 @@
 # TensorRT repository) and the CUDA runtime headers (NVIDIA's Python wheel). The
 # TensorRT plugin is linked against stand-ins carrying NVIDIA's library names;
 # the real libraries are found on the user's machine. ncnn (for the Vulkan
-# plugin) and libplacebo (for kestreld) are built from source into build-pkg/deps.
+# plugin), libplacebo and an LGPL-only FFmpeg (for kestreld; Ubuntu's has GPL
+# parts, see scripts/build-ffmpeg.sh) are built from source into build-pkg/deps.
 # Nothing is committed.
 set -euo pipefail
 
@@ -65,11 +66,12 @@ fi
 
 "$ROOT/scripts/build-ncnn.sh" "$DEPS/ncnn"
 "$ROOT/scripts/build-placebo.sh" "$DEPS/placebo"
+"$ROOT/scripts/build-ffmpeg.sh" "$DEPS/ffmpeg"
 
 cmake -S "$ROOT" -B "$OUT" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DKESTREL_PACKAGE_VERSION="$VERSION" \
-    -DKESTREL_BUILD_TESTS=ON -DPLACEBO_DIR="$DEPS/placebo" \
+    -DKESTREL_BUILD_TESTS=ON -DPLACEBO_DIR="$DEPS/placebo" -DFFMPEG_DIR="$DEPS/ffmpeg" \
     -DKESTREL_WITH_DECKLINK=ON -DDECKLINK_SDK_DIR="$DEPS/obs/plugins/decklink/linux/decklink-sdk" \
     -DKESTREL_WITH_TENSORRT=ON -DKESTREL_TENSORRT_STUBS=ON \
     -DTENSORRT_DIR="$DEPS/trt-$TRT_TAG" -DCUDA_INCLUDE_DIR="$CUDA_INC" \
