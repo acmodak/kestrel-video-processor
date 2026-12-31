@@ -165,6 +165,13 @@ struct InterpSettings {
     // With adapt_seconds: whole stretches either fully smooth or plain film,
     // never in between (see SpeedLatch). Off: strength follows each pair's speed.
     bool adapt_whole = false;
+    // At rates that are not a whole multiple of the film's (24 -> 60), reduced
+    // strength moves in the film's own rhythm instead of a 3:2 beat (even_position).
+    bool even_motion = true;
+    // At such rates, film shown as film (strength 0, or motion that can't be
+    // followed): the refresh in which the picture changes shows a blend of both
+    // frames, so every film frame lasts equally long (film_share).
+    bool even_film = false;
     // Use the estimator's occlusion mask where it has one (RIFE): each made
     // pixel comes from the frame where it is visible, not a mix of both (which
     // shows as a double image around anything being covered or uncovered).

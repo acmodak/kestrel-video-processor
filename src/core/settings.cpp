@@ -34,7 +34,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ScalingSettings, upscale, upscal
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterpSettings, enabled, mode, flow_backend,
                                                 model_path, ncnn_model_path, flow_width, target_hz, strength,
                                                 confidence, scene_cut, still_px, flow_fail, cut_match, adapt_seconds,
-                                                adapt_whole, occlusion_mask)
+                                                adapt_whole, even_motion, even_film, occlusion_mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationSettings, enabled, lut3d_path, lut3d_path_hdr,
                                                 generator, generator_host, generator_port, lut_on_patterns)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VirtualInput, name, port, settings)
@@ -409,7 +409,7 @@ const std::vector<std::string> &per_input_paths()
         // Not the estimator and its model files: those go with the GPU.
         "interp.enabled", "interp.mode", "interp.target_hz", "interp.strength", "interp.confidence",
         "interp.scene_cut", "interp.still_px", "interp.flow_fail", "interp.cut_match", "interp.adapt_seconds",
-        "interp.adapt_whole", "interp.occlusion_mask",
+        "interp.adapt_whole", "interp.even_motion", "interp.even_film", "interp.occlusion_mask",
         "input.capture_signal", "input.game_mode",
     };
     return paths;
@@ -857,7 +857,7 @@ json settings_schema()
         out[c.path] = {{"type", "choice"}, {"options", opts}};
     }
     for (const char *b : {"tonemap.enabled", "tonemap.lookahead_auto", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep",
-                          "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.adapt_whole", "interp.occlusion_mask", "calibration.lut_on_patterns",
+                          "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.adapt_whole", "interp.even_motion", "interp.even_film", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};
     for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "interp.model_path", "interp.ncnn_model_path", "scaling.ai_shader_path", "calibration.lut3d_path",
