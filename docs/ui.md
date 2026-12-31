@@ -622,7 +622,7 @@ gamut and timing all depend on them.
 |---|---|---|---|
 | Signal sent | sdr_bt709, sdr_bt2020, hdr10 | sdr_bt2020 | **sdr_bt2020**: SDR gamma with the wide BT.2020 gamut, the usual choice for a projector calibrated to it. **sdr_bt709**: plain SDR for displays without wide gamut. **hdr10**: send HDR10 and let the display finish the tone mapping (Kestrel still fits the content to Display peak). |
 | Display peak | 20 to 10000 nits | 100 | The display's measured white. On a projector this is typically 50–200 nits depending on screen size and lamp. |
-| Display black | 0 to 5 nits | 0.005 | The display's measured black. Lets the curve keep shadow detail above the display's floor. |
+| Display black | 0 to 5 nits | 0.005 | The display's measured black (0 for an OLED). SDR output: the curve keeps shadow detail above it. HDR10 output sends black as true black whatever is set here; only the Look controls use it. |
 | Gamma (SDR) | bt1886, 2.2, 2.4 | bt1886 | The display's calibrated gamma for SDR outputs. |
 | Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
 | Width / Height | 640–7680 / 360–4320 | 3840 × 2160 | Output resolution. |

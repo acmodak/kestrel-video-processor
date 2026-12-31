@@ -128,6 +128,16 @@ static const pl_tone_map_function *curve_by_name(const std::string &n)
     return &pl_tone_map_spline;
 }
 
+// The darkest level sent to the display. HDR10 names absolute levels, so black
+// is sent as black and the display shows the darkest it can: sending the
+// measured level would lift it (0.005 nits is code 77, not 64). libplacebo
+// takes 0 as "not given" and assumes a 1000:1 display, which crushes shadows;
+// PL_COLOR_HDR_BLACK is its value for true black.
+static float output_black(const DisplaySettings &d)
+{
+    return d.output == "hdr10" ? PL_COLOR_HDR_BLACK : std::max(d.black_nits, PL_COLOR_HDR_BLACK);
+}
+
 static pl_color_space color_for(const DisplaySettings &d)
 {
     pl_color_space c{};
@@ -141,7 +151,7 @@ static pl_color_space color_for(const DisplaySettings &d)
                                         : PL_COLOR_TRC_BT_1886;
     }
     c.hdr.max_luma = d.peak_nits;
-    c.hdr.min_luma = d.black_nits;
+    c.hdr.min_luma = output_black(d);
     // The display's real gamut inside its container: colours are gamut-mapped into it.
     enum pl_color_primaries real = d.primaries == "bt709" ? PL_COLOR_PRIM_BT_709
                                    : d.primaries == "p3"  ? PL_COLOR_PRIM_DISPLAY_P3
@@ -266,7 +276,7 @@ std::vector<float> Pipeline::sample_curve(const Settings &s, float target, float
     p.output_scaling = PL_HDR_NITS;
     p.input_min = 0.0f;
     p.input_max = std::max(target, s.display.peak_nits);
-    p.output_min = s.display.black_nits;
+    p.output_min = output_black(s.display);
     p.output_max = s.display.peak_nits;
     std::vector<float> out;
     out.reserve(x.size());
