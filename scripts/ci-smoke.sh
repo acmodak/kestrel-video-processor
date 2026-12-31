@@ -571,6 +571,12 @@ wait("in-between frames made", lambda s: s["counters"]["synthesized"] > made + 5
 measured("measured delay, look-ahead", lambda ms: ms > 400)
 ask({"cmd": "set_settings", "patch": {"input": {"game_mode": "on"}}})
 wait("game mode on again", delay(1))
+# The frames held for the look-ahead are let go (they stayed, and with them the
+# delay), and the picture goes on (a live clock waiting for a new frame froze it).
+last = measured("measured delay, game mode again", lambda ms: ms < 350)
+assert last < 350
+n = ask({"cmd": "status"})["status"]["counters"]["ingested"]
+wait("frames still taken in", lambda s: s["counters"]["ingested"] > n + 24)
 print("delay 1 -> 10 -> 1 frames at an unchanged %.3f Hz, frames made" % hz)
 PYEOF
 then pass "delay follows game mode, and is measured"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi

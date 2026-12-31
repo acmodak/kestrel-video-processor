@@ -81,6 +81,13 @@ std::optional<ToneDecision> PeakTracker::flush()
     return emit();
 }
 
+std::optional<ToneDecision> PeakTracker::overdue()
+{
+    if (q_.size() <= size_t(std::max(p_.lookahead, 0)))
+        return std::nullopt;
+    return emit();
+}
+
 float PeakTracker::distance(const Fingerprint &a, const Fingerprint &b)
 {
     float d = 0;

@@ -962,7 +962,8 @@ void Engine::analyse(FrameRecord &r)
         tp.target_speed_stops = tracker_target_speed();
         tracker_.set_params(tp);
     }
-    if (auto d = tracker_.push(rec->stats)) {
+    // More than one when the look-ahead became shorter (game mode, the setting).
+    for (auto d = tracker_.push(rec->stats); d; d = tracker_.overdue()) {
         if (d->index == uint64_t(rec->index))
             rec->tone = *d;
         else if (FrameRecord *r2 = find(int64_t(d->index)))
@@ -1464,6 +1465,14 @@ bool Engine::present_one()
         }
         reread_ = false;
         clock_.reset(mode, start, now(), out_hz_, latency);
+        // A live clock runs on arrivals. Give it those of the frames kept: with
+        // enough of them decided the loop takes no new one until the clock
+        // moves, and the clock would wait for a new one, for good.
+        if (mode == ClockMode::Live) {
+            const double to_now = now() - steady_seconds();
+            for (auto &r : recs_)
+                clock_.observe_arrival(r->pts, r->times.ingested + to_now);
+        }
         if (paused_)
             clock_.pause(now());
         refresh_.reset();
