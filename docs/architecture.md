@@ -218,7 +218,9 @@ whose right half needs another upscaler keeps each film frame in both versions
   over its first frames). A cut that lands on a shot seen within the memory
   time joins the shots since then into one scene: the target never falls below
   the brightest of them (each shot's 90th percentile of frame peaks) until a
-  cut to a shot that is not recognised.
+  cut to a shot that is not recognised. Shots of less than 12 frames in between
+  are left out: a flash of lightning is cut out as a shot of its own, and would
+  otherwise hold the scene dark after it.
 
 Frames are measured on a 384-pixel-wide copy (`src/analysis/frame_stats.cpp`),
 1024 PQ bins. The bar detector uses whole-frame rows and columns; the

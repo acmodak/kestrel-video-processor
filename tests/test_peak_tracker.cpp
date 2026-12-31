@@ -393,3 +393,24 @@ TEST(shot_memory_ignores_black)
     for (const auto &d : out)
         CHECK(!d.shot_return);
 }
+
+TEST(shot_memory_a_flash_does_not_darken_the_shot_after_it)
+{
+    // Lightning: three frames 30x as bright. It is cut out as a shot of its
+    // own, and the scene coming back must look as it did before.
+    PeakTrackerParams p = memory_params(24 * 20);
+    p.target_strength = 50.0f;
+    PeakTracker t(p);
+    std::vector<FrameStats> v;
+    for (uint64_t i = 0; i < 160; i++) {
+        const bool flash = i >= 60 && i < 63;
+        v.push_back(synth(i, flash ? 180.0f : 6.0f, flash ? 1200.0f : 40.0f, 0.1f));
+    }
+    auto out = run(t, v);
+    CHECK(out[60].scene_target_nits > 1.5f * out[59].scene_target_nits); // the flash itself is seen
+    CHECK(out[63].shot_return);
+    for (size_t i = 63; i < out.size(); i++) {
+        CHECK_NEAR(out[i].scene_target_nits, out[59].scene_target_nits, 1.0);
+        CHECK_NEAR(out[i].target_peak_nits, out[59].target_peak_nits, 1.0);
+    }
+}

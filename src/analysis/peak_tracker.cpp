@@ -173,6 +173,11 @@ void PeakTracker::shot_cut(const Pending &f)
                 continue;
             float lvl = 0, tl = 0;
             for (size_t j = size_t(i); j < shots_.size(); j++) {
+                // A flash (lightning, a gunshot) is cut out as a shot of its own.
+                // It is not part of the scene's brightness: counting it would
+                // hold the whole shot after it dark.
+                if (j != size_t(i) && shots_[j].frames < std::max(p_.fingerprint_frames, 1))
+                    continue;
                 lvl = std::max(lvl, shots_[j].level);
                 tl = std::max(tl, shots_[j].target_level);
             }
