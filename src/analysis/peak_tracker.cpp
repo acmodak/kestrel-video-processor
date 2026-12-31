@@ -164,6 +164,7 @@ void PeakTracker::shot_cut(const Pending &f)
 
     floor_pq_ = floor_t_ = 0;
     returned_ = false;
+    constexpr float kSceneRangeStops = 1.0f; // shots this close in scene target share one brightness
     constexpr float kMinLit = 0.05f; // a near-black picture has no usable fingerprint
     if (fp.lit >= kMinLit) {
         // The most recent matching shot; the scene runs from it to now.
@@ -177,6 +178,10 @@ void PeakTracker::shot_cut(const Pending &f)
                 // It is not part of the scene's brightness: counting it would
                 // hold the whole shot after it dark.
                 if (j != size_t(i) && shots_[j].frames < std::max(p_.fingerprint_frames, 1))
+                    continue;
+                // Far brighter than this shot (daylight outside against the
+                // room): not two sides of one scene, each keeps its own curve.
+                if (shots_[j].target_level > s.target_level + kSceneRangeStops)
                     continue;
                 lvl = std::max(lvl, shots_[j].level);
                 tl = std::max(tl, shots_[j].target_level);

@@ -220,7 +220,10 @@ whose right half needs another upscaler keeps each film frame in both versions
   the brightest of them (each shot's 90th percentile of frame peaks) until a
   cut to a shot that is not recognised. Shots of less than 12 frames in between
   are left out: a flash of lightning is cut out as a shot of its own, and would
-  otherwise hold the scene dark after it.
+  otherwise hold the scene dark after it. So are shots whose scene brightness
+  target is more than 1 stop above the returning shot's: a dark room intercut
+  with daylight outside is not two sides of one scene, and would come back at a
+  fraction of its brightness. (Only the Kestrel curve has such a target.)
 
 Frames are measured on a 384-pixel-wide copy (`src/analysis/frame_stats.cpp`),
 1024 PQ bins. The bar detector uses whole-frame rows and columns; the
