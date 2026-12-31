@@ -74,7 +74,9 @@ public:
     void reset() { init_ = false; }
     // Time for the next refresh. `reference`: the source time the clock says
     // is due now; `period`: one refresh (s).
-    double next(double reference, double period);
+    // catch_up: after a late refresh go straight to the reference. For game
+    // mode, where the slow way back would be seen as a second of extra delay.
+    double next(double reference, double period, bool catch_up = false);
     // Refreshes the display probably showed twice: the reference got a whole
     // refresh ahead of the frames, i.e. the display queue had run dry.
     int64_t late() const { return late_; }

@@ -440,6 +440,14 @@ private:
     void do_action(const std::string &a);
     LensFollower lens_;
     std::string mode_sent_key_;    // projector and picture mode last sent
+    bool quick_pick() const;
+    static constexpr int kQuickLate = 8;                 // late refreshes ...
+    static constexpr double kQuickLateSeconds = 10.0;    // ... within this time: too slow for one queued frame
+    static constexpr double kQuickSettle = 5.0;          // not counted after a start (shaders are built then)
+    double quick_from_ = 0;                              // the start
+    std::deque<double> quick_late_;                      // when they happened
+    int64_t quick_late_seen_ = 0;
+    bool quick_slow_ = false;
     bool game_active_ = false;     // low-latency mode in effect
     std::atomic<bool> lookahead_skipped_{false}; // tonemap.lookahead_auto: nothing uses it now
     RefreshClock refresh_;         // display outputs: one source time per refresh

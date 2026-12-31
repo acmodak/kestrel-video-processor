@@ -77,7 +77,7 @@ up to the total, averaged over 10 seconds:
 | **Loading it onto the graphics card** | Upload and conversion. |
 | **Looking ahead at the next frames** | Frames held so tone mapping and Motion see what comes next. Motion does its work in this time. Game mode makes it short. |
 | **Drawing the picture** | In-between frames, tone mapping, scaling, geometry. |
-| **Waiting for the screen** | Finished pictures waiting for their refresh (`output.queue_frames`). *Estimated*: the queue's length less one, in refreshes. |
+| **Waiting for the screen** | Finished pictures waiting for their refresh (`output.queue_frames`). *Estimated*: the queue's length in refreshes, from when the screen gave a free buffer. |
 
 The two waits you can change: **Frames to look ahead** (Tone mapping page) and
 **Finished frames waiting for the screen** (Display page).

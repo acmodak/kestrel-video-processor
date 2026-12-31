@@ -172,12 +172,12 @@ namespace {
 // without a card.
 class TestCapture final : public VideoSource {
 public:
-    TestCapture(double gap_start, double gap_end)
-        : pat_(480, 270, 24000.0 / 1001.0, 0), gap0_(gap_start), gap1_(gap_end) {}
+    TestCapture(double gap_start, double gap_end, double fps)
+        : pat_(480, 270, fps, 0), fps_(fps), gap0_(gap_start), gap1_(gap_end) {}
     bool open() override
     {
         t0_ = std::chrono::steady_clock::now();
-        meter_.format(24000.0 / 1001.0, 0);
+        meter_.format(fps_, 0);
         return true;
     }
     SourceInfo info() const override
@@ -200,10 +200,9 @@ public:
     {
         *eof = false;
         namespace ch = std::chrono;
-        const double fps = 24000.0 / 1001.0;
         const auto limit = ch::steady_clock::now() + ch::milliseconds(timeout_ms);
         for (;;) {
-            const double due = n_ / fps;
+            const double due = n_ / fps_;
             const auto due_at = t0_ + ch::duration_cast<ch::steady_clock::duration>(ch::duration<double>(due));
             if (due_at > limit) {
                 std::this_thread::sleep_until(limit);
@@ -224,7 +223,7 @@ public:
 
 private:
     TestPattern pat_;
-    double gap0_, gap1_;
+    double fps_, gap0_, gap1_;
     CaptureMeter meter_;
     std::chrono::steady_clock::time_point t0_;
     int64_t n_ = 0;
@@ -232,9 +231,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end)
+std::unique_ptr<VideoSource> make_testcapture_source(double gap_start, double gap_end, double fps)
 {
-    return std::make_unique<TestCapture>(gap_start, gap_end);
+    return std::make_unique<TestCapture>(gap_start, gap_end, fps);
 }
 
 } // namespace kestrel
