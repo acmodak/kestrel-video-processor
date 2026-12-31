@@ -167,6 +167,31 @@ if run refs -i "file:$CLIP" -o "y4m:$WORK/out.y4m" -s "{$BASE,\"interp\":{\"enab
 fi
 
 # ---------------------------------------------------------------------------
+say "Black stays black, and the steps just above it show"
+# Left: film black (code 64). Right: code 84 (0.016 nits). The display's black
+# at its default, and at 0 (an OLED), which must not be taken for "not given".
+ffmpeg -loglevel error -y -f lavfi -i "color=black:s=640x360:r=24:d=0.5,format=yuv420p10le,geq=lum='if(lt(X,320),64,84)':cb=512:cr=512" \
+    -c:v ffv1 -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv "$WORK/black.mkv"
+for c in "sdr_bt709 0.005" "sdr_bt709 0" "hdr10 0.005" "hdr10 0"; do
+    read -r out nits <<<"$c"
+    if run "black_${out}_$nits" -i "file:$WORK/black.mkv" -o "y4m:$WORK/black.y4m" -n 3 \
+        -s "{\"display\":{\"width\":640,\"height\":360,\"output\":\"$out\",\"gamma\":\"2.2\",\"black_nits\":$nits,\"refresh_hz\":24},\"interp\":{\"enabled\":false},\"input\":{\"loop\":false}}"; then
+        if msg=$(python3 - "$WORK/black.y4m" "$out" <<'PY'
+import sys
+import numpy as np
+d = open(sys.argv[1], "rb").read()
+start = d.index(b"\n") + 1 + 6  # header line, then "FRAME\n"
+y = np.frombuffer(d, "<u2", 640 * 360, start).reshape(360, 640)
+black, step = y[:, 20:280], y[:, 360:620].mean()
+low = 82 if sys.argv[2] == "hdr10" else 72
+print(f"black {black.min()}..{black.max()}, step {step:.1f}")
+sys.exit(0 if black.min() == black.max() == 64 and low <= step <= 86 else 1)
+PY
+        ); then pass "$out, display black $nits: $msg"; else fail "$out, display black $nits: $msg (want black 64)"; fi
+    fi
+done
+
+# ---------------------------------------------------------------------------
 say "Geometry: keystone, fine grid, curved screen, lens, convergence, pattern"
 # The alignment pattern is procedural, so this frame checks the whole warp path
 # (map, inverse, edge anti-aliasing, per-channel convergence) bit for bit.
