@@ -622,6 +622,39 @@ PYEOF
 then pass "delay follows game mode, and is measured"; else fail "delay follows game mode"; tail -5 "$WORK/gmode.log"; fi
 kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
 
+say "A live input opened while paused plays"
+# The pause of a film stayed on, and the live input showed only its first picture.
+"$K" -c /dev/null --socket "$GSOCK" -i testpattern -o null-paced -s "{$SMALL}" >"$WORK/livepause.log" 2>&1 &
+GPID=$!
+for _ in $(seq 50); do [[ -S "$GSOCK" ]] && break; sleep 0.1; done
+if timeout 60 python3 - "$GSOCK" <<'PYEOF'
+import json, socket, sys, time
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1])
+    f = s.makefile("rw"); f.write(json.dumps(req) + "\n"); f.flush()
+    return json.loads(f.readline())
+status = lambda: ask({"cmd": "status"})["status"]
+def taken(s=1.0):  # frames taken in meanwhile
+    n = status()["counters"]["ingested"]; time.sleep(s)
+    return status()["counters"]["ingested"] - n
+def wait(what, ok):
+    for _ in range(100):
+        if ok(): return
+        time.sleep(0.1)
+    raise AssertionError((what, status()))
+wait("pattern plays", lambda: status()["counters"]["presented"] > 5)
+ask({"cmd": "pause", "on": True})
+wait("paused", lambda: status()["frozen"])
+ask({"cmd": "set_settings", "patch": {"input": {"source": "testcapture"}}})
+wait("live input plays", lambda: not status()["frozen"] and taken(0.5) > 5)
+ask({"cmd": "pause", "on": True})   # pausing it on purpose still works
+wait("live input paused", lambda: status()["frozen"] and taken(0.5) == 0)
+ask({"cmd": "pause", "on": False})
+wait("live input plays again", lambda: taken(0.5) > 5)
+PYEOF
+then pass "a paused film does not hold the live input after it"; else fail "live input opened while paused"; tail -5 "$WORK/livepause.log"; fi
+kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null || true
+
 # ---------------------------------------------------------------------------
 say "Control socket"
 SOCK="$WORK/k.sock"

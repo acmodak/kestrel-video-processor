@@ -2159,6 +2159,15 @@ void Engine::restart_source()
             show_black();
         return;
     }
+    // A film left paused must not hold the live input opened after it: only its
+    // first picture would show, as if the input had stopped. (Calibration holds
+    // the input on purpose and gives it back itself.)
+    if (source_ && is_capture_source(settings_.input.source) && !gen_active_ && (pause_req_ || paused_ || frozen_)) {
+        KLOGI("engine", "live input opened: playing (it was paused)");
+        pause_req_ = false;
+        paused_ = false;
+        frozen_ = false;
+    }
     applied_subs_ = settings_.subtitles;
     applied_audio_ = settings_.audio;
     refresh_tracks_json();
