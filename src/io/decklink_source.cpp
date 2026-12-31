@@ -10,10 +10,11 @@
 //   switches between YUV 4:2:2 10-bit and RGB 4:4:4 12-bit.
 // - HDR10 metadata (EOTF, mastering luminance) comes from the frame metadata.
 // - Hardware reference timestamps feed the engine's clock lock.
-// - Frames are unpacked on the CPU into planar 16-bit and uploaded; a GPU
-//   unpack (compute shader on the raw v210/R12L buffer) is a later optimisation.
+// - Frames go to the GPU as the card packs them and are taken apart there
+//   (gpu/capture_upload.hpp); on the CPU only when the GPU can't.
 #include "core/log.hpp"
 #include "core/realtime.hpp"
+#include "gpu/capture_upload.hpp"
 #include "io/source.hpp"
 
 #include <DeckLinkAPI.h>
@@ -41,60 +42,43 @@ struct CapturedFrame {
     BMDColorspace space = bmdColorspaceRec709; // matrix and primaries
     float max_luma = 1000, min_luma = 0.005f;
     double pts = 0;            // seconds (hardware reference clock)
-    std::vector<uint16_t> planes[3];
+    RawFrame raw;                       // as the card packed it
+    std::vector<uint16_t> planes[3];    // or unpacked on the CPU
 };
 
-// v210: 6 pixels in 4 little-endian 32-bit words (Cb Y Cr / Y Cb Y / Cr Y Cb / Y Cr Y).
-void unpack_v210(const uint8_t *src, int w, int h, long stride, CapturedFrame &f)
-{
-    f.planes[0].resize(size_t(w) * h);
-    f.planes[1].resize(size_t(w / 2) * h);
-    f.planes[2].resize(size_t(w / 2) * h);
-    for (int y = 0; y < h; y++) {
-        const uint32_t *p = reinterpret_cast<const uint32_t *>(src + y * stride);
-        uint16_t *Y = &f.planes[0][size_t(y) * w], *U = &f.planes[1][size_t(y) * (w / 2)],
-                 *V = &f.planes[2][size_t(y) * (w / 2)];
-        for (int x = 0; x + 5 < w; x += 6, p += 4) {
-            auto s = [](uint32_t v, int i) { return uint16_t(((v >> (10 * i)) & 0x3FF) << 6); };
-            U[x / 2] = s(p[0], 0); Y[x] = s(p[0], 1); V[x / 2] = s(p[0], 2);
-            Y[x + 1] = s(p[1], 0); U[x / 2 + 1] = s(p[1], 1); Y[x + 2] = s(p[1], 2);
-            V[x / 2 + 1] = s(p[2], 0); Y[x + 3] = s(p[2], 1); U[x / 2 + 2] = s(p[2], 2);
-            Y[x + 4] = s(p[3], 0); V[x / 2 + 2] = s(p[3], 1); Y[x + 5] = s(p[3], 2);
-        }
-    }
-}
+// What frames and their source share; frames may be dropped after the source
+// has let go of the GPU.
+struct Uploads {
+    CaptureUpload gpu;
+    // The GPU can't (or KESTREL_CPU_UNPACK is set, to compare): unpack on arrival.
+    std::atomic<bool> on_cpu{std::getenv("KESTREL_CPU_UNPACK") != nullptr};
+};
 
-// R12L: 8 pixels in 36 bytes, little-endian 12-bit components.
-void unpack_r12l(const uint8_t *src, int w, int h, long stride, CapturedFrame &f)
+void unpack_on_cpu(const uint8_t *src, size_t stride, CapturedFrame &f)
 {
-    for (auto &p : f.planes)
-        p.resize(size_t(w) * h);
-    for (int y = 0; y < h; y++) {
-        const uint32_t *p = reinterpret_cast<const uint32_t *>(src + y * stride);
-        for (int x = 0; x + 7 < w; x += 8, p += 9) {
-            // 96-bit groups: read 24 components of 12 bits from 9 words.
-            uint64_t bits = 0;
-            int have = 0, wi = 0;
-            for (int c = 0; c < 24; c++) {
-                if (have < 12) {
-                    bits |= uint64_t(p[wi++]) << have;
-                    have += 32;
-                }
-                uint16_t v = uint16_t((bits & 0xFFF) << 4);
-                bits >>= 12;
-                have -= 12;
-                f.planes[c % 3][size_t(y) * w + x + c / 3] = v;
-            }
-        }
-    }
+    if (f.rgb)
+        unpack_r12l(src, f.w, f.h, stride, f.planes);
+    else
+        unpack_v210(src, f.w, f.h, stride, f.planes);
 }
 
 class DeckLinkFrame final : public SourceFrame {
 public:
-    explicit DeckLinkFrame(std::unique_ptr<CapturedFrame> f) : f_(std::move(f)) {}
+    DeckLinkFrame(std::unique_ptr<CapturedFrame> f, std::shared_ptr<Uploads> up) : f_(std::move(f)), up_(std::move(up)) {}
+    ~DeckLinkFrame() override { up_->gpu.give(f_->raw); }
     bool map(pl_gpu gpu, pl_frame *out) override
     {
         *out = {};
+        if (f_->planes[0].empty()) {
+            if (up_->gpu.run(gpu, f_->raw, out)) {
+                describe(out);
+                return true;
+            }
+            *out = {};
+            if (!up_->on_cpu.exchange(true))
+                KLOGW("decklink", "this GPU cannot unpack captured frames: unpacking on the CPU");
+            unpack_on_cpu(f_->raw.data(), f_->raw.stride, *f_);
+        }
         const int cw = f_->rgb ? f_->w : f_->w / 2;
         for (int i = 0; i < 3; i++) {
             pl_plane_data pd{};
@@ -109,6 +93,12 @@ public:
                 return false;
         }
         out->num_planes = 3;
+        describe(out);
+        return true;
+    }
+    // Colour, crop and siting: the same however the planes were made.
+    void describe(pl_frame *out) const
+    {
         const bool wide = f_->space == bmdColorspaceRec2020;
         if (f_->rgb) {
             out->repr = pl_color_repr_rgb;
@@ -126,7 +116,6 @@ public:
             out->color.hdr.min_luma = f_->min_luma;
         }
         out->crop = {0, 0, float(f_->w), float(f_->h)};
-        return true;
     }
     void unmap(pl_gpu gpu, pl_frame *) override
     {
@@ -136,6 +125,7 @@ public:
 
 private:
     std::unique_ptr<CapturedFrame> f_;
+    std::shared_ptr<Uploads> up_;
     pl_tex tex_[3] = {};
 };
 
@@ -254,11 +244,21 @@ public:
         q_.pop_front();
         const double pts = f->pts;
         const bool hdr = f->hdr;
-        auto out = std::make_unique<DeckLinkFrame>(std::move(f));
+        auto out = std::make_unique<DeckLinkFrame>(std::move(f), up_);
         out->index = next_index_++;
         out->pts = pts;
         out->hdr = hdr;
         return out;
+    }
+
+    void release_gpu(pl_gpu gpu) override
+    {
+        up_->gpu.close(gpu, [&] {
+            std::lock_guard<std::mutex> lk(m_);
+            for (auto &f : q_)
+                up_->gpu.give(f->raw);
+            q_.clear();
+        });
     }
 
     // ---- IDeckLinkInputCallback -----------------------------------------------------
@@ -361,10 +361,17 @@ public:
         frame->GetBytes(&bytes);
 #endif
         const long stride = frame->GetRowBytes();
-        if (f->rgb)
-            unpack_r12l(static_cast<const uint8_t *>(bytes), f->w, f->h, stride, *f);
-        else
-            unpack_v210(static_cast<const uint8_t *>(bytes), f->w, f->h, stride, *f);
+        const auto *src = static_cast<const uint8_t *>(bytes);
+        if (up_->on_cpu) {
+            unpack_on_cpu(src, size_t(stride), *f);
+        } else {
+            f->raw.layout = f->rgb ? RawLayout::R12L : RawLayout::V210;
+            f->raw.w = f->w;
+            f->raw.h = f->h;
+            f->raw.stride = size_t(stride);
+            up_->gpu.take(f->raw);
+            std::memcpy(f->raw.data(), src, f->raw.bytes());
+        }
 #if BLACKMAGIC_DECKLINK_API_VERSION >= 0x0e030000
         buf->EndAccess(bmdBufferAccessRead);
         buf->Release();
@@ -377,6 +384,7 @@ public:
         problem_.clear();
         meter_.frame(arrived, stamped ? f->pts : -1);
         if (q_.size() >= 8) {
+            up_->gpu.give(q_.front()->raw);
             q_.pop_front(); // the engine fell behind: keep the newest frames
             meter_.skip(arrived);
         }
@@ -479,6 +487,7 @@ private:
     mutable std::mutex m_;
     std::condition_variable cv_;
     std::deque<std::unique_ptr<CapturedFrame>> q_;
+    std::shared_ptr<Uploads> up_ = std::make_shared<Uploads>();
     SourceInfo info_;
     int64_t next_index_ = 0;
 

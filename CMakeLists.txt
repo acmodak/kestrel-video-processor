@@ -127,6 +127,7 @@ if(TRUE)
     src/gpu/gpu_context.cpp
     src/gpu/analyzer.cpp
     src/gpu/synth.cpp
+    src/gpu/capture_upload.cpp
     src/gpu/warp_pass.cpp
     src/gpu/pipeline.cpp
     src/gpu/ai_upscaler.cpp
@@ -363,6 +364,12 @@ if(KESTREL_BUILD_TESTS)
   target_include_directories(kestrel_tests PRIVATE ${PLACEBO_INCLUDE_DIRS}) # io/source.hpp
   set_target_properties(kestrel_tests PROPERTIES ENABLE_EXPORTS ON)
   add_test(NAME kestrel_tests COMMAND kestrel_tests)
+
+  # Needs a Vulkan device; Mesa's software one will do.
+  add_executable(kestrel_gpu_tests tests/test_main.cpp tests/test_capture_upload.cpp
+    src/gpu/capture_upload.cpp src/gpu/gpu_context.cpp src/gpu/shader_cache.cpp)
+  target_link_libraries(kestrel_gpu_tests PRIVATE kestrel_core PkgConfig::PLACEBO)
+  add_test(NAME kestrel_gpu_tests COMMAND kestrel_gpu_tests)
 
   # File playback through the hardware decoder (skips its CUDA cases without a GPU).
   if(KESTREL_WITH_FFMPEG)
