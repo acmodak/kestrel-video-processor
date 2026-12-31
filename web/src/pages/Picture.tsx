@@ -26,7 +26,7 @@ export function Tone() {
           <Controls paths={["tonemap.percentile", "tonemap.min_peak_nits", "tonemap.max_peak_nits", "tonemap.bright_area_limit"]} />
         </Group>
         <Group title="Timing">
-          <Controls paths={["tonemap.lookahead_frames", "tonemap.lookahead_auto", "tonemap.smoothing_frames", "tonemap.target_speed"]} />
+          <Controls paths={["tonemap.lookahead_frames", "tonemap.lookahead_auto", "tonemap.smoothing_frames", "tonemap.target_speed", "tonemap.target_hold"]} />
         </Group>
         <Group title="Finding cuts">
           <Controls paths={["tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames", "tonemap.scene_memory_s"]} />

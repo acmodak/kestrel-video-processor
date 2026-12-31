@@ -49,6 +49,11 @@ struct PeakTrackerParams {
     // Within a scene the target moves at most this many stops per frame (0 = no
     // limit); at a cut it jumps. Slow, so brightness never visibly pumps.
     float target_speed_stops = 0.02f;
+    // Steady background: within a shot the target stays put while the wanted one
+    // is less than this many stops away, and moves only by what is beyond it, so
+    // something dark or bright crossing the picture does not shift the rest.
+    // Real cuts still jump. 0 = off.
+    float target_hold_stops = 0.0f;
 };
 
 struct ToneDecision {
@@ -94,6 +99,7 @@ private:
         float avg_pq;
         float change;   // 0..1 scene-change strength vs. the previous frame
         bool cut;
+        bool background_stays; // most of the picture is as it was a frame ago
         Fingerprint fp;
         float target_log2;  // the scene target this frame asks for (log2 nits)
         float average_nits;
@@ -119,6 +125,7 @@ private:
     // Push-side follower, used only to detect scene changes.
     bool det_init_ = false;
     float det_avg_ = 0;
+    Fingerprint det_fp_;
     // Emit-side state (what was actually shown).
     bool init_ = false, t_init_ = false;
     float s_peak_ = 0, s_avg_ = 0;

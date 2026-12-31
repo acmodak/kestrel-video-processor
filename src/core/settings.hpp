@@ -41,6 +41,7 @@ struct ToneMapSettings {
     float scene_target = 50.0f;        // scene brightness target strength: bright scenes rendered darker (0 off)
     float bright_area_limit = 1.5f;    // a flat bright area (sky) counts at most this x the average (0 off)
     float target_speed = 0.5f;         // stops per second the target may move within a scene
+    float target_hold = 0.0f;          // stops: smaller changes of the target within a shot are ignored (0 off)
     float brightness = 0.0f;           // exposure offset in stops applied to the target peak
 };
 

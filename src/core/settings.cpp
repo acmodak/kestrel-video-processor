@@ -21,7 +21,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve,
                                                 min_peak_nits, max_peak_nits, smoothing_frames,
                                                 scene_low, scene_high, scene_window_frames, lookahead_frames, lookahead_auto, scene_memory_s,
                                                 contrast_recovery, knee_offset, brightness, knee, steepness,
-                                                scene_target, bright_area_limit, target_speed)
+                                                scene_target, bright_area_limit, target_speed, target_hold)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LookSettings, shadows, contrast, saturation, highlight_desat,
                                                 gamut_compress)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
@@ -271,6 +271,7 @@ const std::vector<Range<float>> &float_ranges()
         {"tonemap.scene_target", 0, 100, [](Settings &s) { return &s.tonemap.scene_target; }},
         {"tonemap.bright_area_limit", 0, 5, [](Settings &s) { return &s.tonemap.bright_area_limit; }},
         {"tonemap.target_speed", 0.05f, 4, [](Settings &s) { return &s.tonemap.target_speed; }},
+        {"tonemap.target_hold", 0, 1, [](Settings &s) { return &s.tonemap.target_hold; }},
         {"tonemap.brightness", -2, 2, [](Settings &s) { return &s.tonemap.brightness; }},
         {"compare.split", 0.05f, 0.95f, [](Settings &s) { return &s.compare.split; }},
         {"tonemap.scene_memory_s", 0, 120, [](Settings &s) { return &s.tonemap.scene_memory_s; }},
@@ -397,7 +398,7 @@ const std::vector<std::string> &per_input_paths()
         "tonemap.smoothing_frames", "tonemap.scene_low", "tonemap.scene_high", "tonemap.scene_window_frames",
         "tonemap.lookahead_frames", "tonemap.lookahead_auto", "tonemap.scene_memory_s", "tonemap.contrast_recovery", "tonemap.knee_offset",
         "tonemap.brightness", "tonemap.knee", "tonemap.steepness", "tonemap.scene_target",
-        "tonemap.bright_area_limit", "tonemap.target_speed",
+        "tonemap.bright_area_limit", "tonemap.target_speed", "tonemap.target_hold",
         "look.shadows", "look.contrast", "look.saturation", "look.highlight_desat", "look.gamut_compress",
         // Not the screen's shape, lens, position or masks: those are the room's.
         "aspect.auto_detect", "aspect.mode", "aspect.nls_strength", "aspect.nls_center", "aspect.nls_squeeze",

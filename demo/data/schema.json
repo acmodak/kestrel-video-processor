@@ -463,6 +463,7 @@
    "tonemap.scene_high",
    "tonemap.scene_window_frames",
    "tonemap.lookahead_frames",
+   "tonemap.lookahead_auto",
    "tonemap.scene_memory_s",
    "tonemap.contrast_recovery",
    "tonemap.knee_offset",
@@ -472,6 +473,7 @@
    "tonemap.scene_target",
    "tonemap.bright_area_limit",
    "tonemap.target_speed",
+   "tonemap.target_hold",
    "look.shadows",
    "look.contrast",
    "look.saturation",
@@ -839,6 +841,9 @@
   "min": 0.5,
   "type": "float"
  },
+ "tonemap.lookahead_auto": {
+  "type": "bool"
+ },
  "tonemap.lookahead_frames": {
   "max": 16,
   "min": 0,
@@ -890,6 +895,11 @@
   "type": "float"
  },
  "tonemap.steepness": {
+  "max": 1.0,
+  "min": 0.0,
+  "type": "float"
+ },
+ "tonemap.target_hold": {
   "max": 1.0,
   "min": 0.0,
   "type": "float"

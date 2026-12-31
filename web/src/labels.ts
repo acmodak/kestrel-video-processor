@@ -30,6 +30,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "tonemap.scene_low": ["Scene change from", "Average-light jump (% PQ) where blending starts"],
   "tonemap.scene_high": ["Hard cut at", "Average-light jump (% PQ) treated as a new scene"],
   "tonemap.scene_window_frames": ["Cut compared with", "Recent frames whose average a new scene must differ from"],
+  "tonemap.target_hold": ["Steady background", "Stops; smaller brightness changes within a shot are ignored, so a dark object crossing the picture does not brighten the rest (0 off, try 0.5)"],
   "tonemap.scene_memory_s": ["Scene memory", "Seconds; a cut back to a recent shot keeps the scene's curve (0 off)"],
   "aspect.screen_aspect": ["Screen shape", "1.78 for 16:9, 2.35 / 2.40 for scope"],
   "aspect.anamorphic_factor": ["Anamorphic lens", "1.0 without one; otherwise its stretch: 1.25, 1.33 or 1.5"],
