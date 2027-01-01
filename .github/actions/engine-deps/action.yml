@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What every CI job that compiles the engine needs: Ubuntu packages, libplacebo
+# (built from source, cached) and the compiler cache of the last run on main.
+name: Engine build dependencies
+description: Ubuntu packages, libplacebo and a compiler cache
+inputs:
+  packages:
+    description: Ubuntu packages to install
+    required: true
+  ccache:
+    description: Name of this job's compiler cache (the processor is added)
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: scripts/ci-apt.sh ccache $PACKAGES
+
+    # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
+    - name: Cache libplacebo
+      uses: actions/cache@v6
+      with:
+        path: deps/placebo
+        key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
+
+    - name: Build libplacebo
+      shell: bash
+      run: scripts/build-placebo.sh deps/placebo
+
+    # Only read here. The jobs save it themselves, on main only: pull requests
+    # can read main's, and a copy for each would push the others out.
+    - name: Restore the compiler cache
+      uses: actions/cache/restore@v6
+      with:
+        path: .ccache
+        key: ccache-${{ inputs.ccache }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ccache-${{ inputs.ccache }}-${{ runner.arch }}-
+
+    - name: Use the compiler cache
+      shell: bash
+      run: |
+        {
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache"
+          echo "CCACHE_MAXSIZE=200M"
+          echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        } >> "$GITHUB_ENV"
+        CCACHE_DIR="$GITHUB_WORKSPACE/.ccache" ccache -z

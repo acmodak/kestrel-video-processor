@@ -5,6 +5,8 @@
 #
 #   scripts/ci-smoke.sh [BUILD_DIR]          # default: build
 #   scripts/ci-smoke.sh build --update-refs  # rewrite tests/data/ref_*.png after an intended change
+#   scripts/ci-smoke.sh build --part 1       # only the first half: films and pictures
+#   scripts/ci-smoke.sh build --part 2       # only the second: live inputs, control, AI upscaling, Kodi, audio
 #
 # Needs: ffmpeg (with libx265 not required: the clip is in tests/data), python3.
 # Optional: xvfb-run for the window test, sway + swaybg (+ foot) for the Kodi
@@ -14,8 +16,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${1:-build}"
 [[ "$BUILD" = /* ]] || BUILD="$ROOT/$BUILD"
-UPDATE=0
-[[ "${2:-}" == "--update-refs" ]] && UPDATE=1
+UPDATE=0 PART=all
+case "${2:-}" in
+    "") ;;
+    --update-refs) UPDATE=1 PART=1 ;;   # all the reference frames are in the first half
+    --part) PART="${3:-}"; [[ "$PART" == [12] ]] || { echo "--part is 1 or 2" >&2; exit 2; } ;;
+    *) echo "unknown option: $2" >&2; exit 2 ;;
+esac
 
 K="$BUILD/kestreld"
 DATA="$ROOT/tests/data"
@@ -31,6 +38,8 @@ fail() { printf '\033[1;31mFAIL\033[0m %s\n' "$*"; FAILS=$((FAILS + 1)); }
 # Small, fast, reproducible output. Contrast recovery is off: on lavapipe,
 # libplacebo's contrast recovery is not deterministic (docs/debugging.md).
 BASE='"display":{"width":640,"height":360,"output":"sdr_bt709","refresh_hz":119.88},"tonemap":{"contrast_recovery":0},"input":{"loop":false}'
+LOOP="${BASE/\"loop\":false/\"loop\":true}"
+PB='"display":{"width":640,"height":360,"output":"sdr_bt709"}'
 
 # run NAME ARGS... : runs kestreld, keeps its log, prints the "done:" counters.
 run() {
@@ -49,6 +58,17 @@ counter() { grep -o 'done: .*' "$WORK/$1.log" | grep -o "[0-9]* $2" | grep -o '^
 say "Vulkan device"
 command -v vulkaninfo >/dev/null && vulkaninfo --summary 2>/dev/null | grep -E 'deviceName|driverName' | head -4 || true
 
+# The clip's first 30 frames with every third frame much brighter (used in both halves).
+make_flash() {
+    ffmpeg -loglevel error -y -i "$CLIP" -frames:v 30 \
+        -vf "eq=eval=frame:brightness='if(eq(mod(n\\,3)\\,1)\\,0.25\\,0)'" \
+        -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
+        "$WORK/flash.mkv"
+}
+
+# The two halves take about as long as each other. Neither may use files,
+# results or variables of the other: they run on different machines in CI.
+part_1() {
 # ---------------------------------------------------------------------------
 say "Test pattern (1080p HDR10, built in), 48 frames"
 if run pattern -i testpattern -o null -n 48 -s "{$BASE}"; then
@@ -138,10 +158,7 @@ say "Flashes are not cuts (interp.cut_match)"
 # is a brightness cut to the tone tracker, but the picture is the same. Flow
 # failure is off so only the cut decision differs (the CPU estimator itself
 # fails on such a jump in light; RIFE does not).
-ffmpeg -loglevel error -y -i "$CLIP" -frames:v 30 \
-    -vf "eq=eval=frame:brightness='if(eq(mod(n\\,3)\\,1)\\,0.25\\,0)'" \
-    -c:v ffv1 -pix_fmt yuv420p10le -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
-    "$WORK/flash.mkv"
+make_flash
 if run flash_cut -i "file:$WORK/flash.mkv" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":100,\"cut_match\":1}}" &&
    run flash -i "file:$WORK/flash.mkv" -o null -s "{$BASE,\"interp\":{\"enabled\":true,\"flow_fail\":100}}"; then
     before=$(counter flash_cut synthesised); after=$(counter flash synthesised); ign=$(counter flash "cuts ignored")
@@ -262,7 +279,6 @@ class Frame:
         Y, u, v = (self.code(0, x, y) - 64) / 876, (self.code(1, x, y) - 512) / 896, (self.code(2, x, y) - 512) / 896
         return (Y + 1.5748 * v, Y - 0.1873 * u - 0.4681 * v, Y + 1.8556 * u)
 PYEOF
-PB='"display":{"width":640,"height":360,"output":"sdr_bt709"}'
 if run pat_steps -i patterns:grey_steps -o "y4m:$WORK/steps.y4m" -n 2 -s "{$PB}" &&
    run pat_black -i patterns:black_clipping -o "y4m:$WORK/black.y4m" -n 2 -s "{$PB}"; then
     if python3 - "$WORK" <<'PYEOF'
@@ -600,7 +616,6 @@ fi
 say "Real-time pacing (null-paced, wall clock) - report only"
 # A software GPU cannot keep up in real time, so this only shows the counters;
 # judge pacing on real hardware (docs/debugging.md). It must not hang or crash.
-LOOP="${BASE/\"loop\":false/\"loop\":true}"
 if timeout 60 "$K" -c /dev/null --socket '' -i "file:$CLIP" -o null-paced -n 120 \
         -s "{$LOOP,\"interp\":{\"enabled\":true}}" >"$WORK/paced.log" 2>&1; then
     echo "$(grep -o 'done: .*' "$WORK/paced.log")"
@@ -609,6 +624,9 @@ else
     fail "paced run hung or crashed"; tail -10 "$WORK/paced.log"
 fi
 
+}
+
+part_2() {
 # ---------------------------------------------------------------------------
 say "Capture signal loss (simulated live input)"
 # A live input with no frames from 1.5 to 4.5 s: black and "no signal" after
@@ -1024,6 +1042,7 @@ kill "$PPID_K" 2>/dev/null; wait "$PPID_K" 2>/dev/null || true
 
 say "A cut held on screen while paused is counted once"
 HSOCK="$WORK/held.sock"
+make_flash
 "$K" -c /dev/null --socket "$HSOCK" -i "file:$WORK/flash.mkv" -o null-paced \
     -s "{${BASE/\"loop\":false/\"loop\":true},\"interp\":{\"enabled\":true,\"flow_fail\":100}}" >"$WORK/held.log" 2>&1 &
 HPID=$!
@@ -1621,6 +1640,10 @@ for pair in ac3:ac3 dca:dts eac3:eac3; do
         fail "$ext: round trip differs"
     fi
 done
+}
+
+if [[ $PART != 2 ]]; then part_1; fi
+if [[ $PART != 1 ]]; then part_2; fi
 
 echo
 if (( FAILS )); then

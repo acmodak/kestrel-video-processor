@@ -29,7 +29,8 @@ ninja -C build && build/kestrel_tests
 scripts/ci-smoke.sh build      # the engine end to end; works without a GPU (lavapipe)
 ```
 
-GitHub Actions runs the same on every push (`.github/workflows/ci.yml`), plus a
+GitHub Actions runs the same on every pull request and on `main`
+(`.github/workflows/ci.yml`), plus a
 compile check of the DeckLink and TensorRT code against their public headers.
 The runners have no GPU, so real-time pacing, NVDEC, TensorRT and capture are
 only tested on real hardware: say in the pull request what you ran it on.

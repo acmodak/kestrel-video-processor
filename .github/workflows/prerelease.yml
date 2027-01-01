@@ -63,7 +63,7 @@ jobs:
       - name: Install git
         run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
@@ -79,21 +79,21 @@ jobs:
             libass-dev python3 python3-pip
 
       - name: Cache ncnn (built from source for the kestrel-ncnn plugin)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build-pkg/deps/ncnn
           key: ncnn-ubuntu${{ matrix.ubuntu }}-${{ hashFiles('scripts/build-ncnn.sh') }}
 
       # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
       - name: Cache libplacebo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build-pkg/deps/placebo
           key: placebo-ubuntu${{ matrix.ubuntu }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
 
       # FFmpeg (LGPL 2.1+): Ubuntu's has GPL parts; built from source, cached.
       - name: Cache FFmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build-pkg/deps/ffmpeg
           key: ffmpeg-ubuntu${{ matrix.ubuntu }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
@@ -116,7 +116,7 @@ jobs:
           echo "tag=v${version/\~alpha/-alpha.}" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.ubuntu }}
           path: build-pkg/packages/*.deb
@@ -132,11 +132,11 @@ jobs:
       matrix:
         ubuntu: ['24.04', '26.04']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.build.outputs.sha }}
           sparse-checkout: scripts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: packages-${{ matrix.ubuntu }}
           path: debs
@@ -150,6 +150,7 @@ jobs:
     needs: [build, install-test]
     if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -159,7 +160,7 @@ jobs:
       VERSION: ${{ needs.build.outputs.version }}
       SHA: ${{ needs.build.outputs.sha }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           path: debs
@@ -203,6 +204,7 @@ jobs:
     name: Signed apt repository
     needs: [build, publish]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -226,7 +228,7 @@ jobs:
           echo "have=yes" >> "$GITHUB_OUTPUT"
           echo "fpr=$fpr" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.key.outputs.have == 'yes'
         with:
           ref: ${{ needs.build.outputs.sha }}
@@ -250,16 +252,18 @@ jobs:
           done
           scripts/build-apt-repo.sh debs site "${{ steps.key.outputs.fpr }}"
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: steps.key.outputs.have == 'yes'
         with:
           path: site
+          include-hidden-files: true   # .nojekyll
 
   apt-publish:
     name: Put the repository on GitHub Pages
     needs: apt-repository
     if: needs.apt-repository.outputs.made == 'yes'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
@@ -268,4 +272,4 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
