@@ -381,6 +381,32 @@ TEST(shot_memory_forgets_old_shots)
     CHECK(out[160].shot_return);  // B ended 30 frames ago
 }
 
+TEST(shot_memory_joins_only_shots_of_similar_brightness)
+{
+    // A room, something else for two seconds, the room again.
+    auto there_and_back = [](float other) {
+        PeakTrackerParams p = memory_params(24 * 20);
+        p.target_strength = 50.0f;
+        PeakTracker t(p);
+        std::vector<FrameStats> v;
+        for (uint64_t i = 0; i < 150; i++)
+            v.push_back(i >= 50 && i < 100 ? shot_frame(i, other, other * 0.5f, other * 4, 0.1f)
+                                           : shot_frame(i, 4, 20, 300, 0.03f));
+        return run(t, v);
+    };
+    auto day = there_and_back(300); // outside: far brighter
+    CHECK(day[60].scene_target_nits > 2.2f * day[49].scene_target_nits);
+    CHECK(day[100].shot_return);
+    for (size_t i = 100; i < 150; i++) {
+        CHECK_NEAR(day[i].scene_target_nits, day[49].scene_target_nits, 2.0);
+        CHECK_NEAR(day[i].target_peak_nits, day[49].target_peak_nits, 15.0); // shot levels come in 256 steps
+    }
+    auto lamp = there_and_back(45); // the other side of the room: somewhat brighter
+    CHECK(lamp[60].scene_target_nits > 1.1f * lamp[49].scene_target_nits);
+    CHECK(lamp[60].scene_target_nits < 2.0f * lamp[49].scene_target_nits);
+    CHECK_NEAR(lamp[120].scene_target_nits, lamp[60].scene_target_nits, 0.12 * lamp[60].scene_target_nits);
+}
+
 TEST(shot_memory_ignores_black)
 {
     PeakTracker t(memory_params(24 * 20));

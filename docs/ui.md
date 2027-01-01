@@ -229,7 +229,7 @@ Highlight desaturation. The groups below are under **Advanced**.
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
 | Cut compared with | 1 to 240 frames | 12 | The jump is measured against the average light of about this many recent frames (12 ≈ half a second at 24 fps), so slow changes of light are not taken for cuts. |
-| Scene memory | 0 to 120 s | 20 | Brightness belongs to a scene, not to a shot. When a cut returns to a shot seen within this time (the other side of a conversation, say), the shots since then are fitted to the brightest of them, so the same face keeps the same brightness as the camera cuts back and forth. 0 fits every shot on its own. |
+| Scene memory | 0 to 120 s | 20 | Brightness belongs to a scene, not to a shot. When a cut returns to a shot seen within this time (the other side of a conversation, say), the shots since then are fitted to the brightest of them, so the same face keeps the same brightness as the camera cuts back and forth. Shots that need more than 1 stop less light than the one coming back (daylight outside, seen from a dark room) are left out. 0 fits every shot on its own. |
 
 **Tips.** Set Display → Display peak to your display's *measured* white first;
 everything here depends on it. Watch Peak over time while changing Smoothing:
