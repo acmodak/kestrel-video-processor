@@ -70,13 +70,24 @@ static const char *kSynthHeader = R"(
 const float MID_SMOOTH = 8.0; // flow pixels: reach of the motion averaged where it is unreliable
 vec2 fwd_at(vec2 uv) { return texture(flow_fwd, uv).xy * flow_inv; }
 vec2 bwd_at(vec2 uv) { return texture(flow_bwd, uv).xy * flow_inv; }
+// PQ and back (1.0 = 10,000 nits): two film frames mix as light, as the eye would.
+vec3 to_light(vec3 v) {
+    v = pow(max(v, vec3(0.0)), vec3(1.0 / 78.84375));
+    return pow(max(v - vec3(0.8359375), vec3(0.0)) / (vec3(18.8515625) - 18.6875 * v), vec3(1.0 / 0.1593017578125));
+}
+vec3 from_light(vec3 v) {
+    v = pow(max(v, vec3(0.0)), vec3(0.1593017578125));
+    return pow((vec3(0.8359375) + 18.8515625 * v) / (vec3(1.0) + 18.6875 * v), vec3(78.84375));
+}
 bool inside(vec2 p) { return all(greaterThanEqual(p, vec2(0.0))) && all(lessThanEqual(p, vec2(1.0))); }
 )";
 
 static const char *kSynthBody = R"(
     vec2 uv = (vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) / out_size;
     vec4 near_c = t_val < 0.5 ? texture(tex_a, uv) : texture(tex_b, uv);
-    if (use_flow < 0.5) {
+    if (use_flow < 0.5 && in_light > 0.5) {
+        color.rgb = from_light(mix(to_light(texture(tex_a, uv).rgb), to_light(texture(tex_b, uv).rgb), t_val));
+    } else if (use_flow < 0.5) {
         color = mix(texture(tex_a, uv), texture(tex_b, uv), t_val);
     } else if (use_mid > 0.5) {
         // RIFE's own model: motion from the in-between picture back to A and on
@@ -253,7 +264,8 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
 
     // The midpoint path's fallback is off at 0 (the vector path never is).
     float mid_conf = use_mid ? std::clamp(p.confidence, 0.0f, 1.0f) : 0.0f;
-    pl_shader_var vars[8] = {
+    float in_light = p.linear ? 1.0f : 0.0f;
+    pl_shader_var vars[9] = {
         {.var = pl_var_vec2("flow_inv"), .data = flow_inv},
         {.var = pl_var_vec2("out_size"), .data = out_size},
         {.var = pl_var_float("t_val"), .data = &t, .dynamic = true},
@@ -262,6 +274,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
         {.var = pl_var_float("still_px"), .data = &still},
         {.var = pl_var_float("use_mid"), .data = &um},
         {.var = pl_var_float("mid_conf"), .data = &mid_conf},
+        {.var = pl_var_float("in_light"), .data = &in_light},
     };
 
     pl_shader sh = pl_dispatch_begin(ctx_.dispatch());
@@ -274,7 +287,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     cs.descriptors = descs;
     cs.num_descriptors = 7;
     cs.variables = vars;
-    cs.num_variables = 8;
+    cs.num_variables = 9;
     cs.compute = true;
     cs.output_w = a.width;
     cs.output_h = a.height;

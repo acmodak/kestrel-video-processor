@@ -7,6 +7,41 @@
 
 namespace kestrel {
 
+bool uneven_ratio(double src, double hz)
+{
+    if (src <= 0 || hz <= 0)
+        return false;
+    const double k = hz / src;
+    return k > 1.999 && std::fabs(k - std::round(k)) > 0.02;
+}
+
+float even_position(float t, float strength)
+{
+    constexpr float kTwoPi = 6.2831853f;
+    constexpr float kFullFrom = 0.4f; // strength at and below which the sine is at its highest
+    const float a = std::min((1.0f - std::clamp(strength, 0.0f, 1.0f)) / (1.0f - kFullFrom), 1.0f) / kTwoPi;
+    return std::clamp(t - a * std::sin(kTwoPi * t), 0.0f, 1.0f);
+}
+
+float film_share(float t, double step)
+{
+    if (step <= 0)
+        return t < 0.5f ? 0.0f : 1.0f;
+    // The refresh stands for [t - step/2, t + step/2); the picture changes at 0.5.
+    return std::clamp(float((t - 0.5) / step + 0.5), 0.0f, 1.0f);
+}
+
+// How near a film frame a position shows the film frame itself. Reduced strength
+// with an even rhythm puts frames close to film frames on purpose: as many as
+// possible of those are the untouched film frame (3 of 5 at 40 %, 24 -> 60).
+// The limit lies between the positions at 40 % (0.049) and 50 % (0.074) with
+// room for times a container rounded to milliseconds (about 0.01 either way),
+// which would otherwise flip frames between film and made.
+static float snap_limit(const CadenceParams &p)
+{
+    return p.even && p.strength > 0 && p.strength < 1 ? 0.06f : 0.03f;
+}
+
 static float apply_strength(float t, const CadenceParams &p)
 {
     switch (p.mode) {
@@ -14,6 +49,8 @@ static float apply_strength(float t, const CadenceParams &p)
         return t < 0.5f ? 0.0f : 1.0f; // nearest frame
     case InterpMode::Blend:
     case InterpMode::Flow: {
+        if (p.even && p.strength > 0 && p.strength < 1)
+            return even_position(t, p.strength);
         // Pull toward the nearer frame: strength 1 keeps t, 0 snaps to it.
         float near = t < 0.5f ? 0.0f : 1.0f;
         return near + (t - near) * std::clamp(p.strength, 0.0f, 1.0f);
@@ -44,7 +81,7 @@ CadenceStep plan_step(double time, const std::vector<double> &ft,
     // Snap near-integer positions: container timestamps are rounded (MKV stores
     // milliseconds, so 23.976 fps frames sit up to ~0.5 ms off their ideal time).
     // Without this, a frame stamped a hair late is skipped once and repeated once.
-    const float snap = 0.03f;
+    const float snap = snap_limit(p);
     if (t < snap) {
         s.a = s.b = idx[j - 1];
     } else if (t > 1.0f - snap) {
@@ -91,16 +128,17 @@ double track_phase(double offset, double residual, double grid)
     return wrap(offset + 0.1 * wrap(residual - offset));
 }
 
-CadenceStep with_strength(const CadenceStep &s, float strength)
+CadenceStep with_strength(const CadenceStep &s, float strength, bool even)
 {
     if (!s.synthesize())
         return s;
     CadenceParams p;
     p.mode = InterpMode::Flow;
     p.strength = strength;
+    p.even = even;
     const float t = apply_strength(s.t, p);
     // Same snapping as plan_step: a step pulled onto a real frame shows it.
-    const float snap = 0.03f;
+    const float snap = snap_limit(p);
     CadenceStep o = s;
     if (t < snap) {
         o.b = o.a;
@@ -320,7 +358,11 @@ double choose_refresh(double src, double target, const std::vector<double> &avai
     // No list of modes: the source rate itself, or the multiple nearest the target.
     if (any_rate)
         return src;
-    double k = std::max(1.0, std::round(target / src));
+    const double k = std::max(1.0, std::round(target / src));
+    // Asked for exactly a half step (59.94 for 23.976): that, not 2x or 3x.
+    const double k2 = std::round(2 * target / src);
+    if (k2 >= 5 && std::fabs(2 * target / src - k2) <= 0.0002 * k2)
+        return src * k2 / 2;
     return src * k;
 }
 

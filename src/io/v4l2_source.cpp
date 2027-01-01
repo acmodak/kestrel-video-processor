@@ -19,6 +19,7 @@
 // run against a real device.
 #include "core/log.hpp"
 #include "core/realtime.hpp"
+#include "gpu/gpu_context.hpp"
 #include "io/source.hpp"
 #include "io/v4l2_format.hpp"
 
@@ -66,6 +67,7 @@ public:
     int w = 0, h = 0;
     CaptureColor color;
     float max_luma = 1000, min_luma = 0.005f;
+    pl_raw_primaries mastered_on{}; // the mastering display's primaries, empty if not known
     std::vector<uint8_t> bytes;        // Direct formats: the planes, one after another
     size_t offset[3] = {}, stride[3] = {};
     std::vector<uint16_t> unpacked[3]; // Packed422 / Packed10 formats
@@ -121,6 +123,7 @@ public:
         if (color.trc == T::PQ) {
             out->color.hdr.max_luma = max_luma;
             out->color.hdr.min_luma = min_luma;
+            out->color.hdr.prim = mastered_on;
         }
         if (!fmt->rgb && (fmt->chroma_x_shift || fmt->chroma_y_shift))
             pl_frame_set_chroma_location(out, PL_CHROMA_LEFT);
@@ -408,6 +411,7 @@ private:
     {
         max_luma_ = 1000;
         min_luma_ = 0.005f;
+        mastered_on_ = {};
         if (color_.trc != CaptureColor::Trc::PQ)
             return;
         v4l2_ctrl_hdr10_mastering_display md{};
@@ -422,6 +426,11 @@ private:
         if (xioctl(fd_, VIDIOC_G_EXT_CTRLS, &cs) == 0 && md.max_display_mastering_luminance > 0) {
             max_luma_ = float(md.max_display_mastering_luminance) * 1e-4f; // 0.0001 cd/m² units
             min_luma_ = float(md.min_display_mastering_luminance) * 1e-4f;
+            auto xy = [](uint16_t x, uint16_t y) { return pl_cie_xy{x * 2e-5f, y * 2e-5f}; }; // 0.00002 units
+            const pl_cie_xy points[3] = {xy(md.display_primaries_x[0], md.display_primaries_y[0]),
+                                         xy(md.display_primaries_x[1], md.display_primaries_y[1]),
+                                         xy(md.display_primaries_x[2], md.display_primaries_y[2])};
+            mastered_on_ = mastering_primaries(points, xy(md.white_point_x, md.white_point_y));
             KLOGI("v4l2", "mastering display %.0f / %.4f nits", max_luma_, min_luma_);
         }
     }
@@ -543,6 +552,7 @@ private:
         f->hdr = color_.trc != CaptureColor::Trc::SDR;
         f->max_luma = max_luma_;
         f->min_luma = min_luma_;
+        f->mastered_on = mastered_on_;
         auto data = [&](int p) {
             const size_t off = planes ? planes[p].data_offset : 0;
             return static_cast<const uint8_t *>(m.ptr[p]) + off;
@@ -616,6 +626,7 @@ private:
     uint32_t mem_stride_[3] = {};
     CaptureColor color_;
     float max_luma_ = 1000, min_luma_ = 0.005f;
+    pl_raw_primaries mastered_on_{};
     std::vector<Mapped> bufs_;
     // Shared with the engine.
     mutable std::mutex m_;

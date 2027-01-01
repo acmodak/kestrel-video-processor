@@ -101,6 +101,8 @@ Menu::Menu()
             {"Smoothness", K::Number, "interp.strength", 0.1, {}, "", 1},
             {"Smooth only motion faster than", K::Number, "interp.adapt_seconds", 1, {}, " s", 0},
             when({"All or nothing", K::Bool, "interp.adapt_whole"}, "interp.adapt_seconds", "!0"),
+            {"Even rhythm", K::Bool, "interp.even_motion"},
+            {"Even film", K::Bool, "interp.even_film"},
             {"Game mode", K::Choice, "input.game_mode"},
             {"Method", K::Choice, "interp.mode"},
         }},

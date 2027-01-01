@@ -111,6 +111,28 @@ if run flowfail -i "file:$CLIP" -o null -s "{$BASE,\"interp\":{\"enabled\":true,
 fi
 
 # ---------------------------------------------------------------------------
+say "Even rhythm at 23.976 -> 59.94 Hz (interp.even_motion, interp.even_film)"
+U="${BASE/119.88/59.94}"
+if run even_full -i "file:$CLIP" -o "y4m:$WORK/ev1.y4m" -n 60 -s "{$U,\"interp\":{\"enabled\":true}}" &&
+   run even_full_off -i "file:$CLIP" -o "y4m:$WORK/ev0.y4m" -n 60 -s "{$U,\"interp\":{\"enabled\":true,\"even_motion\":false}}"; then
+    cmp -s "$WORK/ev1.y4m" "$WORK/ev0.y4m" && head -1 "$WORK/ev1.y4m" | grep -q 'F59940:1000' \
+        && pass "full smoothness: the same with and without it" || fail "even_motion changed full smoothness, or the output is not 59.94 Hz"
+fi
+rm -f "$WORK"/ev?.y4m
+# At 40 % three of five refreshes are film frames, with the old spacing one.
+if run even_low -i "file:$CLIP" -o null -s "{$U,\"interp\":{\"enabled\":true,\"strength\":0.4,\"flow_fail\":100}}" &&
+   run even_low_off -i "file:$CLIP" -o null -s "{$U,\"interp\":{\"enabled\":true,\"strength\":0.4,\"flow_fail\":100,\"even_motion\":false}}"; then
+    on=$(counter even_low synthesised); off=$(counter even_low_off synthesised)
+    (( on > 40 && on < off * 6 / 10 )) && pass "40 %: $on made, $off without it" || fail "40 %: $on made, $off without it"
+fi
+# Film shown as film: 2 of 5 refreshes are blends; none without the setting.
+if run even_film -i "file:$CLIP" -o null -s "{$U,\"interp\":{\"enabled\":true,\"strength\":0,\"even_film\":true}}" &&
+   run even_film_off -i "file:$CLIP" -o null -s "{$U,\"interp\":{\"enabled\":true,\"strength\":0}}"; then
+    on=$(counter even_film blended); off=$(counter even_film_off blended); mk=$(counter even_film synthesised)
+    (( on >= 45 && on <= 60 && off == 0 && mk == 0 )) && pass "film shown evenly: $on blended" || fail "even_film: $on blended ($off without it), $mk made"
+fi
+
+# ---------------------------------------------------------------------------
 say "Flashes are not cuts (interp.cut_match)"
 # The clip's first 30 frames with every third frame much brighter: each flash
 # is a brightness cut to the tone tracker, but the picture is the same. Flow

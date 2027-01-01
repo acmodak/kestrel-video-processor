@@ -40,6 +40,34 @@ only if the clocks drift apart. Without it the positions could sit at 0.15,
 `interp.strength` below 1 keeps some of the film's cadence; `interp.confidence`
 sets how readily it falls back.
 
+## An even rhythm at 24 -> 60
+
+At 2.5 refreshes per film frame, film frames last 3 and 2 refreshes in turn
+(3:2 pulldown). Two settings remove that beat. Neither does anything at whole
+multiples (24 -> 48, 120), nor at full strength.
+
+- `interp.even_motion` (on by default): **reduced strength keeps the film's own
+  rhythm.** Pulling each made frame toward the nearer film frame moves in steps
+  of 20, 70, 20, 70, 20 % of a film frame at half strength: a 12 Hz beat. The
+  distance from even motion is a sawtooth, and the multiples of 24 Hz in its
+  corners are more than 60 Hz can show, so 48 Hz comes back as 12 Hz. Instead
+  the distance is a plain sine at 24 Hz, `t - a sin(2 pi t)`: steps of 32, 60,
+  15, 60, 32 %. `a` grows as the strength falls and is at its highest (just
+  before motion would run backwards) at 40 %; from there down to just above 0
+  the motion stays the same. A made frame within 6 % of a film frame is that
+  film frame, untouched: 3 of 5 refreshes at 40 % and below.
+- `interp.even_film` (off by default): **film shown as film lasts evenly.**
+  Where a pair is shown unsmoothed (strength 0, motion that can't be followed,
+  slow scenes with `adapt_seconds`), the refresh in which the picture changes
+  shows both frames, 75 % and 25 %, mixed as light. Every film frame then lasts
+  2.5 refreshes. The price is a faint double image in 2 of 5 refreshes, most
+  visible on fast motion. Never across a cut or flash, never for a pair that
+  doesn't match (below 0.3, or unknown), and never on a paused picture. Counter
+  `blended`, trace field `blend`.
+
+The sine, the 40 % and the blend follow FilmFI
+(github.com/FoLLgoTT/FilmFI, MIT licence); the code is Kestrel's own.
+
 ## Safeguards
 
 - **Still areas keep the real frame** (`interp.still_px`, default 0.5 source
