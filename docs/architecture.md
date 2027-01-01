@@ -191,6 +191,13 @@ motion estimation and synthesis all happen in this perceptual space; tone
 mapping to the display happens last, so each synthesised frame gets the curve
 of its moment.
 
+Nothing is tone mapped in this conversion: a PQ film's mastering range is left
+out of it, or libplacebo would bend the levels to fit (and crush the shadows of
+a film that puts black at 0.005 nits). BT.2020 is only the container: each frame
+remembers which colours the film can hold (`WorkingFrame::gamut`: its own colour
+space, or P3 when the metadata says it was mastered on P3), so colours the
+display can show are not pulled in by the gamut mapping.
+
 **AI upscaling** (`scaling.ai_upscaler`, `src/gpu/ai_upscaler.cpp`) happens in
 this conversion, because the network works on the film's own luma plane and must
 run once per film frame, not on every refresh. The working picture is then

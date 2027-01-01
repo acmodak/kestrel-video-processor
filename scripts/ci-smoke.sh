@@ -261,6 +261,86 @@ PYEOF
     then pass "set-up patterns"; else fail "set-up patterns"; fi
 fi
 
+say "Colours the display can show leave unchanged"
+# Flat bars of strong colours. An SDR film is BT.709 on a BT.709 display; the
+# HDR clip (tests/data; 90 nits, so nothing to tone map) is P3 by its mastering metadata,
+# on a P3 display. Both are stored as BT.2020 on the way, which must not make
+# the gamut mapping pull them in. Compared in light: 1 = the display's white.
+cat >"$WORK/bars.py" <<'PYEOF'
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+BARS = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1), (.6, .05, .05), (.8, .6, .5), (.5, .5, .5)]
+if sys.argv[2] == "make":
+    planes = [[], [], []]
+    for x in range(640):
+        r, g, b = BARS[min(x // 71, 8)]
+        y = .2126 * r + .7152 * g + .0722 * b
+        for p, v in zip(planes, (64 + 876 * y, 512 + 896 * (b - y) / 1.8556, 512 + 896 * (r - y) / 1.5748)):
+            p.append(round(v))
+    raw = b"".join(b"".join(v.to_bytes(2, "little") for v in p) * 360 for p in planes)
+    subprocess.run("ffmpeg -loglevel error -y -f rawvideo -pix_fmt yuv444p10le -s 640x360 -r 24 -i - -c:v ffv1 "
+                   "-color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv".split()
+                   + [sys.argv[1] + "/bars.mkv"], input=raw * 4, check=True)
+    sys.exit()
+from y4m import Frame
+f, worst = Frame(sys.argv[3]), 0
+hdr = sys.argv[2] == "hdr"
+P3 = ((.753833, .198597, .04757), (.045744, .941777, .012479), (-.00121, .017602, .983609))  # to BT.2020
+for i, c in enumerate(BARS[:8] if hdr else BARS):
+    x = 40 + (80 if hdr else 71) * i
+    got, want = f.rgb(x, 90), [v ** 2.4 for v in c]
+    if hdr:
+        Y, u, v = (f.code(0, x, 90) - 64) / 876, (f.code(1, x, 90) - 512) / 896, (f.code(2, x, 90) - 512) / 896
+        got = (Y + 1.4746 * v, Y - .16455 * u - .57135 * v, Y + 1.8814 * u)
+        want = [max(.9 * sum(m * w for m, w in zip(row, want)), 0) for row in P3]
+    worst = max([worst] + [abs(max(g, 0) ** 2.4 - w) for g, w in zip(got, want)])
+print(f"largest error {100 * worst:.2f} % of white")
+sys.exit(0 if worst < .02 else 1)
+PYEOF
+python3 "$WORK/bars.py" "$WORK" make
+CB='"gamma":"2.4","black_nits":0,"width":640,"height":360,"refresh_hz":24'
+for kind in sdr hdr; do
+    if [[ $kind == sdr ]]; then
+        in="$WORK/bars.mkv"; disp="\"output\":\"sdr_bt709\",\"primaries\":\"bt709\""
+    else
+        in="$DATA/hdr10_p3_bars.mkv"; disp="\"output\":\"sdr_bt2020\",\"primaries\":\"p3\""
+    fi
+    if run "bars_$kind" -i "file:$in" -o "y4m:$WORK/bars.y4m" -n 3 \
+        -s "{\"display\":{$CB,$disp},\"tonemap\":{\"scene_target\":0,\"knee\":1},\"aspect\":{\"auto_detect\":false},\"input\":{\"loop\":false}}"; then
+        if msg=$(python3 "$WORK/bars.py" "$WORK" "$kind" "$WORK/bars.y4m"); then pass "$kind: $msg"; else fail "$kind: $msg"; fi
+    fi
+done
+
+# The lower half of that clip: greys of 0 to 20 nits, in a film whose metadata
+# puts black at 0.005 nits, as most discs do. Sent as HDR10 they keep their codes.
+if run bars_shadows -i "file:$DATA/hdr10_p3_bars.mkv" -o "y4m:$WORK/bars.y4m" -n 3 \
+    -s "{\"display\":{\"width\":640,\"height\":360,\"refresh_hz\":24,\"output\":\"hdr10\",\"peak_nits\":1000},\"tonemap\":{\"scene_target\":0},\"aspect\":{\"auto_detect\":false},\"input\":{\"loop\":false}}"; then
+    if msg=$(python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+f = Frame(sys.argv[1] + "/bars.y4m")
+got = [f.code(0, 40 + 80 * i, 270) for i in range(8)]
+print("codes", got)
+sys.exit(0 if all(abs(g - w) <= 1 for g, w in zip(got, (64, 77, 83, 104, 119, 195, 281, 377))) else 1)
+PYEOF
+    ); then pass "dark greys: $msg"; else fail "dark greys: $msg"; fi
+fi
+
+# The look controls must also work on a picture shown pixel for pixel with
+# debanding off (libplacebo used to drop them there).
+for sat in 0 -1; do
+    run "bars_look$sat" -i "file:$WORK/bars.mkv" -o "y4m:$WORK/bars_look$sat.y4m" -n 3 \
+        -s "{\"display\":{$CB,\"output\":\"sdr_bt709\"},\"scaling\":{\"deband\":false},\"look\":{\"saturation\":$sat},\"input\":{\"loop\":false}}" >/dev/null || true
+done
+if python3 - "$WORK" <<'PYEOF'
+import sys; sys.path.insert(0, sys.argv[1])
+from y4m import Frame
+a, b = (Frame(f"{sys.argv[1]}/bars_look{s}.y4m").rgb(40, 180) for s in (0, -1))
+sys.exit(0 if max(b) - min(b) < 0.8 * (max(a) - min(a)) else 1)
+PYEOF
+then pass "look controls with debanding off"; else fail "look controls do nothing with debanding off"; fi
+
+# ---------------------------------------------------------------------------
 say "Look controls"
 # All at zero must be bit-identical to not setting them; contrast and shadow
 # detail keep black and white; saturation scales colour around grey.

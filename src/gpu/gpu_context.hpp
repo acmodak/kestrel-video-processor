@@ -134,11 +134,18 @@ struct WorkingFrame {
     // Texture pixels per film pixel: 2 after AI upscaling. Placement, motion
     // thresholds and subtitles count in film pixels.
     int scale = 1;
+    // The colours the picture can hold, inside the BT.2020 it is stored as (film_gamut).
+    pl_color_primaries gamut = PL_COLOR_PRIM_BT_2020;
     int film_w() const { return width / scale; }
     int film_h() const { return height / scale; }
 };
 
 // Wrap a working texture as a libplacebo frame (BT.2020 / PQ, full range RGB).
 pl_frame working_pl_frame(const WorkingFrame &w);
+
+// The gamut a film's colours lie in: that of its colour space, or P3 for a
+// BT.2020 film mastered on a P3 display (nearly every HDR film). BT.2020 when
+// not known or unusual: colours are then pulled in more than needed, never clipped.
+pl_color_primaries film_gamut(const pl_color_space &src);
 
 } // namespace kestrel

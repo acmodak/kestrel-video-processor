@@ -368,6 +368,7 @@ if(KESTREL_BUILD_TESTS)
 
   # Needs a Vulkan device; Mesa's software one will do.
   add_executable(kestrel_gpu_tests tests/test_main.cpp tests/test_capture_upload.cpp
+    tests/test_film_gamut.cpp
     src/gpu/capture_upload.cpp src/gpu/gpu_context.cpp src/gpu/shader_cache.cpp)
   target_link_libraries(kestrel_gpu_tests PRIVATE kestrel_core PkgConfig::PLACEBO)
   add_test(NAME kestrel_gpu_tests COMMAND kestrel_gpu_tests)

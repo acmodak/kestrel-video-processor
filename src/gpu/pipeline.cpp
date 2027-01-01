@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 #ifndef PL_KESTREL_INTENSITY_TONE_MAP
@@ -51,7 +52,13 @@ pl_hook_res Pipeline::look_hook(void *priv, const pl_hook_params *params)
     const LookDomain d = look_domain(self->s_.display.black_nits, self->s_.display.peak_nits);
     float dom[3] = {d.black_pq, d.white_pq, d.mid};
     float k[4] = {l.shadows, l.contrast, l.saturation, l.highlight_desat};
+    // draw() may call the display's white by another number of nits: the
+    // controls work on what the display really shows.
+    float gain = cs.transfer != PL_COLOR_TRC_PQ && cs.hdr.max_luma > 0
+                     ? self->s_.display.peak_nits / cs.hdr.max_luma : 1.0f;
+    static const std::string body = "color.rgb *= look_gain;\n" + look_glsl_body() + "\ncolor.rgb /= look_gain;\n";
     pl_shader_var vars[] = {
+        {.var = pl_var_float("look_gain"), .data = &gain, .dynamic = true},
         {.var = pl_var_vec3("look_luma"), .data = luma, .dynamic = true},
         {.var = pl_var_vec3("look_dom"), .data = dom, .dynamic = true},
         {.var = pl_var_vec4("look_k"), .data = k, .dynamic = true},
@@ -59,11 +66,19 @@ pl_hook_res Pipeline::look_hook(void *priv, const pl_hook_params *params)
     pl_custom_shader c{};
     c.description = "kestrel look";
     c.header = look_glsl_header().c_str();
-    c.body = look_glsl_body().c_str();
+    c.body = body.c_str();
     c.input = PL_SHADER_SIG_COLOR;
     c.output = PL_SHADER_SIG_COLOR;
     c.variables = vars;
-    c.num_variables = 3;
+    c.num_variables = 4;
+
+    // A picture shown pixel for pixel without debanding comes with no size set,
+    // which libplacebo takes for a resize: it then drops the hook for good.
+    int sw = 0, sh = 0;
+    if (!pl_shader_output_size(params->sh, &sw, &sh)) {
+        c.output_w = std::abs(params->dst_rect.x1 - params->dst_rect.x0);
+        c.output_h = std::abs(params->dst_rect.y1 - params->dst_rect.y0);
+    }
 
     pl_shader_linearize(params->sh, &cs);
     if (!pl_shader_custom(params->sh, &c)) {
@@ -193,6 +208,22 @@ void Pipeline::configure(const Settings &s)
     configured_ = true;
 }
 
+// The film as make_working hands it to libplacebo: a PQ film without its
+// mastering range. PQ says how bright each level is, and nothing is to be tone
+// mapped yet; told that the film's black is 0.005 nits and the working format's
+// 0, libplacebo bends the whole range to fit (4 % darker at 90 nits). HLG and
+// SDR keep theirs: their levels mean nothing without it.
+static pl_frame as_stored(const pl_frame &src)
+{
+    pl_frame f = src;
+    if (f.color.transfer == PL_COLOR_TRC_PQ) {
+        f.color.hdr = {};
+        f.color.hdr.max_luma = 10000.0f;
+        f.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
+    }
+    return f;
+}
+
 bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
 {
     int w = int(src.crop.x1 - src.crop.x0 + 0.5f), h = int(src.crop.y1 - src.crop.y0 + 0.5f);
@@ -209,9 +240,10 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     out.width = w;
     out.height = h;
     out.scale = 1;
+    out.gamut = film_gamut(src.color);
     pl_frame dst = working_pl_frame(out);
     dst.color.hdr.max_luma = 10000.0f; // nothing is tone mapped here
-    dst.color.hdr.min_luma = 0.0f;
+    dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
     pl_render_params rp = pl_render_default_params;
     rp.upscaler = &pl_filter_bilinear;
     rp.downscaler = &pl_filter_bilinear;
@@ -219,7 +251,8 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     rp.dither_params = nullptr;
     rp.deband_params = nullptr;
     ctx_.time_render(rp, GpuStage::Upload);
-    return pl_render_image(ctx_.renderer(), &src, &dst, &rp);
+    const pl_frame film = as_stored(src);
+    return pl_render_image(ctx_.renderer(), &film, &dst, &rp);
 }
 
 // make_working at twice the size, the luma enlarged by the AI upscaler and the
@@ -231,21 +264,22 @@ bool Pipeline::make_enlarged(const pl_frame &src, int w, int h, WorkingFrame &ou
     out.width = 2 * w;
     out.height = 2 * h;
     out.scale = 2;
+    out.gamut = film_gamut(src.color);
     pl_frame dst = working_pl_frame(out);
     dst.color.hdr.max_luma = 10000.0f;
-    dst.color.hdr.min_luma = 0.0f;
+    dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
     pl_render_params rp = pl_render_default_params;
     rp.upscaler = upscaler_; // only for a shader that enlarges less than twice
     rp.downscaler = &pl_filter_bilinear;
     rp.plane_upscaler = &pl_filter_ewa_lanczos;
     rp.dither_params = nullptr;
     rp.deband_params = nullptr;
-    return ai_.render(src, dst, rp);
+    return ai_.render(as_stored(src), dst, rp);
 }
 
 bool Pipeline::rescale_working(WorkingFrame &w, int scale)
 {
-    WorkingFrame to{nullptr, w.film_w() * scale, w.film_h() * scale, scale};
+    WorkingFrame to{nullptr, w.film_w() * scale, w.film_h() * scale, scale, w.gamut};
     if (!tex_ensure(ctx_.gpu(), &to.tex, tex_desc(to.width, to.height, ctx_.fmt_working(), true, true)))
         return false;
     pl_frame a = working_pl_frame(w), b = working_pl_frame(to);
@@ -303,6 +337,12 @@ bool Pipeline::draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecis
     const float k = float(src.scale); // placement counts in film pixels
     image.crop = {p.src.x0 * k, p.src.y0 * k, p.src.x1 * k, p.src.y1 * k};
 
+    // Say which colours the film can hold, so that those the display can show are
+    // left alone: libplacebo pulls the rest in by how far the *source's* gamut
+    // reaches. Not needed (and nothing changes) for a BT.2020 display.
+    if (s_.display.primaries != "bt2020" && src.gamut != PL_COLOR_PRIM_BT_2020)
+        image.color.hdr.prim = *pl_raw_primaries_get(src.gamut);
+
     pl_color_map_params cmap = pl_color_map_default_params;
     cmap.contrast_recovery = s_.tonemap.contrast_recovery;
     cmap.tone_constants.knee_offset = s_.tonemap.knee_offset;
@@ -316,9 +356,19 @@ bool Pipeline::draw(const WorkingFrame &src, bool source_is_hdr, const ToneDecis
         if (curve_ == &kestrel_curve)
             set_kestrel_constants(cmap.tone_constants, s_.tonemap, s_.display.peak_nits, d.scene_target_nits);
     } else {
-        // SDR (or tone mapping off): scale linearly, white to the display's white.
+        // SDR (or tone mapping off): white to the display's white.
         image.color.hdr.max_luma = source_is_hdr ? 10000.0f : PL_COLOR_SDR_WHITE;
         cmap.tone_mapping_function = source_is_hdr ? &pl_tone_map_clip : &pl_tone_map_linear;
+        // On an SDR output dimmer than SDR white (203 nits), call the display's
+        // white SDR white instead of mapping one to the other: the levels sent
+        // are relative, so it is only a name. libplacebo's linear map is linear in
+        // PQ, not in light: it brightened mid-tones and shifted colours.
+        const float up = PL_COLOR_SDR_WHITE / std::max(dst.color.hdr.max_luma, 1.0f);
+        if (!source_is_hdr && dst.color.transfer != PL_COLOR_TRC_PQ && up > 1.0f) {
+            dst.color.hdr.max_luma = PL_COLOR_SDR_WHITE;
+            if (dst.color.hdr.min_luma > PL_COLOR_HDR_BLACK)
+                dst.color.hdr.min_luma *= up;
+        }
     }
 
     pl_render_params params = pl_render_default_params;

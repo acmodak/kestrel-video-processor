@@ -199,6 +199,7 @@ bool Synthesizer::run(const WorkingFrame &a, const WorkingFrame &b, const GpuFlo
     out.width = a.width;
     out.height = a.height;
     out.scale = a.scale;
+    out.gamut = a.gamut;
 
     // Either set of motion textures will do, whichever was uploaded.
     const bool have = flow && flow->complete;
