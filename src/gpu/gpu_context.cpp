@@ -4,6 +4,8 @@
 #include "core/cpu_work.hpp"
 #include "core/log.hpp"
 
+#include <cmath>
+
 namespace kestrel {
 
 static void pl_log_cb(void *, enum pl_log_level lvl, const char *msg)
@@ -126,6 +128,32 @@ pl_frame working_pl_frame(const WorkingFrame &w)
     f.color.transfer = PL_COLOR_TRC_PQ;
     f.crop = {0, 0, float(w.width), float(w.height)};
     return f;
+}
+
+pl_color_primaries film_gamut(const pl_color_space &src)
+{
+    pl_color_space c = src;
+    pl_color_space_infer(&c); // no colour space given: what libplacebo takes it for
+    switch (c.primaries) {
+    case PL_COLOR_PRIM_BT_601_525:
+    case PL_COLOR_PRIM_BT_601_625:
+    case PL_COLOR_PRIM_BT_709:
+    case PL_COLOR_PRIM_DISPLAY_P3:
+        return c.primaries;
+    case PL_COLOR_PRIM_BT_2020:
+        break;
+    default:
+        return PL_COLOR_PRIM_BT_2020;
+    }
+    // Close is enough (the metadata is rounded), and the exact values are used:
+    // a hair outside the display's P3 would count as needing gamut mapping.
+    const pl_raw_primaries &m = c.hdr.prim, &p3 = *pl_raw_primaries_get(PL_COLOR_PRIM_DISPLAY_P3);
+    auto near = [](const pl_cie_xy &a, const pl_cie_xy &b) {
+        return std::fabs(a.x - b.x) < 0.005f && std::fabs(a.y - b.y) < 0.005f;
+    };
+    const bool is_p3 = near(m.red, p3.red) && near(m.green, p3.green) && near(m.blue, p3.blue) &&
+                       near(m.white, p3.white);
+    return is_p3 ? PL_COLOR_PRIM_DISPLAY_P3 : PL_COLOR_PRIM_BT_2020;
 }
 
 } // namespace kestrel
