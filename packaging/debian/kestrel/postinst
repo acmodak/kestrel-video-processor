@@ -21,7 +21,8 @@ if [ "$1" = configure ]; then
     fi
 
     # Units left by scripts/install.sh would override the packaged ones.
-    for old in /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service; do
+    for old in /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service \
+               /etc/systemd/system/kestrel-rife-engine.service; do
         if [ -e "$old" ]; then
             echo "kestrel: $old (from a source install) hides the packaged unit." >&2
             echo "kestrel: remove it: sudo rm $old && sudo systemctl daemon-reload" >&2

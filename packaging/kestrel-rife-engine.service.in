@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Pulled in by kestreld.service, so it needs no enabling. Does nothing unless
+# the settings name a TensorRT engine with its ONNX model next to it
+# (docs/install.md). After a driver change the picture waits for the build.
+[Unit]
+Description=Rebuild Kestrel's RIFE engine after a driver change
+After=systemd-udev-settle.service
+Before=kestreld.service
+
+[Service]
+Type=oneshot
+User=kestrel
+Group=kestrel
+SupplementaryGroups=video render
+ExecStart=@KESTREL_BIN_DIR@/kestrel-rife-engine
+TimeoutStartSec=330

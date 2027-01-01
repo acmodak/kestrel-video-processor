@@ -24,7 +24,8 @@ apt-get install -y -qq "$DEBS"/kestrel_*.deb "$DEBS"/kestrel-tensorrt_*.deb "$DE
 dpkg -s kestrel kestrel-tensorrt kestrel-ncnn | grep -E '^(Package|Version|Status):'
 
 echo "== files and user"
-for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/lib/kestrel/libkestrel-rife-trt.so \
+for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/bin/kestrel-rife-engine \
+         /usr/lib/systemd/system/kestrel-rife-engine.service /usr/lib/kestrel/libkestrel-rife-trt.so \
          /usr/lib/kestrel/libkestrel-rife-ncnn.so /usr/share/doc/kestrel-ncnn/copyright \
          /usr/share/kestrel/tools/export_rife_ncnn.py \
          /usr/lib/systemd/system/kestreld.service /usr/lib/systemd/system/kestrel-ui.service \
@@ -86,6 +87,9 @@ for _ in $(seq 20); do
 done
 [[ $ok == 1 ]] && pass "web UI serves its page" || fail "web UI"
 kestrel-play --help >/dev/null && pass "kestrel-play runs" || fail "kestrel-play"
+
+out=$(as_kestrel kestrel-rife-engine 2>&1) && [[ "$out" == *"no TensorRT engine in the settings"* ]] \
+    && pass "kestrel-rife-engine runs; nothing to do" || fail "kestrel-rife-engine: $out"
 
 echo "== purge"
 apt-get purge -y -qq kestrel-ncnn kestrel-tensorrt kestrel
