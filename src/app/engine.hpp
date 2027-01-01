@@ -227,8 +227,8 @@ private:
     std::string locked_selected_;       // input.selected the lock was last applied for
     bool locked_selected_seen_ = false;
     std::string shown_lock_ = "Aspect: auto"; // last said on the screen
-    std::string toast_drawn_;
-    std::string toast_;                 // short message on the screen, menu closed
+    Toast toast_drawn_;
+    Toast toast_;                       // short message on the screen, menu closed
     double toast_until_ = 0;
     bool toast_shown_ = false;
     ClockSync clock_;
@@ -402,6 +402,7 @@ private:
     bool osd_shown_ = false;
     std::mutex keys_m_;
     std::vector<std::string> injected_keys_; // from the control socket
+    std::optional<std::pair<Toast, double>> injected_toast_; // message and until when, from the control socket
     std::vector<RemoteKey> injected_codes_;  // raw key codes from the control socket
     // The remote read from /dev/input (input.remote), and the keys pressed
     // while Kodi's menus were shown: their release goes to Kodi too.

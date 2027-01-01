@@ -37,8 +37,9 @@ processed on the GPU and sent straight to the projector or TV.
   SDR and HDR content.
 - **Room control:** triggers send TCP, UDP or HTTP messages to masking,
   receivers, lights and controllers when the film's shape, HDR / SDR or
-  playback changes; a plain text automation protocol (TCP) for Control4,
-  Crestron, Savant, RTI and Home Assistant (`docs/automation.md`).
+  playback changes; a **Home Assistant** integration and a **Control4** driver
+  (`docs/integrations.md`); a plain text automation protocol (TCP) for
+  Crestron, Savant, RTI and scripts (`docs/automation.md`).
 - **Game mode:** no look-ahead or interpolation for consoles and PCs.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
   subtitles and audio, geometry patterns, information.
@@ -129,4 +130,4 @@ cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 More: [install](docs/install.md) · [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
 [architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
 [interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
-[capture](docs/capture.md) · [timing & real-time](docs/realtime.md)
+[capture](docs/capture.md) · [Control4 & Home Assistant](docs/integrations.md) · [automation protocol](docs/automation.md) · [timing & real-time](docs/realtime.md)

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en"><head><meta charset="utf-8"><title>Kestrel Video Processor</title></head>
+<body>
+<h1>Kestrel Video Processor</h1>
+<h2>Set-up</h2>
+<ol>
+<li>Give the Kestrel box a fixed address (a DHCP reservation in the router).</li>
+<li>In Kestrel's web UI, Room page: <b>Accept control connections</b> is on and the port is 44077.</li>
+<li>Composer, Connections, Network: enter the box's address for Kestrel.</li>
+<li>If Kestrel has a password, enter it under Properties. <b>Connection</b> then says Connected.</li>
+<li>Connections, Control &amp; Audio Video: each source to one of <b>HDMI In 1</b> to <b>8</b>, Kestrel's own
+<b>Player Out</b> to the HDMI In that stands for Kodi, and <b>Kestrel HDMI Out</b> to the projector or display.</li>
+<li>HDMI In 1 chooses the first input on Kestrel's Input page, and so on. Under Properties, HDMI In 1 to 8 choose another by name.</li>
+</ol>
+<h2>Remote</h2>
+<p>Arrows, OK, Back, Menu and Info work as on Kestrel's own remote: they go to Kodi while its menus show.
+Guide opens Kestrel's menu, also over Kodi. Skip jumps 30 seconds, scan 10 seconds, repeating while held.
+Play, pause, stop, skip and scan work for films Kestrel plays itself. They do nothing for an HDMI source:
+control that at the source. Turning the room off stops a film.</p>
+<h2>On the picture</h2>
+<p><b>Show Room Volume</b> and <b>Show Room Mute</b> (Properties) show the room's volume and mute on the screen, with no
+programming. For a doorbell or an alarm use the Show commands, or write to the variables QUICK_MESSAGE, MESSAGE1 and MESSAGE2
+(two lines) or VOLUME_DISPLAY. Color, position, time and background are properties.</p>
+<h2>Programming</h2>
+<p>Events: playing, paused, stopped, ended, HDR, SDR, film shape and exact ratio, film nearly over, input, signal found
+and lost, source and output format, game mode, connection.
+For masking use <b>Shape Scope</b> and <b>Shape Narrow</b>, or <b>Shape Or Ratio Changed</b> with the
+variable FILM_RATIO_X100 (239), or one event for each ratio, such as <b>Ratio 1.85</b>. Programming runs only when a value changes, so a restarted controller does not
+move the masking during a film.</p>
+<p>Commands: inputs and profiles by name, messages, shape lock, screen fill and masking, tone mapping, picture
+look, smooth motion, upscaling, subtitles, lens memory, test patterns, projector picture mode, <b>Change Setting</b>, and <b>Send Command</b> for everything else in Kestrel's docs/automation.md.
+Changes are live until <b>Save Settings</b>.</p>
+<p>Licence: GNU GPL v3 or later.</p>
+</body></html>

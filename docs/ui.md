@@ -632,7 +632,8 @@ projector refuses the password, clear it on the projector while testing.
 
 Room control: triggers that send messages to other devices when something
 changes, and the automation server for control systems. The full guide, with
-the protocol, is [docs/automation.md](automation.md).
+the protocol, is [docs/automation.md](automation.md); for Control4 and Home
+Assistant see [docs/integrations.md](integrations.md).
 
 - **Now**: the current events: content (HDR / SDR), film shape (narrow,
   medium, scope), playback, input, game mode.

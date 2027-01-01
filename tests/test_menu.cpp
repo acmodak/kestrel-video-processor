@@ -291,7 +291,7 @@ TEST(menu_aspect_lock)
 TEST(osd_short_message)
 {
     MenuView v;
-    v.toast = "Aspect: locked to 2.39";
+    v.toast.text = "Aspect: locked to 2.39";
     const std::string s = OsdRenderer::script(v, 2592, 1080);
     CHECK(s.find("locked to 2.39") != std::string::npos);
 #ifdef KESTREL_WITH_LIBASS
@@ -300,5 +300,27 @@ TEST(osd_short_message)
     CHECK(!img.empty());
     CHECK(img.y > 1500 && img.y + img.h <= 1880); // at the bottom of the screen, inside it
     CHECK(img.x > 1000 && img.x + img.w < 2840);
+#endif
+}
+
+TEST(osd_message_from_a_control_system)
+{
+    MenuView v;
+    v.toast = {.text = "Front door\nSomebody {\\b1} is there", .color = "FF8000", .top = true, .opacity = 0.5f, .level = 0.45f};
+    const std::string s = OsdRenderer::script(v, 1920, 1080);
+    CHECK(s.find("Front door") != std::string::npos);
+    CHECK(s.find("Somebody (/b1) is there") != std::string::npos); // text, never commands
+    CHECK(s.find("&H0080FF&") != std::string::npos);               // ASS wants blue first
+    CHECK(s.find("&H80&") != std::string::npos);
+#ifdef KESTREL_WITH_LIBASS
+    OsdRenderer o;
+    const RectF screen{0, 280, 3840, 1880};
+    SubImage img = o.render(v, screen, 1.0f);
+    CHECK(!img.empty());
+    CHECK(img.y >= 280 && img.y + img.h < 900); // at the top of the screen, inside it
+    // However long the text, it stays on the screen.
+    v.toast.text = std::string(200, 'W');
+    img = o.render(v, screen, 1.0f);
+    CHECK(img.x >= 0 && img.x + img.w <= 3840);
 #endif
 }

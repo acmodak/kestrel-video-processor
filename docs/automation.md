@@ -9,7 +9,9 @@ room can drive Kestrel:
   the screen masking for a scope film, switch the receiver's mode, dim the
   lights on pause (Room tab).
 - **The automation server** is a plain text protocol over TCP for control
-  systems (Control4, Crestron, Savant, RTI, Home Assistant) and scripts.
+  systems (Crestron, Savant, RTI) and scripts. For **Control4 and Home
+  Assistant** there are ready-made integrations on top of it:
+  [integrations.md](integrations.md).
 
 All of this runs in the web UI service (`kestrel-ui`), so that service must
 be running. The room set-up is kept in `/var/lib/kestrel/room.json` and is
@@ -61,7 +63,7 @@ Room tab → **Add a trigger**:
 Messages are text with escapes for control characters and raw bytes:
 `\r`, `\n`, `\t`, `\\` and `\xHH` (one byte in hex). They can hold the current
 values: `{aspect}`, `{ratio}` (e.g. `2.39`), `{hdr}`, `{playback}`, `{input}`,
-`{input_name}` (the virtual input in use),
+`{input_name}` (the virtual input in use), `{title}` (the film's file name),
 `{game}`, `{width}`, `{height}`, `{fps}`. URLs and HTTP bodies take the same
 fields.
 
@@ -90,12 +92,21 @@ connecting, Kestrel sends `OK Kestrel ready`.
 |---|---|---|
 | `HELLO` | Check the connection | `OK Kestrel 0.1.0` |
 | `AUTH <password>` | Sign in, once per connection (only when a password is set) | `OK` or `ERROR wrong password` |
-| `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976` (`-` when not known) |
+| `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976 position=61.0 duration=7200.0` (`-` when not known; position and duration in seconds, more may be added at the end) |
 | `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back`; `osd` opens Kestrel's menu even over Kodi's menus | `OK` |
 | `PLAY`, `PAUSE` | Playback | `OK` |
+| `STOP` | Stop the film and go back to Kodi's menus or black | `OK`, or `ERROR no film is playing` (an HDMI source is left alone) |
+| `SEEK <seconds>` | Jump in the film: `SEEK 600` from the start, `SEEK +30`, `SEEK -30` | `OK 630.0` (the new position), or `ERROR no film is playing` |
+| `TITLE` | The film playing, from its file name | `OK Some Film` (`OK -` for none) |
 | `PROFILE <name>` | Load a profile | `OK` |
+| `INFO` | Signal in, signal out, what is set | `OK signal=locked range=hdr width=3840 height=2160 fps=23.976 mastering_nits=1000 max_cll=1200 max_fall=300 ratio=2.39 detected=2.39 lock=auto out_width=3840 out_height=2160 out_hz=59.940 out_mode=sdr_bt2020 delay_ms=84 brightness=0.00 motion=on game=off position=61 duration=7200 unsaved=no` (`-` when not known; more may be added at the end) |
+| `MESSAGE [options] <text>` | Show a message on the picture, see below. `MESSAGE` alone takes it away | `OK` |
+| `ADJUST <setting> <step>` | Change a number by a step: `ADJUST tonemap.brightness -0.1` | `OK` and the new value |
+| `INPUT NEXT`, `INPUT PREVIOUS` | The next virtual input, round and round | `OK` and its name |
+| `PROFILES` | The profiles there are | `OK` and the names, separated by tabs |
 | `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |
 | `INPUT` | The virtual input in use | `OK Apple TV` (`OK -` for none) |
+| `INPUTS` | The virtual inputs there are | `OK` and the names, separated by tabs |
 | `ASPECT <ratio>` | Lock the picture's shape, e.g. `ASPECT 2.39` (1 to 3) | `OK ratio 2.39` |
 | `ASPECT HOLD`, `WIDEN`, `AUTO` | Lock the shape on the screen now / only ever go wider / follow the film | `OK ratio 1.85`, `OK widen`, `OK auto` |
 | `ASPECT` | The lock and the shape shown | `OK auto 2.39` |
@@ -118,10 +129,30 @@ EVENT aspect wide 2.39
 EVENT playback paused
 EVENT input file
 EVENT game off
+EVENT input_name Apple TV
+EVENT title Some Film
+EVENT lock ratio 2.39
+EVENT ratio 2.39
+EVENT signal locked
+EVENT format 3840x2160 23.976
+EVENT output 3840x2160 59.940 hdr10
+EVENT motion on
+EVENT brightness 0.25
 ```
 
+The last nine are only pushed here, not offered for triggers: `input_name` is
+the virtual input (two sources on one HDMI port have the same `input`), `title`
+the film's file name, `lock` the shape lock as `ASPECT` reports it, `ratio` the
+film's exact ratio once it has lasted (also 1.78 to 1.85, which is the same
+`aspect`), `signal` whether the HDMI input finds one (`locked`, `none`),
+`format` and `output` the signal in and out. `-` means none. Ignore events you do not know: more may be added.
+
 So a control system can keep one connection open, send commands and react to
-events on the same socket. Settings names are the ones in the config file and
+events on the same socket. While the
+picture engine restarts (an update), commands that need it answer `ERROR engine
+not reachable ...` and the connection stays. A client that takes no data for
+two seconds, or does not answer on the network for about a minute, is dropped.
+Settings names are the ones in the config file and
 the REST API (`docs/ui.md`, "Geometry settings in JSON" and `GET /api/schema`).
 
 Try it from a terminal:
@@ -142,3 +173,20 @@ trust, or turn the server off on the Room tab.
 
 For anything beyond these commands, the REST API (`docs/ui.md`) offers every
 setting and feature over HTTP.
+
+### Messages on the picture
+
+```
+MESSAGE Somebody is at the front door
+MESSAGE seconds=10 color=FF9040 at=top Front door\nSomebody is there
+MESSAGE seconds=2 level=45 Volume 45
+MESSAGE
+```
+
+Options come first, in any order: `seconds` (5; up to 3600), `color` (RRGGBB),
+`at` (`bottom` or `top`), `opacity` of the panel behind the text (88, in
+percent) and `level` (draws a bar filled that far, in percent). `\n` in the
+text starts a second line; 400 bytes at most. A new message takes the place of
+the one before. Messages show over films, Kodi's menus and HDMI sources, not
+over Kestrel's own menu, and not on a black screen with no input: one sent then
+is not kept for later.

@@ -1,0 +1,14 @@
+{
+  "domain": "kestrel",
+  "name": "Kestrel Video Processor",
+  "codeowners": [
+    "@acmodak"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/acmodak/kestrel-video-processor/blob/main/docs/integrations.md",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/acmodak/kestrel-video-processor/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}
