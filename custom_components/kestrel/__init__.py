@@ -25,6 +25,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.MEDIA_PLAYER,
+    Platform.NOTIFY,
     Platform.NUMBER,
     Platform.REMOTE,
     Platform.SELECT,
@@ -41,20 +42,41 @@ def update_signal(entry: ConfigEntry) -> str:
     return f"{DOMAIN}_{entry.entry_id}"
 
 
+def message_text(message: str, title: str | None) -> str:
+    """Two lines at most, as Kestrel takes them."""
+    lines = [" ".join(t.split()) for t in (title or "", *message.split("\n", 1))]
+    lines = [t for t in lines if t]
+    return "\\n".join([lines[0], " ".join(lines[1:])]) if len(lines) > 1 else "".join(lines)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the action for everything that has no entity."""
 
-    async def send(call: ServiceCall) -> ServiceResponse:
+    async def ask(call: ServiceCall, command: str) -> str:
         entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])
         if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
             raise ServiceValidationError("Choose a Kestrel that is set up and loaded")
         client: KestrelClient = entry.runtime_data
         try:
-            reply = await client.command(call.data["command"])
+            reply = await client.command(command)
         except (KestrelError, CannotConnect, InvalidAuth) as err:
             raise HomeAssistantError(f"Kestrel: {err}") from err
         client.refresh_soon()
+        return reply
+
+    async def send(call: ServiceCall) -> ServiceResponse:
+        reply = await ask(call, call.data["command"])
         return {"reply": reply} if call.return_response else None
+
+    async def show(call: ServiceCall) -> None:
+        d = call.data
+        text = message_text(d["message"], d.get("title"))
+        options = f"seconds={d['seconds']} at={d['position']} opacity={d['background']}"
+        if "color" in d:
+            options += " color=" + "".join(f"{c:02X}" for c in d["color"])
+        if "level" in d:
+            options += f" level={d['level']}"
+        await ask(call, f"MESSAGE {options} {text}")
 
     hass.services.async_register(
         DOMAIN,
@@ -64,6 +86,26 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             {vol.Required("config_entry_id"): cv.string, vol.Required("command"): cv.string}
         ),
         supports_response=SupportsResponse.OPTIONAL,
+    )
+    percent = vol.All(vol.Coerce(int), vol.Range(0, 100))
+    hass.services.async_register(
+        DOMAIN,
+        "show_message",
+        show,
+        schema=vol.Schema(
+            {
+                vol.Required("config_entry_id"): cv.string,
+                vol.Required("message"): cv.string,
+                vol.Optional("title"): cv.string,
+                vol.Optional("seconds", default=5): vol.All(vol.Coerce(int), vol.Range(1, 3600)),
+                vol.Optional("position", default="bottom"): vol.In(["bottom", "top"]),
+                vol.Optional("background", default=88): percent,
+                vol.Optional("color"): vol.All(
+                    vol.ExactSequence([vol.All(vol.Coerce(int), vol.Range(0, 255))] * 3)
+                ),
+                vol.Optional("level"): percent,
+            }
+        ),
     )
     return True
 

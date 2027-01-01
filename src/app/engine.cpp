@@ -596,7 +596,7 @@ void Engine::apply_settings_if_changed()
     if (std::string lt = lock_text(settings_.aspect); lt != shown_lock_) {
         if (source_ && settings_.input.source != "patterns" && settings_.input.source != "kodi") {
             KLOGI("engine", "%s", lt.c_str());
-            toast_ = lt;
+            toast_ = {.text = lt};
             toast_until_ = now() + 2.5;
         }
         shown_lock_ = lt;
@@ -2540,7 +2540,15 @@ void Engine::update_osd()
     const double t = now();
     if (menu_.open() && t - osd_last_key_ > 30.0)
         menu_.close();
-    if (!menu_.open() && t < toast_until_ && !toast_.empty()) {
+    {
+        std::lock_guard<std::mutex> lk(keys_m_);
+        if (injected_toast_) {
+            toast_ = std::move(injected_toast_->first);
+            toast_until_ = injected_toast_->second;
+            injected_toast_.reset();
+        }
+    }
+    if (!menu_.open() && t < toast_until_ && !toast_.text.empty()) {
         if (!toast_shown_ || toast_drawn_ != toast_) {
             MenuView v;
             v.toast = toast_;
@@ -3502,6 +3510,29 @@ json Engine::handle(const json &req)
             return {{"ok", false}, {"error", "unknown key"}};
         std::lock_guard<std::mutex> lk(keys_m_);
         injected_keys_.push_back(k);
+        return {{"ok", true}};
+    }
+    if (cmd == "message") {
+        // A short message on the screen (volume, a doorbell), one or two lines.
+        // It takes the place of the one before; no text takes it away. Not
+        // kept for later: the menu, when open, comes first.
+        Toast m;
+        m.text = req.value("text", std::string());
+        m.color = req.value("color", std::string());
+        m.top = req.value("top", false);
+        m.opacity = req.value("opacity", m.opacity);
+        m.level = req.value("level", -1.0f);
+        const double seconds = req.value("seconds", 5.0);
+        if (m.text.size() > 400)
+            return {{"ok", false}, {"error", "text too long (400 bytes)"}};
+        if (!m.color.empty() && (m.color.size() != 6 || m.color.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos))
+            return {{"ok", false}, {"error", "color: six hex digits, RRGGBB"}};
+        if (!(seconds > 0 && seconds <= 3600) || !(m.opacity >= 0 && m.opacity <= 1) || !(m.level <= 1))
+            return {{"ok", false}, {"error", "seconds up to 3600, opacity and level 0 to 1"}};
+        std::lock_guard<std::mutex> lk(keys_m_);
+        // Counted from now: one sent while nothing is shown must not turn up
+        // with the next film.
+        injected_toast_ = {std::move(m), now() + seconds};
         return {{"ok", true}};
     }
     if (cmd == "projector") {

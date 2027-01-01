@@ -55,11 +55,43 @@ std::string OsdRenderer::script(const MenuView &v, int W, int H)
                  alpha, w, w, h, h);
         return std::string(b);
     };
-    if (!v.toast.empty()) { // a short message at the bottom, in the middle
-        const int tw = 760, th = 84, tx = (W - tw) / 2, ty = H - th - 70;
-        ev(0, box(tx, ty, tw, th, kPanel, "&H20&"));
-        snprintf(b, sizeof b, "{\\an5\\pos(%d,%d)\\fs42\\1c%s}", W / 2, ty + th / 2, kInk);
-        ev(2, b + clean(v.toast));
+    if (!v.toast.text.empty()) { // a short message in the middle, at the bottom or the top
+        const Toast &m = v.toast;
+        std::vector<std::string> lines;
+        size_t widest = 1;
+        const size_t nl = m.text.find('\n');
+        lines.push_back(clean(m.text.substr(0, nl)));
+        if (nl != std::string::npos)
+            lines.push_back(clean(m.text.substr(nl + 1)));
+        for (auto &l : lines)
+            widest = std::max(widest, size_t(std::count_if(l.begin(), l.end(), [](char c) { return (c & 0xC0) != 0x80; })));
+        // The panel grows with the text; then the text shrinks to fit it.
+        const int room = std::max(200, W - 80 - 2 * pad);
+        const int fs = std::clamp(int(room / (0.66 * double(widest))), 18, 42);
+        const int tw = std::min(W - 80, std::max(760, int(0.66 * fs * double(widest)) + 2 * pad));
+        const bool bar = m.level >= 0;
+        const int line_h = 54, bar_h = bar ? 30 : 0;
+        const int th = 30 + line_h * int(lines.size()) + bar_h;
+        const int tx = (W - tw) / 2, ty = m.top ? 70 : H - th - 70;
+        char alpha[8], color[16];
+        snprintf(alpha, sizeof alpha, "&H%02X&", int(std::lround((1 - std::clamp(m.opacity, 0.0f, 1.0f)) * 255)));
+        ev(0, box(tx, ty, tw, th, kPanel, alpha));
+        const char *ink = kInk;
+        if (m.color.size() == 6) { // ASS wants blue first
+            snprintf(color, sizeof color, "&H%s%s%s&", m.color.substr(4, 2).c_str(), m.color.substr(2, 2).c_str(),
+                     m.color.substr(0, 2).c_str());
+            ink = color;
+        }
+        for (size_t i = 0; i < lines.size(); i++) {
+            snprintf(b, sizeof b, "{\\an5\\pos(%d,%d)\\fs%d\\1c%s}", W / 2, ty + 15 + line_h / 2 + int(i) * line_h, fs, ink);
+            ev(2, b + lines[i]);
+        }
+        if (bar) {
+            const int bx = tx + pad, bw = tw - 2 * pad, by = ty + th - 30;
+            ev(1, box(bx, by, bw, 10, kInk2, "&HA0&"));
+            if (const int fill = int(std::lround(std::min(m.level, 1.0f) * bw)); fill > 0)
+                ev(2, box(bx, by, fill, 10, m.color.size() == 6 ? ink : kAccent, "&H00&"));
+        }
         return s;
     }
     ev(0, box(x0, y0, pw, ph, kPanel, "&H06&"));

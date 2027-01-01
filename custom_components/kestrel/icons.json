@@ -1,19 +1,98 @@
 {
   "entity": {
-    "binary_sensor": { "game": { "default": "mdi:gamepad-variant-outline" } },
-    "button": { "lens": { "default": "mdi:camera-iris" }, "save": { "default": "mdi:content-save" } },
-    "number": { "brightness": { "default": "mdi:brightness-6" } },
-    "select": { "lock": { "default": "mdi:aspect-ratio" }, "profile": { "default": "mdi:tune-variant" } },
-    "sensor": {
-      "content": { "default": "mdi:hdr" },
-      "shape": { "default": "mdi:aspect-ratio" },
-      "playback": { "default": "mdi:play-circle-outline" },
-      "input": { "default": "mdi:video-input-hdmi" },
-      "ratio": { "default": "mdi:aspect-ratio" },
-      "resolution": { "default": "mdi:monitor-screenshot" },
-      "frame_rate": { "default": "mdi:filmstrip" }
+    "binary_sensor": {
+      "game": {
+        "default": "mdi:gamepad-variant-outline"
+      }
     },
-    "switch": { "motion": { "default": "mdi:motion-outline" } }
+    "button": {
+      "lens": {
+        "default": "mdi:camera-iris"
+      },
+      "save": {
+        "default": "mdi:content-save"
+      },
+      "undo": {
+        "default": "mdi:undo"
+      }
+    },
+    "number": {
+      "brightness": {
+        "default": "mdi:brightness-6"
+      }
+    },
+    "select": {
+      "lock": {
+        "default": "mdi:aspect-ratio"
+      },
+      "profile": {
+        "default": "mdi:tune-variant"
+      },
+      "pattern": {
+        "default": "mdi:checkerboard"
+      },
+      "fill": {
+        "default": "mdi:fit-to-screen-outline"
+      },
+      "subtitles": {
+        "default": "mdi:subtitles-outline"
+      },
+      "compare": {
+        "default": "mdi:compare"
+      },
+      "game_mode": {
+        "default": "mdi:gamepad-variant-outline"
+      }
+    },
+    "sensor": {
+      "content": {
+        "default": "mdi:hdr"
+      },
+      "shape": {
+        "default": "mdi:aspect-ratio"
+      },
+      "playback": {
+        "default": "mdi:play-circle-outline"
+      },
+      "input": {
+        "default": "mdi:video-input-hdmi"
+      },
+      "ratio": {
+        "default": "mdi:aspect-ratio"
+      },
+      "resolution": {
+        "default": "mdi:monitor-screenshot"
+      },
+      "frame_rate": {
+        "default": "mdi:filmstrip"
+      },
+      "film_ends": {
+        "default": "mdi:clock-end"
+      },
+      "delay": {
+        "default": "mdi:timer-outline"
+      },
+      "output_mode": {
+        "default": "mdi:projector"
+      }
+    },
+    "switch": {
+      "motion": {
+        "default": "mdi:motion-outline"
+      }
+    },
+    "notify": {
+      "message": {
+        "default": "mdi:message-text-outline"
+      }
+    }
   },
-  "services": { "send_command": { "service": "mdi:console" } }
+  "services": {
+    "send_command": {
+      "service": "mdi:console"
+    },
+    "show_message": {
+      "service": "mdi:message-text-outline"
+    }
+  }
 }

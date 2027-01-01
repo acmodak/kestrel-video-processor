@@ -3,7 +3,11 @@
     "step": {
       "user": {
         "description": "Kestrel's automation server must be on (web UI, Room page; it is on by default).",
-        "data": { "host": "Address", "port": "Port", "password": "Password" },
+        "data": {
+          "host": "Address",
+          "port": "Port",
+          "password": "Password"
+        },
         "data_description": {
           "host": "IP address or name of the Kestrel box.",
           "port": "The automation server's port, 44077 unless changed on the Room page. Not the web UI's port.",
@@ -12,12 +16,18 @@
       },
       "reconfigure": {
         "description": "Enter the password again if one is set.",
-        "data": { "host": "Address", "port": "Port", "password": "Password" }
+        "data": {
+          "host": "Address",
+          "port": "Port",
+          "password": "Password"
+        }
       },
       "reauth_confirm": {
         "title": "Kestrel password",
         "description": "Kestrel's password was set or changed.",
-        "data": { "password": "Password" }
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -31,32 +41,306 @@
     }
   },
   "entity": {
-    "binary_sensor": { "game": { "name": "Game mode" } },
-    "button": { "save": { "name": "Save settings" }, "lens": { "name": "Lens memory {number}" } },
-    "number": { "brightness": { "name": "Tone mapping brightness" } },
-    "remote": { "remote": { "name": "Remote" } },
+    "binary_sensor": {
+      "game": {
+        "name": "Game mode"
+      },
+      "signal": {
+        "name": "HDMI signal"
+      },
+      "unsaved": {
+        "name": "Unsaved changes"
+      }
+    },
+    "button": {
+      "save": {
+        "name": "Save settings"
+      },
+      "lens": {
+        "name": "Lens memory {number}"
+      },
+      "undo": {
+        "name": "Undo unsaved changes"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Tone mapping brightness"
+      },
+      "saturation": {
+        "name": "Saturation"
+      },
+      "contrast": {
+        "name": "Contrast"
+      },
+      "shadows": {
+        "name": "Shadows"
+      },
+      "motion_strength": {
+        "name": "Smooth motion strength"
+      },
+      "sound_delay": {
+        "name": "Film sound delay"
+      },
+      "mask_top": {
+        "name": "Mask top"
+      },
+      "mask_bottom": {
+        "name": "Mask bottom"
+      },
+      "mask_left": {
+        "name": "Mask left"
+      },
+      "mask_right": {
+        "name": "Mask right"
+      }
+    },
+    "remote": {
+      "remote": {
+        "name": "Remote"
+      }
+    },
     "select": {
-      "lock": { "name": "Shape lock", "state": { "auto": "Follow the film", "hold": "Hold this shape", "widen": "Only go wider" } },
-      "profile": { "name": "Load profile" }
+      "lock": {
+        "name": "Shape lock",
+        "state": {
+          "auto": "Follow the film",
+          "hold": "Hold this shape",
+          "widen": "Only go wider"
+        }
+      },
+      "profile": {
+        "name": "Load profile"
+      },
+      "fill": {
+        "name": "Fill the screen",
+        "state": {
+          "fit": "Show all of the film",
+          "fill_height": "Fill the height",
+          "fill_width": "Fill the width",
+          "nls": "Stretch the sides",
+          "crop_fill": "Cut off what does not fit"
+        }
+      },
+      "curve": {
+        "name": "Tone mapping curve",
+        "state": {
+          "kestrel": "Kestrel",
+          "spline": "Spline",
+          "bt2390": "BT.2390",
+          "bt2446a": "BT.2446a",
+          "reinhard": "Reinhard",
+          "mobius": "Mobius",
+          "hable": "Hable",
+          "clip": "Clip"
+        }
+      },
+      "upscaler": {
+        "name": "AI upscaling",
+        "state": {
+          "off": "Off",
+          "artcnn_c4f16": "Fast",
+          "artcnn_c4f32": "Fine"
+        }
+      },
+      "game_mode": {
+        "name": "Game mode",
+        "state": {
+          "auto": "Automatic",
+          "on": "On",
+          "off": "Off"
+        }
+      },
+      "subtitles": {
+        "name": "Subtitles",
+        "state": {
+          "auto": "Automatic",
+          "off": "Off",
+          "forced": "Forced only",
+          "on": "On"
+        }
+      },
+      "lens_follow": {
+        "name": "Lens memories follow",
+        "state": {
+          "film": "The film",
+          "always": "Always",
+          "off": "Off"
+        }
+      },
+      "compare": {
+        "name": "Compare",
+        "state": {
+          "off": "Off",
+          "original": "With the unprocessed picture"
+        }
+      },
+      "pattern": {
+        "name": "Test pattern",
+        "state": {
+          "off": "Off",
+          "black_clipping": "Black clipping",
+          "white_clipping": "White clipping",
+          "grey_steps": "Grey steps",
+          "grey_ramp": "Grey ramp",
+          "colour_bars": "Colour bars",
+          "colour_saturation": "Colour saturation",
+          "sharpness": "Sharpness",
+          "framing": "Framing",
+          "window": "Window",
+          "full_field": "Full field",
+          "hdr_highlights": "HDR highlights"
+        }
+      }
     },
     "sensor": {
-      "content": { "name": "Content", "state": { "hdr": "HDR", "sdr": "SDR" } },
-      "shape": { "name": "Film shape", "state": { "narrow": "Narrow (up to 1.9)", "medium": "Medium (1.9 to 2.2)", "wide": "Scope (2.2 and wider)" } },
-      "playback": { "name": "Playback", "state": { "playing": "Playing", "paused": "Paused", "ended": "Ended", "menu": "Kodi menus", "idle": "Idle" } },
-      "input": { "name": "Input type", "state": { "file": "Film file", "decklink": "DeckLink", "v4l2": "Capture device", "kodi": "Kodi", "patterns": "Test patterns", "testpattern": "Test picture", "idle": "None" } },
-      "ratio": { "name": "Film ratio" },
-      "resolution": { "name": "Source resolution" },
-      "frame_rate": { "name": "Source frame rate" }
+      "content": {
+        "name": "Content",
+        "state": {
+          "hdr": "HDR",
+          "sdr": "SDR"
+        }
+      },
+      "shape": {
+        "name": "Film shape",
+        "state": {
+          "narrow": "Narrow (up to 1.9)",
+          "medium": "Medium (1.9 to 2.2)",
+          "wide": "Scope (2.2 and wider)"
+        }
+      },
+      "playback": {
+        "name": "Playback",
+        "state": {
+          "playing": "Playing",
+          "paused": "Paused",
+          "ended": "Ended",
+          "menu": "Kodi menus",
+          "idle": "Idle"
+        }
+      },
+      "input": {
+        "name": "Input type",
+        "state": {
+          "file": "Film file",
+          "decklink": "DeckLink",
+          "v4l2": "Capture device",
+          "kodi": "Kodi",
+          "patterns": "Test patterns",
+          "testpattern": "Test picture",
+          "idle": "None"
+        }
+      },
+      "ratio": {
+        "name": "Film ratio"
+      },
+      "resolution": {
+        "name": "Source resolution"
+      },
+      "frame_rate": {
+        "name": "Source frame rate"
+      },
+      "detected_ratio": {
+        "name": "Detected ratio"
+      },
+      "mastering": {
+        "name": "HDR mastering peak"
+      },
+      "max_cll": {
+        "name": "HDR MaxCLL"
+      },
+      "max_fall": {
+        "name": "HDR MaxFALL"
+      },
+      "output_resolution": {
+        "name": "Output resolution"
+      },
+      "output_rate": {
+        "name": "Output rate"
+      },
+      "delay": {
+        "name": "Picture delay"
+      },
+      "film_ends": {
+        "name": "Film ends"
+      },
+      "output_mode": {
+        "name": "Output format",
+        "state": {
+          "sdr_bt709": "SDR, BT.709",
+          "sdr_bt2020": "SDR, BT.2020",
+          "hdr10": "HDR10"
+        }
+      }
     },
-    "switch": { "motion": { "name": "Smooth motion" } }
+    "switch": {
+      "motion": {
+        "name": "Smooth motion"
+      },
+      "tone_mapping": {
+        "name": "Tone mapping"
+      },
+      "deband": {
+        "name": "Smooth banding"
+      }
+    },
+    "notify": {
+      "message": {
+        "name": "On-screen message"
+      }
+    }
   },
   "services": {
     "send_command": {
       "name": "Send command",
       "description": "Sends one line of Kestrel's automation protocol, for anything without an entity.",
       "fields": {
-        "config_entry_id": { "name": "Kestrel", "description": "The box to send it to." },
-        "command": { "name": "Command", "description": "For example PICTUREMODE 0C, PATTERN framing or GET tonemap.knee." }
+        "config_entry_id": {
+          "name": "Kestrel",
+          "description": "The box to send it to."
+        },
+        "command": {
+          "name": "Command",
+          "description": "For example PICTUREMODE 0C, PATTERN framing or GET tonemap.knee."
+        }
+      }
+    },
+    "show_message": {
+      "name": "Show message",
+      "description": "Shows one or two lines on the picture, over films, Kodi and HDMI sources.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Kestrel",
+          "description": "The box to show it on."
+        },
+        "message": {
+          "name": "Message",
+          "description": "The text. An empty one takes away the message shown."
+        },
+        "title": {
+          "name": "Title",
+          "description": "A first line above the message."
+        },
+        "seconds": {
+          "name": "Seconds",
+          "description": "How long it stays."
+        },
+        "position": {
+          "name": "Position",
+          "description": "At the bottom or the top of the screen."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Of the text and the bar."
+        },
+        "background": {
+          "name": "Background",
+          "description": "How solid the panel behind the text is."
+        },
+        "level": {
+          "name": "Level",
+          "description": "Draws a bar filled this far, for a volume."
+        }
       }
     }
   }

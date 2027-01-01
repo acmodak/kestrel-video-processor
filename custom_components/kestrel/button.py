@@ -19,7 +19,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: KestrelConfigEntry, add: AddConfigEntryEntitiesCallback
 ) -> None:
     """Add the entities."""
-    add([SaveButton(entry, "save"), *(LensButton(entry, n + 1) for n in range(LENS_MEMORIES))])
+    add([SaveButton(entry, "save"), UndoButton(entry, "undo"), *(LensButton(entry, n + 1) for n in range(LENS_MEMORIES))])
 
 
 class SaveButton(KestrelEntity, ButtonEntity):
@@ -31,6 +31,17 @@ class SaveButton(KestrelEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Save."""
         await self.send("SAVE", refresh=False)
+
+
+class UndoButton(KestrelEntity, ButtonEntity):
+    """Back to the settings as last saved."""
+
+    _attr_translation_key = "undo"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    async def async_press(self) -> None:
+        """Undo."""
+        await self.send("REVERT")
 
 
 class LensButton(KestrelEntity, ButtonEntity):

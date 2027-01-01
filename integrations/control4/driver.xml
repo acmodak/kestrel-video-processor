@@ -8,7 +8,7 @@
   <model>Kestrel</model>
   <created>12/31/2026 12:00 PM</created>
   <modified>12/31/2026 12:00 PM</modified>
-  <version>1</version>
+  <version>2</version>
   <small image_source="c4z">icons/device_sm.png</small>
   <large image_source="c4z">icons/device_lg.png</large>
   <control>lua_gen</control>
@@ -19,6 +19,7 @@
   </composer_categories>
   <proxies>
     <proxy proxybindingid="5001" name="Kestrel" primary="True" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
+    <proxy proxybindingid="5002" name="Kestrel HDMI Inputs" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">avswitch</proxy>
   </proxies>
   <capabilities>
     <has_pause>true</has_pause>
@@ -26,6 +27,13 @@
     <has_skip_rev>true</has_skip_rev>
     <has_scan_fwd>true</has_scan_fwd>
     <has_scan_rev>true</has_scan_rev>
+    <has_discrete_input_select>True</has_discrete_input_select>
+    <has_toad_input_select>True</has_toad_input_select>
+    <has_video_signal_sense>False</has_video_signal_sense>
+    <video_provider_count>1</video_provider_count>
+    <video_consumer_count>8</video_consumer_count>
+    <audio_provider_count>1</audio_provider_count>
+    <audio_consumer_count>8</audio_consumer_count>
   </capabilities>
   <connections>
     <connection>
@@ -46,7 +54,7 @@
     <connection proxybindingid="5001">
       <id>2000</id>
       <facing>6</facing>
-      <connectionname>HDMI Out</connectionname>
+      <connectionname>Player Out</connectionname>
       <type>5</type>
       <consumer>False</consumer>
       <audiosource>False</audiosource>
@@ -61,7 +69,7 @@
     <connection proxybindingid="5001">
       <id>4000</id>
       <facing>6</facing>
-      <connectionname>HDMI Audio Out</connectionname>
+      <connectionname>Player Audio Out</connectionname>
       <type>6</type>
       <consumer>False</consumer>
       <audiosource>True</audiosource>
@@ -88,6 +96,291 @@
         </class>
         <class>
           <classname>AUDIO_SELECTION</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection>
+      <id>5002</id>
+      <facing>6</facing>
+      <connectionname>Kestrel HDMI Inputs</connectionname>
+      <type>2</type>
+      <consumer>False</consumer>
+      <audiosource>False</audiosource>
+      <videosource>False</videosource>
+      <linelevel>False</linelevel>
+      <classes>
+        <class>
+          <classname>AVSWITCH</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1000</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 1</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1001</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 2</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1002</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 3</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1003</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 4</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1004</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 5</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1005</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 6</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1006</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 7</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>1007</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 8</connectionname>
+      <type>5</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3000</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 1 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3001</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 2 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3002</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 3 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3003</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 4 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3004</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 5 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3005</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 6 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3006</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 7 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>3007</id>
+      <facing>6</facing>
+      <connectionname>HDMI In 8 Audio</connectionname>
+      <type>6</type>
+      <consumer>True</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>2001</id>
+      <facing>6</facing>
+      <connectionname>Kestrel HDMI Out</connectionname>
+      <type>5</type>
+      <consumer>False</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5002">
+      <id>4001</id>
+      <facing>6</facing>
+      <connectionname>Kestrel HDMI Out Audio</connectionname>
+      <type>6</type>
+      <consumer>False</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
         </class>
       </classes>
     </connection>
@@ -147,6 +440,149 @@
         <tooltip>Only when a password is set on Kestrel's Security page.</tooltip>
       </property>
       <property>
+        <name>Kestrel Inputs</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+        <tooltip>The inputs as named on Kestrel's Input page.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 1</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 1.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 2</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 2.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 3</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 3.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 4</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 4.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 5</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 5.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 6</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 6.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 7</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 7.</tooltip>
+      </property>
+      <property>
+        <name>HDMI In 8</name>
+        <type>DYNAMIC_LIST</type>
+        <default>Same place in Kestrel's list</default>
+        <readonly>false</readonly>
+        <tooltip>The Kestrel input to choose when Control4 switches to HDMI In 8.</tooltip>
+      </property>
+      <property>
+        <name>Show Room Volume</name>
+        <type>LIST</type>
+        <default>Off</default>
+        <readonly>false</readonly>
+        <tooltip>Shows the room's volume on the picture when it changes.</tooltip>
+        <items>
+          <item>Off</item>
+          <item>On</item>
+        </items>
+      </property>
+      <property>
+        <name>Show Room Mute</name>
+        <type>LIST</type>
+        <default>Off</default>
+        <readonly>false</readonly>
+        <tooltip>Shows Mute on the picture for as long as the room is muted.</tooltip>
+        <items>
+          <item>Off</item>
+          <item>On</item>
+        </items>
+      </property>
+      <property>
+        <name>Message Seconds</name>
+        <type>RANGED_INTEGER</type>
+        <default>5</default>
+        <readonly>false</readonly>
+        <minimum>1</minimum>
+        <maximum>60</maximum>
+      </property>
+      <property>
+        <name>Message Color</name>
+        <type>LIST</type>
+        <default>White</default>
+        <readonly>false</readonly>
+        <items>
+          <item>White</item>
+          <item>Yellow</item>
+          <item>Orange</item>
+          <item>Red</item>
+          <item>Green</item>
+          <item>Blue</item>
+          <item>Custom</item>
+        </items>
+      </property>
+      <property>
+        <name>Custom Message Color</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>false</readonly>
+        <tooltip>Six hex digits, RRGGBB, for the color Custom.</tooltip>
+      </property>
+      <property>
+        <name>Message Position</name>
+        <type>LIST</type>
+        <default>Bottom</default>
+        <readonly>false</readonly>
+        <items>
+          <item>Bottom</item>
+          <item>Top</item>
+        </items>
+      </property>
+      <property>
+        <name>Message Background</name>
+        <type>RANGED_INTEGER</type>
+        <default>88</default>
+        <readonly>false</readonly>
+        <tooltip>How solid the panel behind a message is: 0 none, 100 solid.</tooltip>
+        <minimum>0</minimum>
+        <maximum>100</maximum>
+      </property>
+      <property>
+        <name>Nearly Over Minutes</name>
+        <type>RANGED_INTEGER</type>
+        <default>5</default>
+        <readonly>false</readonly>
+        <tooltip>How long before the end of a film the event Film Nearly Over comes.</tooltip>
+        <minimum>1</minimum>
+        <maximum>30</maximum>
+      </property>
+      <property>
         <name>Debug</name>
         <type>LIST</type>
         <default>Off</default>
@@ -161,6 +597,14 @@
       <action>
         <name>Connect again</name>
         <command>Reconnect</command>
+      </action>
+      <action>
+        <name>Show a test message on the screen</name>
+        <command>TestMessage</command>
+      </action>
+      <action>
+        <name>Print everything known (Lua tab)</name>
+        <command>ShowState</command>
       </action>
     </actions>
     <commands>
@@ -288,6 +732,467 @@
           </param>
         </params>
       </command>
+      <command>
+        <name>Change Input</name>
+        <description>Go to the PARAM1 input on NAME</description>
+        <sort_order>12</sort_order>
+        <params>
+          <param>
+            <name>Direction</name>
+            <type>LIST</type>
+            <items>
+              <item>Next</item>
+              <item>Previous</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Press Key</name>
+        <description>Press PARAM1 on NAME</description>
+        <sort_order>13</sort_order>
+        <params>
+          <param>
+            <name>Key</name>
+            <type>LIST</type>
+            <items>
+              <item>Menu</item>
+              <item>Info</item>
+              <item>Up</item>
+              <item>Down</item>
+              <item>Left</item>
+              <item>Right</item>
+              <item>OK</item>
+              <item>Back</item>
+              <item>Kestrel menu</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Play Film</name>
+        <description>Play the film on NAME</description>
+        <sort_order>14</sort_order>
+      </command>
+      <command>
+        <name>Pause Film</name>
+        <description>Pause the film on NAME</description>
+        <sort_order>15</sort_order>
+      </command>
+      <command>
+        <name>Jump In Film</name>
+        <description>Jump PARAM1 seconds in the film on NAME</description>
+        <sort_order>16</sort_order>
+        <params>
+          <param>
+            <name>Seconds</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>-3600</minimum>
+            <maximum>3600</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Show Message</name>
+        <description>Show &quot;PARAM1&quot; on NAME</description>
+        <sort_order>17</sort_order>
+        <params>
+          <param>
+            <name>Text</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Show Two Lines</name>
+        <description>Show &quot;PARAM1&quot; and &quot;PARAM2&quot; on NAME</description>
+        <sort_order>18</sort_order>
+        <params>
+          <param>
+            <name>Line 1</name>
+            <type>STRING</type>
+          </param>
+          <param>
+            <name>Line 2</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Show Message With Options</name>
+        <description>Show &quot;PARAM1&quot; on NAME in PARAM2 for PARAM3 seconds at the PARAM4</description>
+        <sort_order>19</sort_order>
+        <params>
+          <param>
+            <name>Text</name>
+            <type>STRING</type>
+          </param>
+          <param>
+            <name>Color</name>
+            <type>LIST</type>
+            <items>
+              <item>White</item>
+              <item>Yellow</item>
+              <item>Orange</item>
+              <item>Red</item>
+              <item>Green</item>
+              <item>Blue</item>
+              <item>Custom</item>
+            </items>
+          </param>
+          <param>
+            <name>Seconds</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>1</minimum>
+            <maximum>3600</maximum>
+          </param>
+          <param>
+            <name>Position</name>
+            <type>LIST</type>
+            <items>
+              <item>Bottom</item>
+              <item>Top</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Show Volume</name>
+        <description>Show volume PARAM1 on NAME</description>
+        <sort_order>20</sort_order>
+        <params>
+          <param>
+            <name>Level</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>0</minimum>
+            <maximum>100</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Show Mute</name>
+        <description>Show Mute on NAME: PARAM1</description>
+        <sort_order>21</sort_order>
+        <params>
+          <param>
+            <name>State</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Clear Message</name>
+        <description>Take the message off NAME</description>
+        <sort_order>22</sort_order>
+      </command>
+      <command>
+        <name>Fill The Screen</name>
+        <description>How NAME fills the screen: PARAM1</description>
+        <sort_order>23</sort_order>
+        <params>
+          <param>
+            <name>How</name>
+            <type>LIST</type>
+            <items>
+              <item>Show all of the film</item>
+              <item>Fill the height</item>
+              <item>Fill the width</item>
+              <item>Stretch the sides</item>
+              <item>Cut off what does not fit</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Screen Shape</name>
+        <description>Set the screen shape of NAME to PARAM1</description>
+        <sort_order>24</sort_order>
+        <params>
+          <param>
+            <name>Ratio</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>1</minimum>
+            <maximum>3</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Mask An Edge</name>
+        <description>Mask the PARAM1 edge of NAME by PARAM2 percent</description>
+        <sort_order>25</sort_order>
+        <params>
+          <param>
+            <name>Edge</name>
+            <type>LIST</type>
+            <items>
+              <item>Top</item>
+              <item>Bottom</item>
+              <item>Left</item>
+              <item>Right</item>
+            </items>
+          </param>
+          <param>
+            <name>Percent</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>0</minimum>
+            <maximum>45</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Anamorphic Lens</name>
+        <description>Set the lens factor of NAME to PARAM1</description>
+        <sort_order>26</sort_order>
+        <params>
+          <param>
+            <name>Factor</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>1</minimum>
+            <maximum>2</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Lens Memories Follow</name>
+        <description>Lens memories on NAME follow: PARAM1</description>
+        <sort_order>27</sort_order>
+        <params>
+          <param>
+            <name>What</name>
+            <type>LIST</type>
+            <items>
+              <item>The film</item>
+              <item>Always</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Tone Mapping</name>
+        <description>Turn tone mapping on NAME PARAM1</description>
+        <sort_order>28</sort_order>
+        <params>
+          <param>
+            <name>State</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Tone Mapping Curve</name>
+        <description>Use the tone mapping curve PARAM1 on NAME</description>
+        <sort_order>29</sort_order>
+        <params>
+          <param>
+            <name>Curve</name>
+            <type>LIST</type>
+            <items>
+              <item>Kestrel</item>
+              <item>Spline</item>
+              <item>BT.2390</item>
+              <item>BT.2446a</item>
+              <item>Reinhard</item>
+              <item>Mobius</item>
+              <item>Hable</item>
+              <item>Clip</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Step Brightness</name>
+        <description>Change the NAME tone mapping brightness by PARAM1 stops</description>
+        <sort_order>30</sort_order>
+        <params>
+          <param>
+            <name>Stops</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>-1</minimum>
+            <maximum>1</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Picture Look</name>
+        <description>Set PARAM1 on NAME to PARAM2</description>
+        <sort_order>31</sort_order>
+        <params>
+          <param>
+            <name>Control</name>
+            <type>LIST</type>
+            <items>
+              <item>Saturation</item>
+              <item>Contrast</item>
+              <item>Shadows</item>
+            </items>
+          </param>
+          <param>
+            <name>Value</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>-1</minimum>
+            <maximum>1</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Smooth Motion Strength</name>
+        <description>Set the smooth motion strength of NAME to PARAM1 percent</description>
+        <sort_order>32</sort_order>
+        <params>
+          <param>
+            <name>Percent</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>0</minimum>
+            <maximum>100</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>AI Upscaling</name>
+        <description>Set AI upscaling on NAME to PARAM1</description>
+        <sort_order>33</sort_order>
+        <params>
+          <param>
+            <name>Model</name>
+            <type>LIST</type>
+            <items>
+              <item>Off</item>
+              <item>Fast</item>
+              <item>Fine</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Smooth Banding</name>
+        <description>Turn smoothing of banding on NAME PARAM1</description>
+        <sort_order>34</sort_order>
+        <params>
+          <param>
+            <name>State</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Game Mode</name>
+        <description>Set game mode on NAME to PARAM1</description>
+        <sort_order>35</sort_order>
+        <params>
+          <param>
+            <name>Mode</name>
+            <type>LIST</type>
+            <items>
+              <item>Automatic</item>
+              <item>On</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Subtitles</name>
+        <description>Set subtitles on NAME to PARAM1</description>
+        <sort_order>36</sort_order>
+        <params>
+          <param>
+            <name>Show</name>
+            <type>LIST</type>
+            <items>
+              <item>Automatic</item>
+              <item>Off</item>
+              <item>Forced only</item>
+              <item>On</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Film Sound Delay</name>
+        <description>Delay the sound of films on NAME by PARAM1 ms</description>
+        <sort_order>37</sort_order>
+        <params>
+          <param>
+            <name>Milliseconds</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>-500</minimum>
+            <maximum>500</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Compare</name>
+        <description>Compare on NAME: PARAM1</description>
+        <sort_order>38</sort_order>
+        <params>
+          <param>
+            <name>With</name>
+            <type>LIST</type>
+            <items>
+              <item>Off</item>
+              <item>The unprocessed picture</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Test Pattern</name>
+        <description>Test pattern on NAME: PARAM1</description>
+        <sort_order>39</sort_order>
+        <params>
+          <param>
+            <name>Pattern</name>
+            <type>LIST</type>
+            <items>
+              <item>Off</item>
+              <item>Black clipping</item>
+              <item>White clipping</item>
+              <item>Grey steps</item>
+              <item>Grey ramp</item>
+              <item>Colour bars</item>
+              <item>Colour saturation</item>
+              <item>Sharpness</item>
+              <item>Framing</item>
+              <item>Window</item>
+              <item>Full field</item>
+              <item>HDR highlights</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Change Setting</name>
+        <description>Set PARAM1 of NAME to PARAM2</description>
+        <sort_order>40</sort_order>
+        <params>
+          <param>
+            <name>Setting</name>
+            <type>STRING</type>
+          </param>
+          <param>
+            <name>Value</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Undo Unsaved Changes</name>
+        <description>Undo the unsaved changes on NAME</description>
+        <sort_order>41</sort_order>
+      </command>
     </commands>
   </config>
   <events>
@@ -386,6 +1291,84 @@
       <name>Connection Lost</name>
       <description>When NAME loses its connection</description>
       <sort_order>16</sort_order>
+    </event>
+    <event>
+      <id>17</id>
+      <name>Ratio 1.33</name>
+      <description>When NAME gets a 1.33 picture</description>
+      <sort_order>17</sort_order>
+    </event>
+    <event>
+      <id>18</id>
+      <name>Ratio 1.66</name>
+      <description>When NAME gets a 1.66 picture</description>
+      <sort_order>18</sort_order>
+    </event>
+    <event>
+      <id>19</id>
+      <name>Ratio 1.78</name>
+      <description>When NAME gets a 1.78 (16:9) picture</description>
+      <sort_order>19</sort_order>
+    </event>
+    <event>
+      <id>20</id>
+      <name>Ratio 1.85</name>
+      <description>When NAME gets a 1.85 picture</description>
+      <sort_order>20</sort_order>
+    </event>
+    <event>
+      <id>21</id>
+      <name>Ratio 2.00</name>
+      <description>When NAME gets a 2.00 picture</description>
+      <sort_order>21</sort_order>
+    </event>
+    <event>
+      <id>22</id>
+      <name>Ratio 2.20</name>
+      <description>When NAME gets a 2.20 picture</description>
+      <sort_order>22</sort_order>
+    </event>
+    <event>
+      <id>23</id>
+      <name>Ratio 2.35 to 2.40</name>
+      <description>When NAME gets a picture from 2.35 to 2.40</description>
+      <sort_order>23</sort_order>
+    </event>
+    <event>
+      <id>24</id>
+      <name>Ratio 2.76</name>
+      <description>When NAME gets a 2.76 picture</description>
+      <sort_order>24</sort_order>
+    </event>
+    <event>
+      <id>25</id>
+      <name>Signal Found</name>
+      <description>When NAME finds a signal on its HDMI input</description>
+      <sort_order>25</sort_order>
+    </event>
+    <event>
+      <id>26</id>
+      <name>Signal Lost</name>
+      <description>When NAME loses the signal on its HDMI input</description>
+      <sort_order>26</sort_order>
+    </event>
+    <event>
+      <id>27</id>
+      <name>Source Format Changed</name>
+      <description>When NAME gets another resolution or frame rate</description>
+      <sort_order>27</sort_order>
+    </event>
+    <event>
+      <id>28</id>
+      <name>Output Format Changed</name>
+      <description>When NAME sends another resolution, rate or format</description>
+      <sort_order>28</sort_order>
+    </event>
+    <event>
+      <id>29</id>
+      <name>Film Nearly Over</name>
+      <description>When NAME comes near the end of a film</description>
+      <sort_order>29</sort_order>
     </event>
   </events>
 </devicedata>

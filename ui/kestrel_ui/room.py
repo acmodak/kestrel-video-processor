@@ -46,7 +46,7 @@ EVENTS = {
     "game": ["on", "off"],
 }
 # Pushed to automation clients only: free text, so no use as a trigger's value.
-PUSHED = ("input_name", "title", "lock")
+PUSHED = ("input_name", "title", "lock", "ratio", "signal", "format", "output", "motion", "brightness")
 ACTIONS = ("tcp", "udp", "http")
 DEFAULT_PORT = 44077
 SEND_TIMEOUT_S = 2  # a client that takes no data for this long is dropped
@@ -72,6 +72,72 @@ def one_line(text):
 def film_title(path):
     """A film's name from its file: no folder, no extension. "" for none."""
     return one_line(os.path.splitext(os.path.basename(path or ""))[0])
+
+
+def describe(status, settings):
+    """What INFO answers: the signal in, the signal out and what is done to it.
+    [(name, value)], "-" for not known; no value has a space in it."""
+    src, out = status.get("source") or {}, status.get("output") or {}
+    asp, pb = status.get("aspect") or {}, status.get("playback") or {}
+    shown = pb.get("state") in ("playing", "paused")
+    hdr = shown and bool(src.get("hdr"))
+
+    def num(v, digits, when=True):
+        return f"{float(v):.{digits}f}" if when and v else "-"
+
+    bright = (settings.get("tonemap") or {}).get("brightness")
+    motion = (settings.get("interp") or {}).get("enabled")
+    return [
+        ("signal", src.get("signal") or "-"),
+        ("range", "-" if not shown else "hdr" if hdr else "sdr"),
+        ("width", num(src.get("width"), 0, shown)),
+        ("height", num(src.get("height"), 0, shown)),
+        ("fps", num(src.get("fps"), 3, shown)),
+        ("mastering_nits", num(src.get("mastering_nits"), 0, hdr)),
+        ("max_cll", num(src.get("max_cll"), 0, hdr)),
+        ("max_fall", num(src.get("max_fall"), 0, hdr)),
+        ("ratio", num(asp.get("ratio"), 2, shown)),
+        ("detected", num(asp.get("detected"), 2, shown)),
+        ("lock", asp.get("lock") or "auto"),
+        ("out_width", num(out.get("width"), 0)),
+        ("out_height", num(out.get("height"), 0)),
+        ("out_hz", num(out.get("refresh"), 3)),
+        ("out_mode", (settings.get("display") or {}).get("output") or "-"),
+        ("delay_ms", num((status.get("delay") or {}).get("total_ms"), 0)),
+        ("brightness", "-" if bright is None else f"{bright:.2f}"),
+        ("motion", "-" if motion is None else "on" if motion else "off"),
+        ("game", "on" if status.get("game_mode") else "off"),
+        ("position", num(pb.get("position"), 0)),
+        ("duration", num(pb.get("duration"), 0)),
+        ("unsaved", "yes" if status.get("unsaved") else "no"),
+    ]
+
+
+def parse_message(text):
+    """"seconds=8 color=FF8000 at=top Dinner is ready" -> the engine's message."""
+    out = {"seconds": 5.0}
+    while m := re.match(r"(seconds|color|at|opacity|level)=(\S+)\s*", text, re.I):
+        key, value = m.group(1).lower(), m.group(2)
+        text = text[m.end():]
+        if key == "color":
+            value = value.lstrip("#")
+            if not re.fullmatch(r"[0-9A-Fa-f]{6}", value):
+                raise ValueError("color is RRGGBB, e.g. color=FF8000")
+            out["color"] = value
+        elif key == "at":
+            if value.lower() not in ("top", "bottom"):
+                raise ValueError("at=top or at=bottom")
+            out["top"] = value.lower() == "top"
+        else:
+            most = 3600 if key == "seconds" else 100
+            n = float(value) if re.fullmatch(r"\d{1,4}(\.\d+)?", value) else -1
+            if not 0 <= n <= most or (key == "seconds" and not n):
+                raise ValueError(f"{key} is a number up to {most}")
+            out[key] = n if key == "seconds" else n / 100
+    out["text"] = "\n".join(part.strip() for part in text.strip().split("\\n", 1))
+    if len(out["text"].encode()) > 400:
+        raise ValueError("the text is too long (400 bytes)")
+    return out
 
 
 def unescape(text):
@@ -217,6 +283,9 @@ class Room:
         self._aspect_locked = ""    # the locked ratio last reported
         self._settings_at = -1e9
         self._input = ""
+        self._settings = {}
+        self._ratio_seen = (0.0, 0.0)  # a ratio, since when
+        self._ratio_sent = ""          # the last one pushed: lasting, unlike {ratio}
         self.listeners = []         # callables(name, value, state)
         self.prev_source = ""       # input before patterns were shown (PATTERN OFF)
 
@@ -255,6 +324,7 @@ class Room:
         play = pb.get("state", "idle")
         if settings is not None:
             self._input = (settings.get("input") or {}).get("source", "") or self._input
+            self._settings = settings
         new = {
             "hdr": "hdr" if src.get("hdr") else "sdr",
             "playback": play,
@@ -276,6 +346,14 @@ class Room:
             # go: news for a controller that takes the number.
             relocked = locked != self._aspect_locked
             self._aspect_locked = locked
+        # The same for the number itself: 1.78 -> 1.85 is no other shape, but
+        # masking that goes to any width wants to know.
+        if not band or abs(ratio - self._ratio_seen[0]) > 0.01 * ratio:
+            self._ratio_seen = (ratio if band else 0.0, now)
+        elif now - self._ratio_seen[1] >= self.cfg["aspect_hold"]:
+            old = float(self._ratio_sent or 0)
+            if abs(ratio - old) > 0.01 * ratio:
+                self._ratio_sent = f"{ratio:.2f}"
         fields = {"ratio": f"{ratio:.2f}", "width": src.get("width", 0), "height": src.get("height", 0),
                   "fps": f"{float(src.get('fps') or 0):.3f}",
                   "input_name": (status.get("virtual_input") or {}).get("name", ""),
@@ -284,7 +362,11 @@ class Room:
                   "duration": f"{float(pb.get('duration') or 0):.1f}"}
         mode = asp.get("lock") or "auto"
         pushed = {"input_name": one_line(fields["input_name"]) or "-", "title": fields["title"] or "-",
-                  "lock": f"ratio {ratio:.2f}" if mode == "ratio" else mode}
+                  "lock": f"ratio {ratio:.2f}" if mode == "ratio" else mode, "ratio": self._ratio_sent or "-"}
+        i = dict(describe(status, self._settings))
+        pushed.update(signal=i["signal"], motion=i["motion"], brightness=i["brightness"],
+                      format="-" if i["width"] == "-" else f"{i['width']}x{i['height']} {i['fps']}",
+                      output="-" if i["out_width"] == "-" else f"{i['out_width']}x{i['out_height']} {i['out_hz']} {i['out_mode']}")
         events = []
         with self.lock:
             for k, v in new.items():
@@ -404,6 +486,19 @@ class Room:
                 f = {k: self.state.get(k, "") for k in ("ratio", "width", "height", "fps", "position", "duration")}
             items = dict(snap, **f)
             return "OK " + " ".join(f"{k}={v if v != '' else '-'}" for k, v in items.items())
+        if cmd == "INFO":
+            info = describe(self._engine("status")["status"], self._engine("get_settings")["settings"])
+            return "OK " + " ".join(f"{k}={v}" for k, v in info)
+        if cmd == "MESSAGE":
+            self._engine("message", **parse_message(" ".join(args)))
+            return "OK"
+        if cmd == "ADJUST":
+            m = re.fullmatch(r"[+-]?\d{1,6}(\.\d+)?", args[1]) if len(args) > 1 else None
+            now = json.loads(self._command("GET", args[:1])[3:]) if m else None
+            if isinstance(now, bool) or not isinstance(now, (int, float)):
+                raise ValueError("ADJUST <setting> <step>, e.g. ADJUST tonemap.brightness -0.1")
+            new = now + float(m.group(0))
+            return self._command("SET", [args[0], json.dumps(round(new) if isinstance(now, int) else round(new, 4))])
         if cmd == "KEY":
             k = (args[0] if args else "").lower()
             if k not in KEYS:
@@ -451,6 +546,13 @@ class Room:
                 if want in (vid.casefold(), " ".join(v["name"].split()).casefold()):
                     self._engine("set_settings", patch={"input": {"selected": vid}})
                     return "OK"
+            if want in ("next", "previous") and inputs:  # round and round, in the order of INPUTS
+                ids = list(inputs)
+                cur = s.get("selected", "")
+                at = ids.index(cur) if cur in ids else (-1 if want == "next" else 0)
+                vid = ids[(at + (1 if want == "next" else -1)) % len(ids)]
+                self._engine("set_settings", patch={"input": {"selected": vid}})
+                return "OK " + one_line(inputs[vid]["name"])
             raise ValueError("no such input; there are: " + (", ".join(v["name"] for v in inputs.values()) or "none"))
         if cmd == "ASPECT":
             if not args:
@@ -524,7 +626,7 @@ class Room:
             self._engine("revert")
             return "OK"
         if cmd == "HELP":
-            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE STOP SEEK TITLE PROFILE PROFILES INPUT INPUTS ASPECT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+            return ("OK HELLO AUTH STATUS INFO MESSAGE KEY PLAY PAUSE STOP SEEK TITLE PROFILE PROFILES INPUT INPUTS ASPECT GET SET ADJUST PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
                     "events: " + " ".join([*EVENTS, *PUSHED]))
         raise ValueError(f"unknown command {cmd} (HELP lists them)")
 

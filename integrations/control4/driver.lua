@@ -3,14 +3,19 @@
 -- (docs/automation.md) over one TCP connection that stays open.
 -- Written from the public DriverWorks documentation; no SDK sample code.
 
-DRIVER_VERSION = "1"
+DRIVER_VERSION = "2"
 
-local PROXY = 5001
+local PROXY = 5001       -- the player: films, and the remote
+local SWITCH = 5002      -- the HDMI inputs in front of it
+local VIDEO_IN, AUDIO_IN, INPUTS = 1000, 3000, 8
+local VIDEO_OUT, AUDIO_OUT = 2001, 4001
 local NET, PORT = 6001, 44077
 local BEAT_MS = 30000    -- something is asked this often, which also finds dead connections
 local REPEAT_MS = 250    -- a held arrow key
 local REPEAT_MAX = 60    -- ...at most this often, in case the release gets lost
 local SKIP_S, SCAN_S = 30, 10
+local WANTED_S = 60      -- an input chosen while Kestrel was not there yet
+local BY_ORDER = "Same place in Kestrel's list"
 
 -- What is known about the box.
 local K = {}
@@ -27,6 +32,7 @@ reset()
 K.state = {}          -- last known values; kept while the connection is down
 K.inputs, K.profiles = {}, {}
 K.timers = {}
+K.room = {}           -- volume and mute of the room
 
 -- ---- helpers --------------------------------------------------------------
 
@@ -74,12 +80,54 @@ local VARIABLES = {
   { "GAME_MODE", "0", "BOOL" },
   { "TITLE", "", "STRING" },
   { "SHAPE_LOCK", "", "STRING" },  -- auto, hold, widen, ratio 2.39
+  { "FILM_RATIO_X100", "0", "NUMBER" }, -- 239, to compare as a number
+  { "SIGNAL", "", "STRING" },      -- locked, none; empty: not an HDMI source
+  { "SOURCE_RESOLUTION", "", "STRING" }, -- 3840x2160
+  { "SOURCE_RATE", "", "STRING" }, -- 23.976
+  { "DETECTED_RATIO", "", "STRING" },    -- also while the shape is locked
+  { "HDR_MASTERING_NITS", "0", "NUMBER" },
+  { "HDR_MAX_CLL", "0", "NUMBER" },
+  { "HDR_MAX_FALL", "0", "NUMBER" },
+  { "OUTPUT_RESOLUTION", "", "STRING" },
+  { "OUTPUT_RATE", "", "STRING" },
+  { "OUTPUT_MODE", "", "STRING" }, -- sdr_bt709, sdr_bt2020, hdr10
+  { "PICTURE_DELAY_MS", "0", "NUMBER" },
+  { "TONE_MAPPING_BRIGHTNESS", "0", "FLOAT" },
+  { "SMOOTH_MOTION", "0", "BOOL" },
+  { "UNSAVED_CHANGES", "0", "BOOL" },
+  { "MINUTES_LEFT", "0", "NUMBER" },     -- of a film; 0: none, or not known
+  -- Writing to these shows something on the screen.
+  { "QUICK_MESSAGE", "", "STRING", true },
+  { "MESSAGE1", "", "STRING", true },    -- kept until MESSAGE2 is written
+  { "MESSAGE2", "", "STRING", true },    -- shows both lines
+  { "VOLUME_DISPLAY", "0", "NUMBER", true },
 }
 
 local VARIABLE_OF = {
   playback = "PLAYBACK", hdr = "CONTENT", aspect = "FILM_SHAPE", ratio = "FILM_RATIO",
   input_name = "INPUT_NAME", input = "INPUT_TYPE", title = "TITLE", lock = "SHAPE_LOCK",
+  signal = "SIGNAL", resolution = "SOURCE_RESOLUTION", fps = "SOURCE_RATE", detected = "DETECTED_RATIO",
+  out_resolution = "OUTPUT_RESOLUTION", out_hz = "OUTPUT_RATE", out_mode = "OUTPUT_MODE",
 }
+local NUMBER_OF = {
+  mastering_nits = "HDR_MASTERING_NITS", max_cll = "HDR_MAX_CLL", max_fall = "HDR_MAX_FALL",
+  delay_ms = "PICTURE_DELAY_MS", brightness = "TONE_MAPPING_BRIGHTNESS", minutes_left = "MINUTES_LEFT",
+}
+local BOOL_OF = { game = "GAME_MODE", motion = "SMOOTH_MOTION", unsaved = "UNSAVED_CHANGES" }
+
+-- Events for each usual ratio; a film counts for the nearest.
+local RATIOS = {
+  { 1.33, "Ratio 1.33" }, { 1.66, "Ratio 1.66" }, { 1.78, "Ratio 1.78" }, { 1.85, "Ratio 1.85" },
+  { 2.00, "Ratio 2.00" }, { 2.20, "Ratio 2.20" }, { 2.38, "Ratio 2.35 to 2.40" }, { 2.76, "Ratio 2.76" },
+}
+local function ratio_event(value)
+  local ratio, best, name = tonumber(value), nil, nil
+  for _, r in ipairs(RATIOS) do
+    local off = ratio and math.abs(ratio - r[1]) / r[1]
+    if off and off < 0.1 and (not best or off < best) then best, name = off, r[2] end
+  end
+  return name
+end
 
 local EVENT_OF = {
   ["playback playing"] = "Playing", ["playback paused"] = "Paused",
@@ -88,6 +136,7 @@ local EVENT_OF = {
   ["hdr hdr"] = "HDR Content", ["hdr sdr"] = "SDR Content",
   ["aspect narrow"] = "Shape Narrow", ["aspect medium"] = "Shape Medium", ["aspect wide"] = "Shape Scope",
   ["game on"] = "Game Mode On", ["game off"] = "Game Mode Off",
+  ["signal locked"] = "Signal Found", ["signal none"] = "Signal Lost",
 }
 
 local PLAY_STATE = { playing = "PLAY", paused = "PAUSE", ended = "STOP", idle = "STOP", menu = "STOP" }
@@ -96,6 +145,8 @@ local PLAY_STATE = { playing = "PLAY", paused = "PAUSE", ended = "STOP", idle = 
 -- not for the first value the driver sees: a restarted controller must not move
 -- the masking or the lights in the middle of a film. What changed while the
 -- connection was down does run it.
+local tell_switch  -- further down
+
 local function learn(name, value)
   if value == "-" then value = "" end
   local old = K.state[name]
@@ -103,8 +154,15 @@ local function learn(name, value)
   K.state[name] = value
   if VARIABLE_OF[name] then
     C4:SetVariable(VARIABLE_OF[name], value)
-  elseif name == "game" then
-    C4:SetVariable("GAME_MODE", value == "on" and "1" or "0")
+  elseif NUMBER_OF[name] then
+    C4:SetVariable(NUMBER_OF[name], tonumber(value) and value or "0")
+  elseif BOOL_OF[name] then
+    C4:SetVariable(BOOL_OF[name], (value == "on" or value == "yes") and "1" or "0")
+  end
+  if name == "ratio" then
+    C4:SetVariable("FILM_RATIO_X100", tostring(math.floor((tonumber(value) or 0) * 100 + 0.5)))
+  elseif name == "input_name" then
+    tell_switch()
   end
   if name == "playback" and PLAY_STATE[value] then
     C4:SendToProxy(PROXY, PLAY_STATE[value], {}, "NOTIFY")
@@ -113,17 +171,51 @@ local function learn(name, value)
   local event = EVENT_OF[name .. " " .. value]
   if event then C4:FireEvent(event) end
   if name == "input_name" then C4:FireEvent("Input Changed") end
+  if name == "ratio" and value ~= "" then
+    local now = ratio_event(value)
+    if now and now ~= ratio_event(old) then C4:FireEvent(now) end
+  end
+  -- Nothing shown any more is no other format.
+  if value ~= "" and (name == "resolution" or name == "fps") then K.source_news = true end
+  if name == "out_resolution" or name == "out_hz" or name == "out_mode" then K.output_news = true end
   if name == "aspect" or name == "ratio" then
     -- The ratio comes with the shape: tell programming once, when both are known.
     K.shape_news = true
   end
 end
 
-local function shape_event()
-  if K.shape_news then
-    K.shape_news = false
-    C4:FireEvent("Shape Or Ratio Changed")
+-- What comes in several parts is told once, when all are known.
+local function group_events()
+  if K.shape_news then C4:FireEvent("Shape Or Ratio Changed") end
+  if K.source_news then C4:FireEvent("Source Format Changed") end
+  if K.output_news then C4:FireEvent("Output Format Changed") end
+  K.shape_news, K.source_news, K.output_news = false, false, false
+end
+
+local function learn_format(prefix, text)  -- "3840x2160 23.976", "3840x2160 59.940 hdr10"
+  local size, rate, mode = text:match("^(%d+x%d+) (%S+) ?(%S*)$")
+  if prefix == "" then
+    learn("resolution", size or "")
+    learn("fps", rate or "")
+  else
+    learn("out_resolution", size or "")
+    learn("out_hz", rate or "")
+    learn("out_mode", mode or "")
   end
+end
+
+-- Lights up before the credits: once per film, a set time before its end.
+local function near_end(position, duration)
+  local left = duration and position and (duration - position) / 60
+  learn("minutes_left", left and tostring(math.max(0, math.floor(left + 0.5))) or "0")
+  local before = tonumber(Properties["Nearly Over Minutes"]) or 5
+  if not left or left > before then
+    K.near_end = false
+  elseif not K.near_end then
+    K.near_end = true
+    if K.state.playback == "playing" and K.looked_before then C4:FireEvent("Film Nearly Over") end
+  end
+  K.looked_before = true
 end
 
 -- ---- protocol -------------------------------------------------------------
@@ -150,6 +242,29 @@ local function command(line, fn)
   return send(line, fn)
 end
 
+local function lists_changed()
+  local names = {}
+  for i, name in ipairs(K.inputs) do names[i] = i .. " " .. name end
+  C4:UpdateProperty("Kestrel Inputs", table.concat(names, "; "))
+  local key = table.concat(K.inputs, "\t")
+  if key == K.listed then return end
+  K.listed = key
+  local choices = BY_ORDER
+  for _, name in ipairs(K.inputs) do
+    if not name:find(",", 1, true) then choices = choices .. "," .. name end  -- a comma parts the list
+  end
+  for i = 1, INPUTS do
+    local property = "HDMI In " .. i
+    local now = Properties[property] or BY_ORDER
+    -- A name that is gone stays chosen: the box may only be starting.
+    if not ("," .. choices .. ","):find("," .. now .. ",", 1, true) then
+      C4:UpdatePropertyList(property, choices .. "," .. now, now)
+    else
+      C4:UpdatePropertyList(property, choices, now)
+    end
+  end
+end
+
 local function refresh()
   command("STATUS", function(ok, text)
     if not ok then return end
@@ -162,7 +277,7 @@ local function refresh()
     -- Later ratios come with their event, once the shape has lasted a moment.
     local ratio = text:match("ratio=(%S+)")
     if K.state.aspect and not K.state.ratio and ratio then learn("ratio", ratio) end
-    shape_event()
+    group_events()
   end)
   command("INPUT", function(ok, text)
     -- The first answer that needs the picture engine, not only the web UI service.
@@ -178,8 +293,164 @@ local function refresh()
   command("ASPECT", function(ok, text)
     if ok then learn("lock", text:match("^ratio .*") or text:match("^%S+") or "") end
   end)
-  command("INPUTS", function(ok, text) if ok then K.inputs = split(text, "\t") end end)
+  command("INPUTS", function(ok, text)
+    if ok then
+      K.inputs = split(text, "\t")
+      lists_changed()
+      tell_switch()
+    end
+  end)
+  command("INFO", function(ok, text)
+    if not ok then return end
+    local i = {}
+    for name, value in text:gmatch("(%S+)=(%S+)") do i[name] = value ~= "-" and value or nil end
+    learn("signal", i.signal or "")
+    learn("resolution", i.width and i.height and (i.width .. "x" .. i.height) or "")
+    learn("fps", i.fps or "")
+    learn("detected", i.detected or "")
+    for _, name in ipairs({ "mastering_nits", "max_cll", "max_fall", "delay_ms", "brightness", "motion", "unsaved" }) do
+      learn(name, i[name] or "")
+    end
+    learn("out_resolution", i.out_width and i.out_height and (i.out_width .. "x" .. i.out_height) or "")
+    learn("out_hz", i.out_hz or "")
+    learn("out_mode", i.out_mode or "")
+    group_events()
+    near_end(tonumber(i.position or "0"), tonumber(i.duration))
+  end)
   command("PROFILES", function(ok, text) if ok then K.profiles = split(text, "\t") end end)
+end
+
+-- ---- on the screen ---------------------------------------------------------
+
+local COLORS = {
+  White = "FFFFFF", Yellow = "FFD84A", Orange = "FF9040", Red = "FF4030", Green = "50D070", Blue = "60A8FF",
+}
+
+-- Options Kestrel understands, from the properties unless given.
+local function message(text, o)
+  o = o or {}
+  text = tostring(text or ""):gsub("[\r\n]+", "\\n")
+  if #text > 300 then  -- cut between letters, not inside one
+    text = text:sub(1, 300):gsub("[\192-\255][\128-\191]*$", "")
+  end
+  local color = COLORS[o.color or Properties["Message Color"]]
+  local custom = (Properties["Custom Message Color"] or ""):gsub("^#", "")
+  if (o.color or Properties["Message Color"]) == "Custom" and custom:match("^%x%x%x%x%x%x$") then color = custom end
+  local line = "MESSAGE seconds=" .. (o.seconds or Properties["Message Seconds"] or "5")
+    .. " at=" .. (o.at or Properties["Message Position"] or "Bottom"):lower()
+    .. " opacity=" .. (Properties["Message Background"] or "88")
+  if color then line = line .. " color=" .. color end
+  if o.level then line = line .. " level=" .. o.level end
+  return command(line .. " " .. text)
+end
+
+local function show_volume(level)
+  level = math.floor((tonumber(level) or 0) + 0.5)
+  message("Volume " .. level, { seconds = 2, level = math.max(0, math.min(100, level)) })
+end
+
+-- Stays until unmuted. Sent again with every beat, so a controller that goes
+-- away does not leave it on the screen.
+local function show_mute(on)
+  if on then
+    K.mute_shown = true
+    message("Mute", { seconds = 90 })
+  elseif K.mute_shown then
+    K.mute_shown = false
+    command("MESSAGE")
+  end
+end
+
+-- The room's own volume and mute (in the order of Control4's room variables).
+local ROOM_VOLUME, ROOM_MUTED = 1011, 1018
+
+local function watch_room()
+  local room = C4:RoomGetId()
+  C4:UnregisterVariableListener(room, ROOM_VOLUME)
+  C4:UnregisterVariableListener(room, ROOM_MUTED)
+  K.room = {}
+  if Properties["Show Room Volume"] == "On" then C4:RegisterVariableListener(room, ROOM_VOLUME) end
+  if Properties["Show Room Mute"] == "On" then
+    C4:RegisterVariableListener(room, ROOM_MUTED)
+  else
+    show_mute(false)
+  end
+end
+
+function OnWatchedVariableChanged(device, variable, value)
+  variable = tonumber(variable)
+  local old = K.room[variable]
+  K.room[variable] = value
+  -- The first value comes with the listening: nothing changed.
+  if old == nil or old == value then return end
+  if variable == ROOM_MUTED then
+    show_mute(value == "1" or value == "True" or value == "true")
+  elseif variable == ROOM_VOLUME and not K.timers.volume then
+    -- A held volume button: a few times a second is enough, the last one counts.
+    timer("volume", 150, function()
+      K.timers.volume = nil
+      K.mute_shown = false
+      show_volume(K.room[ROOM_VOLUME])
+    end)
+  end
+end
+
+function OnVariableChanged(name)
+  local value = Variables[name]
+  if name == "VOLUME_DISPLAY" then
+    show_volume(value)
+  elseif value == nil or value == "" then
+    return
+  elseif name == "QUICK_MESSAGE" then
+    message(value)
+    C4:SetVariable(name, "")  -- so that the same text counts again
+  elseif name == "MESSAGE2" then
+    message((Variables["MESSAGE1"] or "") .. "\n" .. value)
+    C4:SetVariable(name, "")
+  end
+end
+
+-- ---- the HDMI inputs --------------------------------------------------------
+
+-- Which of Kestrel's inputs belongs to HDMI In n.
+local function input_of(n)
+  local chosen = Properties["HDMI In " .. n]
+  if chosen and chosen ~= "" and chosen ~= BY_ORDER then return chosen end
+  return K.inputs[n]
+end
+
+function tell_switch()
+  for n = 1, INPUTS do
+    if K.state.input_name ~= nil and K.state.input_name ~= "" and input_of(n) == K.state.input_name then
+      if K.told ~= n then
+        K.told = n
+        C4:SendToProxy(SWITCH, "INPUT_OUTPUT_CHANGED", { INPUT = VIDEO_IN + n - 1, OUTPUT = VIDEO_OUT }, "NOTIFY")
+        C4:SendToProxy(SWITCH, "INPUT_OUTPUT_CHANGED", { INPUT = AUDIO_IN + n - 1, OUTPUT = AUDIO_OUT }, "NOTIFY")
+      end
+      return
+    end
+  end
+  K.told = nil
+end
+
+local function choose_input(n)
+  if not K.ready then
+    K.wanted, K.wanted_at = n, os.time()
+    return
+  end
+  local name = input_of(n)
+  if not name then
+    print("Kestrel has no input " .. n .. ": name it on Kestrel's Input page, or choose one under Properties, HDMI In " .. n)
+    return
+  end
+  command("INPUT " .. name)
+end
+
+local function switched(params)
+  local id = tonumber(params.INPUT or params.INPUT_ID or "")
+  if not id then return end
+  local n = id >= AUDIO_IN and id - AUDIO_IN + 1 or id - VIDEO_IN + 1
+  if n >= 1 and n <= INPUTS then choose_input(n) end
 end
 
 local function signed_in()
@@ -191,6 +462,12 @@ local function signed_in()
     if ok then C4:UpdateProperty("Kestrel Version", (text:gsub("^Kestrel%s*", ""))) end
   end)
   refresh()
+  if K.wanted then
+    local n = K.wanted
+    K.wanted = nil
+    -- After the names of the inputs have arrived.
+    command("HELLO", function() if os.time() - K.wanted_at <= WANTED_S then choose_input(n) end end)
+  end
 end
 
 local function sign_in()
@@ -224,10 +501,14 @@ local function line_in(line)
       local shape, ratio = value:match("^(%S+)%s*(%S*)")
       if ratio ~= "" then learn("ratio", ratio) end
       learn("aspect", shape or "")
-      shape_event()
+    elseif name == "format" then
+      learn_format("", value)
+    elseif name == "output" then
+      learn_format("out", value)
     else
       learn(name, value)
     end
+    group_events()
     return
   end
   local word, rest = line:match("^(%S+)%s?(.*)$")
@@ -293,6 +574,7 @@ local function beat()
     return
   end
   refresh()
+  if K.mute_shown then show_mute(true) end
 end
 
 -- ---- the remote and the on-screen controls --------------------------------
@@ -347,6 +629,14 @@ for _, name in ipairs({ "UP", "DOWN", "LEFT", "RIGHT", "SCAN_FWD", "SCAN_REV" })
 end
 
 function ReceivedFromProxy(binding, name, params)
+  if binding == SWITCH then
+    if name == "SET_INPUT" or name == "SET_OUTPUT_INPUT" then
+      switched(params or {})
+    elseif name == "PULSE_INPUT" then
+      command("INPUT NEXT")
+    end
+    return
+  end
   if binding ~= PROXY then return end
   if BUTTONS[name] then
     BUTTONS[name]()
@@ -360,6 +650,25 @@ end
 local function switch(setting)
   return function(p) command("SET " .. setting .. " " .. (p["State"] == "On" and "true" or "false")) end
 end
+
+-- A choice, in words, of a setting's values.
+local function choice(setting, param, words)
+  return function(p)
+    if words[p[param]] then command("SET " .. setting .. " " .. words[p[param]]) end
+  end
+end
+
+local function number(setting, param, scale)
+  return function(p)
+    local n = tonumber(p[param])
+    if n then command(("SET %s %.4f"):format(setting, n * (scale or 1))) end
+  end
+end
+
+local EDGES = { Top = "aspect.mask_top", Bottom = "aspect.mask_bottom", Left = "aspect.mask_left", Right = "aspect.mask_right" }
+local LOOKS = { Saturation = "look.saturation", Contrast = "look.contrast", Shadows = "look.shadows" }
+local KEYS = { Menu = "menu", Info = "info", Up = "up", Down = "down", Left = "left", Right = "right", OK = "ok",
+  Back = "back", ["Kestrel menu"] = "osd" }
 
 COMMANDS = {
   ["Select Input"] = function(p) command("INPUT " .. p["Input"]) end,
@@ -375,7 +684,70 @@ COMMANDS = {
   ["Recall Lens Memory"] = function(p) command("LENS " .. p["Memory"]) end,
   ["Projector Picture Mode"] = function(p) command("PICTUREMODE " .. p["Code"]) end,
   ["Open Kestrel Menu"] = function() command("KEY osd") end,
+  ["Press Key"] = function(p) if KEYS[p["Key"]] then command("KEY " .. KEYS[p["Key"]]) end end,
   ["Stop Film"] = function() film("STOP") end,
+  ["Play Film"] = function() film("PLAY") end,
+  ["Pause Film"] = function() film("PAUSE") end,
+  ["Jump In Film"] = function(p) film(("SEEK %+d"):format(tonumber(p["Seconds"]) or 0)) end,
+  ["Change Input"] = function(p) command(p["Direction"] == "Previous" and "INPUT PREVIOUS" or "INPUT NEXT") end,
+
+  ["Show Message"] = function(p) message(p["Text"]) end,
+  ["Show Two Lines"] = function(p) message((p["Line 1"] or "") .. "\n" .. (p["Line 2"] or "")) end,
+  ["Show Message With Options"] = function(p)
+    message(p["Text"], { color = p["Color"], seconds = p["Seconds"], at = p["Position"] })
+  end,
+  ["Show Volume"] = function(p) show_volume(p["Level"]) end,
+  ["Show Mute"] = function(p)
+    if p["State"] == "Off" then K.mute_shown = true end  -- also one shown before a restart
+    show_mute(p["State"] == "On")
+  end,
+  ["Clear Message"] = function()
+    K.mute_shown = false
+    command("MESSAGE")
+  end,
+
+  ["Fill The Screen"] = choice("aspect.mode", "How", {
+    ["Show all of the film"] = "fit", ["Fill the height"] = "fill_height", ["Fill the width"] = "fill_width",
+    ["Stretch the sides"] = "nls", ["Cut off what does not fit"] = "crop_fill",
+  }),
+  ["Screen Shape"] = number("aspect.screen_aspect", "Ratio"),
+  ["Mask An Edge"] = function(p)
+    if EDGES[p["Edge"]] then number(EDGES[p["Edge"]], "Percent", 0.01)(p) end
+  end,
+  ["Anamorphic Lens"] = number("aspect.anamorphic_factor", "Factor"),
+  ["Lens Memories Follow"] = choice("projector.follow", "What", {
+    ["The film"] = "film", ["Always"] = "always", ["Off"] = "off",
+  }),
+
+  ["Tone Mapping"] = switch("tonemap.enabled"),
+  ["Tone Mapping Curve"] = choice("tonemap.curve", "Curve", {
+    Kestrel = "kestrel", Spline = "spline", ["BT.2390"] = "bt2390", ["BT.2446a"] = "bt2446a", Reinhard = "reinhard",
+    Mobius = "mobius", Hable = "hable", Clip = "clip",
+  }),
+  ["Step Brightness"] = function(p)
+    local n = tonumber(p["Stops"])
+    if n then command(("ADJUST tonemap.brightness %+.2f"):format(n)) end
+  end,
+  ["Picture Look"] = function(p)
+    if LOOKS[p["Control"]] then number(LOOKS[p["Control"]], "Value")(p) end
+  end,
+  ["Smooth Motion Strength"] = number("interp.strength", "Percent", 0.01),
+  ["AI Upscaling"] = choice("scaling.ai_upscaler", "Model", {
+    Off = "off", Fast = "artcnn_c4f16", Fine = "artcnn_c4f32",
+  }),
+  ["Smooth Banding"] = switch("scaling.deband"),
+  ["Game Mode"] = choice("input.game_mode", "Mode", { Automatic = "auto", On = "on", Off = "off" }),
+  ["Subtitles"] = choice("subtitles.mode", "Show", {
+    Automatic = "auto", Off = "off", ["Forced only"] = "forced", On = "on",
+  }),
+  ["Film Sound Delay"] = number("audio.delay_ms", "Milliseconds"),
+  ["Compare"] = choice("compare.mode", "With", { Off = "off", ["The unprocessed picture"] = "original" }),
+  ["Test Pattern"] = function(p)
+    command("PATTERN " .. (p["Pattern"] or "Off"):lower():gsub(" ", "_"))
+  end,
+
+  ["Change Setting"] = function(p) command("SET " .. p["Setting"] .. " " .. p["Value"]) end,
+  ["Undo Unsaved Changes"] = function() command("REVERT") end,
   ["Save Settings"] = function() command("SAVE") end,
   ["Send Command"] = function(p)
     command(p["Command"], function(ok, text)
@@ -386,6 +758,13 @@ COMMANDS = {
 
 ACTIONS = {
   Reconnect = reconnect,
+  TestMessage = function()
+    if not message("Hello from Control4") then print("Kestrel: not connected") end
+  end,
+  ShowState = function()
+    print("Kestrel: " .. (Properties["Connection"] or ""))
+    for _, v in ipairs(VARIABLES) do print(("  %-24s %s"):format(v[1], tostring(Variables[v[1]] or ""))) end
+  end,
 }
 
 function ExecuteCommand(name, params)
@@ -396,7 +775,8 @@ function ExecuteCommand(name, params)
     return
   end
   for _, value in pairs(params) do
-    if tostring(value):find("[\r\n]") then return end  -- one command, not two
+    -- One command, not two. (Messages turn a line break into a second line.)
+    if tostring(value):find("[\r\n]") and not name:find("^Show ") then return end
   end
   if COMMANDS[name] then COMMANDS[name](params) end
 end
@@ -411,6 +791,11 @@ end
 function OnPropertyChanged(name)
   if name == "Password" and K.online then
     reconnect()
+  elseif name == "Show Room Volume" or name == "Show Room Mute" then
+    watch_room()
+  elseif name:find("^HDMI In ") then
+    K.told = nil
+    tell_switch()
   end
 end
 
@@ -418,7 +803,7 @@ end
 
 function OnDriverInit()
   for _, v in ipairs(VARIABLES) do
-    C4:AddVariable(v[1], v[2], v[3], true, false)
+    C4:AddVariable(v[1], v[2], v[3], not v[4], false)
   end
 end
 
@@ -426,6 +811,7 @@ function OnDriverLateInit()
   C4:UpdateProperty("Driver Version", DRIVER_VERSION)
   if not K.online then show_status("Not connected: set the address on the Network tab") end
   timer("beat", BEAT_MS, beat, true)
+  watch_room()
 end
 
 function OnDriverDestroyed()

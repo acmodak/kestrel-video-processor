@@ -8,6 +8,7 @@ import pathlib
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -108,6 +109,66 @@ async def test_commands(hass, box, entry):
     assert keys == ["menu", "down", "ok"]
     with pytest.raises(ServiceValidationError):
         await call(hass, "remote", "send_command", entity_id="remote.kestrel_remote", command=["volume_up"])
+
+
+async def test_signal_details(hass, box, entry):
+    for entity, value in {
+        "sensor.kestrel_output_resolution": "3840x2160", "sensor.kestrel_output_rate": "59.94",
+        "sensor.kestrel_output_format": "hdr10", "sensor.kestrel_hdr_maxcll": "1200.0",
+        "sensor.kestrel_picture_delay": "84.0", "binary_sensor.kestrel_hdmi_signal": "unknown",
+        "binary_sensor.kestrel_unsaved_changes": "off",
+    }.items():
+        assert state(hass, entity) == value, entity
+    ends = hass.states.get("sensor.kestrel_film_ends").state
+    left = (dt_util.parse_datetime(ends) - dt_util.utcnow()).total_seconds()
+    assert 7130 < left < 7145
+    box.engine.status["source"]["signal"] = "none"
+    box.engine.settings["interp"]["enabled"] = True  # in the web UI
+    box.observe()
+    await until(hass, lambda: state(hass, "binary_sensor.kestrel_hdmi_signal") == "off", 2)
+    await until(hass, lambda: state(hass, "switch.kestrel_smooth_motion") == "on", 2)
+
+
+async def test_messages(hass, box, entry):
+    def last():
+        return [kw for cmd, kw in box.engine.calls if cmd == "message"][-1]
+    await call(hass, "notify", "send_message", entity_id="notify.kestrel_on_screen_message",
+               title="Front door", message="Somebody\nis there")
+    assert last() == {"seconds": 8.0, "text": "Front door\nSomebody is there"}
+    await call(hass, "kestrel", "show_message", config_entry_id=entry.entry_id, message="Volume 45",
+               level=45, color=[255, 128, 0], position="top", seconds=2)
+    assert last() == {"seconds": 2.0, "text": "Volume 45", "level": 0.45, "color": "FF8000",
+                      "top": True, "opacity": 0.88}
+    await call(hass, "kestrel", "show_message", config_entry_id=entry.entry_id, message="")
+    assert last()["text"] == ""
+
+
+async def test_every_setting(hass, box, entry):
+    """Each entity reads and writes a setting Kestrel has, with values it takes."""
+    from custom_components.kestrel import number, select, switch
+    schema = json.loads((DIR.parents[1] / "demo/data/schema.json").read_text())
+    for d in number.NUMBERS:
+        spec = schema[d.path]
+        assert spec["min"] <= d.native_min_value / d.scale + 1e-6, d.key
+        assert d.native_max_value / d.scale <= spec["max"] + 1e-6, d.key
+    for path, options in select.CHOICES.values():
+        assert set(options) <= set(schema[path]["options"]), path
+    assert set(select.PATTERNS) - {"off"} == set(schema["input.pattern"]["options"])
+    for path in switch.SWITCHES.values():
+        assert schema[path]["type"] == "bool"
+    await call(hass, "number", "set_value", entity_id="number.kestrel_smooth_motion_strength", value=45)
+    await until(hass, lambda: state(hass, "number.kestrel_smooth_motion_strength") == "45.0")
+    assert box.engine.settings["interp"]["strength"] == 0.45
+    await call(hass, "select", "select_option", entity_id="select.kestrel_fill_the_screen", option="nls")
+    await until(hass, lambda: state(hass, "select.kestrel_fill_the_screen") == "nls")
+    await call(hass, "switch", "turn_off", entity_id="switch.kestrel_tone_mapping")
+    await until(hass, lambda: state(hass, "switch.kestrel_tone_mapping") == "off")
+    await call(hass, "select", "select_option", entity_id="select.kestrel_test_pattern", option="framing")
+    await until(hass, lambda: state(hass, "select.kestrel_test_pattern") == "framing")
+    await call(hass, "select", "select_option", entity_id="select.kestrel_test_pattern", option="off")
+    await until(hass, lambda: state(hass, "select.kestrel_test_pattern") == "off")
+    await call(hass, "button", "press", entity_id="button.kestrel_undo_unsaved_changes")
+    assert ("revert", {}) in box.engine.calls
 
 
 async def test_hdmi_source_has_no_transport(hass, box, entry):

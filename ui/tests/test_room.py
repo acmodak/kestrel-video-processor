@@ -322,6 +322,48 @@ class AutomationTest(unittest.TestCase):
         self.assertEqual(self.ask("STOP"), "OK")
         self.assertEqual(self.engine.calls[-1], {"cmd": "home"})  # not "stop": that ends the engine
 
+    def test_lasting_ratio_is_pushed(self):
+        got = []
+        clock = Clock()
+        room = rm.Room(os.path.join(self.tmp.name, "r2.json"), self.engine, clock=clock)
+        room.listeners.append(lambda name, value, state: got.append(value) if name == "ratio" else None)
+        for ratio, dt in ((1.78, 0), (1.78, 2.5), (1.85, 1), (1.78, 1), (1.78, 2.5), (1.85, 1), (1.851, 2.5), (1.845, 5)):
+            clock.t += dt
+            room.observe(status(ratio=ratio))
+        self.assertEqual(got, ["-", "1.78", "1.85"])
+
+    def test_info(self):
+        self.engine.settings.update(display={"output": "hdr10"}, interp={"enabled": True})
+        info = dict(kv.split("=") for kv in self.ask("INFO")[3:].split())
+        self.assertEqual(info["out_mode"], "hdr10")
+        self.assertEqual(info["motion"], "on")
+        self.assertEqual(info["ratio"], "2.39")
+        self.assertEqual(info["max_cll"], "-")
+
+    def test_message(self):
+        self.assertEqual(self.ask("MESSAGE Front door"), "OK")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "message", "text": "Front door", "seconds": 5.0})
+        self.assertEqual(self.ask("MESSAGE level=45 seconds=2 color=#ff8000 at=top opacity=50 Volume 45\\nDenon"), "OK")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "message", "text": "Volume 45\nDenon", "seconds": 2.0,
+                                                 "color": "ff8000", "top": True, "opacity": 0.5, "level": 0.45})
+        self.assertEqual(self.ask("MESSAGE"), "OK")  # takes it away
+        self.assertEqual(self.engine.calls[-1]["text"], "")
+        for bad in ("seconds=0 x", "seconds=nan x", "level=101 x", "color=red x", "at=left x", "x" * 500):
+            self.assertTrue(self.ask("MESSAGE " + bad).startswith("ERROR"), bad)
+
+    def test_adjust(self):
+        v = self.engine.settings["tonemap"]["brightness"]
+        self.assertEqual(self.ask("ADJUST tonemap.brightness -0.1"), f"OK {round(v - 0.1, 4)}")
+        for bad in ("ADJUST", "ADJUST tonemap.brightness", "ADJUST input.source 1", "ADJUST tonemap.brightness x"):
+            self.assertTrue(self.ask(bad).startswith("ERROR"), bad)
+
+    def test_next_input(self):
+        self.assertTrue(self.ask("INPUT NEXT").startswith("ERROR"))
+        self.engine.settings["input"]["virtual_inputs"] = {"in01": {"name": "Apple TV"}, "in02": {"name": "Console"}}
+        self.engine.settings["input"]["selected"] = "in02"
+        self.assertEqual(self.ask("INPUT NEXT"), "OK Apple TV")
+        self.assertEqual(self.ask("INPUT PREVIOUS"), "OK Console")
+
     def test_lists(self):
         self.assertEqual(self.ask("PROFILES"), "OK Film")
         self.assertEqual(self.ask("INPUTS"), "OK")
@@ -337,7 +379,7 @@ class AutomationTest(unittest.TestCase):
     def test_input_name_title_and_lock_are_pushed(self):
         st = status()
         self.room.observe(st, {"input": {"source": "decklink"}})
-        lines = {self.read() for _ in range(7)}
+        lines = {self.read() for _ in range(5 + len(rm.PUSHED) - 1)}
         self.assertLessEqual({"EVENT input_name -", "EVENT title -", "EVENT lock auto"}, lines)
         # Another source on the same port: no "input" event, so the name has to tell.
         st["virtual_input"] = {"id": "in01", "name": "Apple TV"}
@@ -362,7 +404,7 @@ class AutomationTest(unittest.TestCase):
 
     def test_events_are_pushed(self):
         self.room.observe(status(hdr=True), {"input": {"source": "file"}})
-        lines = {self.read() for _ in range(7)}
+        lines = {self.read() for _ in range(5 + len(rm.PUSHED) - 1)}
         self.assertIn("EVENT hdr hdr", lines)
         self.assertIn("EVENT playback playing", lines)
         self.assertIn("EVENT input file", lines)

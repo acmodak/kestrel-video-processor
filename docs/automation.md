@@ -99,6 +99,10 @@ connecting, Kestrel sends `OK Kestrel ready`.
 | `SEEK <seconds>` | Jump in the film: `SEEK 600` from the start, `SEEK +30`, `SEEK -30` | `OK 630.0` (the new position), or `ERROR no film is playing` |
 | `TITLE` | The film playing, from its file name | `OK Some Film` (`OK -` for none) |
 | `PROFILE <name>` | Load a profile | `OK` |
+| `INFO` | Signal in, signal out, what is set | `OK signal=locked range=hdr width=3840 height=2160 fps=23.976 mastering_nits=1000 max_cll=1200 max_fall=300 ratio=2.39 detected=2.39 lock=auto out_width=3840 out_height=2160 out_hz=59.940 out_mode=sdr_bt2020 delay_ms=84 brightness=0.00 motion=on game=off position=61 duration=7200 unsaved=no` (`-` when not known; more may be added at the end) |
+| `MESSAGE [options] <text>` | Show a message on the picture, see below. `MESSAGE` alone takes it away | `OK` |
+| `ADJUST <setting> <step>` | Change a number by a step: `ADJUST tonemap.brightness -0.1` | `OK` and the new value |
+| `INPUT NEXT`, `INPUT PREVIOUS` | The next virtual input, round and round | `OK` and its name |
 | `PROFILES` | The profiles there are | `OK` and the names, separated by tabs |
 | `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |
 | `INPUT` | The virtual input in use | `OK Apple TV` (`OK -` for none) |
@@ -128,12 +132,20 @@ EVENT game off
 EVENT input_name Apple TV
 EVENT title Some Film
 EVENT lock ratio 2.39
+EVENT ratio 2.39
+EVENT signal locked
+EVENT format 3840x2160 23.976
+EVENT output 3840x2160 59.940 hdr10
+EVENT motion on
+EVENT brightness 0.25
 ```
 
-The last three are only pushed here, not offered for triggers: `input_name` is
+The last nine are only pushed here, not offered for triggers: `input_name` is
 the virtual input (two sources on one HDMI port have the same `input`), `title`
-the film's file name, `lock` the shape lock as `ASPECT` reports it. `-` means
-none. Ignore events you do not know: more may be added.
+the film's file name, `lock` the shape lock as `ASPECT` reports it, `ratio` the
+film's exact ratio once it has lasted (also 1.78 to 1.85, which is the same
+`aspect`), `signal` whether the HDMI input finds one (`locked`, `none`),
+`format` and `output` the signal in and out. `-` means none. Ignore events you do not know: more may be added.
 
 So a control system can keep one connection open, send commands and react to
 events on the same socket. While the
@@ -161,3 +173,20 @@ trust, or turn the server off on the Room tab.
 
 For anything beyond these commands, the REST API (`docs/ui.md`) offers every
 setting and feature over HTTP.
+
+### Messages on the picture
+
+```
+MESSAGE Somebody is at the front door
+MESSAGE seconds=10 color=FF9040 at=top Front door\nSomebody is there
+MESSAGE seconds=2 level=45 Volume 45
+MESSAGE
+```
+
+Options come first, in any order: `seconds` (5; up to 3600), `color` (RRGGBB),
+`at` (`bottom` or `top`), `opacity` of the panel behind the text (88, in
+percent) and `level` (draws a bar filled that far, in percent). `\n` in the
+text starts a second line; 400 bytes at most. A new message takes the place of
+the one before. Messages show over films, Kodi's menus and HDMI sources, not
+over Kestrel's own menu, and not on a black screen with no input: one sent then
+is not kept for later.

@@ -22,11 +22,22 @@ struct MenuLine {
     bool info = false;      // read-only
 };
 
+// A short message, menu closed: the shape lock, or one from a control system
+// (volume, a doorbell).
+struct Toast {
+    std::string text;           // one line, or two with '\n'
+    std::string color;          // RRGGBB, empty: the menu's ink
+    bool top = false;           // at the top instead of the bottom
+    float opacity = 0.875f;     // of the panel behind the text
+    float level = -1;           // 0..1: a bar under the text (volume); below 0: none
+    bool operator==(const Toast &) const = default;
+};
+
 struct MenuView {
     std::string title;
     std::string hint;       // bottom line: what the keys do here
     std::vector<MenuLine> lines;
-    std::string toast;      // not empty: only this short message, no menu
+    Toast toast;            // with text: only this short message, no menu
 };
 
 class Menu {

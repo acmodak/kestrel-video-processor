@@ -10,3 +10,36 @@ send_command:
       example: "PICTUREMODE 0C"
       selector:
         text:
+show_message:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: kestrel
+    message:
+      required: true
+      example: "Somebody is at the front door"
+      selector:
+        text:
+    title:
+      selector:
+        text:
+    seconds:
+      default: 5
+      selector:
+        number: { min: 1, max: 3600, unit_of_measurement: s, mode: box }
+    position:
+      default: bottom
+      selector:
+        select: { options: [bottom, top] }
+    color:
+      selector:
+        color_rgb:
+    background:
+      default: 88
+      selector:
+        number: { min: 0, max: 100, unit_of_measurement: "%" }
+    level:
+      selector:
+        number: { min: 0, max: 100, unit_of_measurement: "%" }

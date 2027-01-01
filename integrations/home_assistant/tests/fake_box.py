@@ -23,6 +23,7 @@ class Engine:
         self.calls = []
         self.settings = {
             "tonemap": {"brightness": 0.0},
+            "display": {"output": "hdr10"},
             "interp": {"enabled": False},
             "aspect": {"lock": "auto", "lock_ratio": 2.39},
             "input": {
@@ -32,8 +33,11 @@ class Engine:
             },
         }
         self.status = {
-            "source": {"hdr": True, "width": 3840, "height": 2160, "fps": 23.976},
-            "aspect": {"ratio": 2.39, "lock": "auto"},
+            "source": {"hdr": True, "width": 3840, "height": 2160, "fps": 23.976, "signal": "",
+                       "mastering_nits": 1000.0, "max_cll": 1200.0, "max_fall": 300.0},
+            "output": {"width": 3840, "height": 2160, "refresh": 59.94},
+            "delay": {"total_ms": 84.2},
+            "aspect": {"ratio": 2.39, "detected": 2.39, "lock": "auto"},
             "playback": {"state": "playing", "position": 61.0, "duration": 7200.0,
                          "path": "/mnt/films/Some Film.mkv"},
             "game_mode": False,
@@ -46,7 +50,7 @@ class Engine:
         self.calls.append((cmd, kw))
         if cmd == "set_settings":
             for section, values in kw["patch"].items():
-                self.settings[section].update(values)
+                self.settings.setdefault(section, {}).update(values)
             self.status["aspect"]["lock"] = self.settings["aspect"]["lock"]
             sel = self.settings["input"]["selected"]
             self.status["virtual_input"] = {
@@ -54,8 +58,9 @@ class Engine:
         elif cmd == "pause":
             self.status["playback"]["state"] = "paused" if kw["on"] else "playing"
         elif cmd == "seek":
-            self.status["playback"]["position"] = kw["to"]
-            return {"ok": True, "to": kw["to"]}
+            pb = self.status["playback"]
+            pb["position"] = kw["to"] if "to" in kw else max(0.0, pb["position"] + kw["by"])
+            return {"ok": True, "to": pb["position"]}
         return {"ok": True, "settings": self.settings, "status": self.status, "error": ""}
 
 

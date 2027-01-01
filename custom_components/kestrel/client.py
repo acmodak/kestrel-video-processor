@@ -14,12 +14,14 @@ from dataclasses import dataclass, field
 import json
 import logging
 import time
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
 TIMEOUT = 8.0         # an answer; recalling a lens memory talks to the projector first
 REFRESH = 30.0        # everything is read again this often: settings are not pushed
 RETRY = (2, 5, 10, 30)
+SECTIONS = ("tonemap", "look", "interp", "aspect", "scaling", "input", "subtitles", "audio", "compare")
 LINE_LIMIT = 1 << 20  # GET can answer with a whole section of the settings
 
 
@@ -58,8 +60,8 @@ class State:
     lock: str = ""
     inputs: list[str] = field(default_factory=list)
     profiles: list[str] = field(default_factory=list)
-    motion: bool | None = None
-    brightness: float | None = None
+    info: dict[str, str] = field(default_factory=dict)  # INFO: signal in, signal out
+    settings: dict[str, Any] = field(default_factory=dict)  # "tonemap.brightness": 0.0
 
 
 def _number(text: str) -> float | None:
@@ -268,11 +270,16 @@ class KestrelClient:
             s.lock = lock if lock.startswith("ratio") else lock.split()[0]
         s.inputs = [i for i in (await self._try("INPUTS") or "").split("\t") if i]
         s.profiles = [p for p in (await self._try("PROFILES") or "").split("\t") if p]
-        motion = await self._try("GET interp.enabled")
-        s.motion = None if motion is None else motion == "true"
-        level = await self._try("GET tonemap.brightness")
+        info = await self._try("INFO") or ""
+        pairs = (item.partition("=") for item in info.split())
+        s.info = {key: value for key, _, value in pairs if value != "-"}
+        for section in SECTIONS:
+            with contextlib.suppress(ValueError, AttributeError):
+                values = json.loads(await self._try(f"GET {section}") or "{}")
+                s.settings.update({f"{section}.{key}": v for key, v in values.items()})
+        # Not the whole section: it holds the projector's password.
         with contextlib.suppress(ValueError):
-            s.brightness = None if level is None else float(json.loads(level))
+            s.settings["projector.follow"] = json.loads(await self._try("GET projector.follow") or "null")
 
     def _event(self, line: str) -> None:
         _, name, *rest = line.split(" ", 2)
@@ -283,12 +290,22 @@ class KestrelClient:
             s.ratio = _number(ratio)
         elif name in ("hdr", "playback", "input", "game", "lock"):
             setattr(s, name, value)
+        elif name == "ratio":
+            s.ratio = _number(value)
+        elif name == "signal":
+            s.info["signal"] = value
+        elif name == "motion":
+            s.settings["interp.enabled"] = value == "on"
+        elif name == "brightness":
+            s.settings["tonemap.brightness"] = _number(value) or 0.0
+        elif name in ("format", "output"):
+            pass  # read with the rest
         elif name in ("input_name", "title"):
             setattr(s, name, "" if value == "-" else value)
         else:
             return
-        if name in ("playback", "input", "title", "hdr"):
-            # Size, rate, length and position are not pushed.
+        if name in ("playback", "input", "input_name", "title", "hdr", "format", "output"):
+            # Length, position and the settings of an input are not pushed.
             self._refresh_now.set()
         if self.connected:
             self.on_update()
