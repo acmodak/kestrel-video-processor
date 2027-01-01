@@ -142,6 +142,7 @@ check "kestrel can be held against apt upgrade" apt-mark hold "${PKGS[@]}"
 check "nothing more to do" bash -c "kestrel-update install | grep -q 'Up to date'"
 
 echo "== a broken version"
+apt-get clean
 publish v1 v2 v3
 code=0; kestrel-update install >"$T/log" 2>&1 || code=$?
 cat "$T/log"
@@ -156,6 +157,7 @@ check "status says what happened" bash -c "kestrel-update | grep -q 'was taken b
 echo "== undo, without the repository"
 check "an older version can be chosen" kestrel-update install "$V1"
 mv "$T/out" "$T/away"; mkdir "$T/out"
+apt-get clean    # else apt finds them in its own cache (/var/cache/apt), which is not kept for long
 if kestrel-update undo >"$T/log" 2>&1; then pass "undo from the kept copy"; else fail "undo"; cat "$T/log"; fi
 rmdir "$T/out"; mv "$T/away" "$T/out"
 [[ "$(version kestrel)" == "$V2" ]] && pass "back to the version before" || fail "version after undo"
