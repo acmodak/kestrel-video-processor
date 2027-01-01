@@ -3,6 +3,7 @@
 #include "core/color.hpp"
 #include "test.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -439,4 +440,53 @@ TEST(shot_memory_a_flash_does_not_darken_the_shot_after_it)
         CHECK_NEAR(out[i].scene_target_nits, out[59].scene_target_nits, 1.0);
         CHECK_NEAR(out[i].target_peak_nits, out[59].target_peak_nits, 1.0);
     }
+}
+
+// A daylight scene: bright sky above, mixed ground below; `dark` is the share
+// of the width covered by a dark object, up to just under the sky.
+static FrameStats street(uint64_t idx, float dark, float light = 1.0f)
+{
+    AnalysisImage im;
+    im.width = 160;
+    im.height = 68;
+    im.rgba.assign(size_t(im.width) * im.height * 4, 0.0f);
+    for (int y = 0; y < im.height; y++)
+        for (int x = 0; x < im.width; x++) {
+            float n = y < 24 ? 300.0f + x : 20.0f + float((x * 7 + y * 13) % 50) * 1.2f;
+            if (y > 12 && x < dark * im.width)
+                n = 0.5f;
+            float *p = &im.rgba[(size_t(y) * im.width + x) * 4];
+            p[0] = p[1] = p[2] = pq_from_nits(n * light);
+        }
+    FrameStats st = measure_frame(im);
+    st.index = idx;
+    return st;
+}
+
+TEST(steady_background_ignores_an_object_but_not_a_cut)
+{
+    std::vector<FrameStats> v;
+    for (int i = 0; i < 170; i++) {
+        // A dark car comes in over six frames, stays, and leaves; then a cut to
+        // the same street at night.
+        float in = std::clamp((i - 48) / 6.0f, 0.0f, 1.0f) * std::clamp((100 - i) / 6.0f, 0.0f, 1.0f);
+        v.push_back(street(uint64_t(i), 0.5f * in, i < 140 ? 1.0f : 0.05f));
+    }
+    auto stops = [&](float hold, size_t a, size_t b) { // how far the target moves over [a, b)
+        PeakTrackerParams p = memory_params(24 * 20);
+        p.target_strength = 50.0f;
+        p.target_hold_stops = hold;
+        PeakTracker t(p);
+        auto out = run(t, v);
+        float lo = 1e9f, hi = 0;
+        for (size_t i = a; i < b; i++) {
+            lo = std::min(lo, out[i].scene_target_nits);
+            hi = std::max(hi, out[i].scene_target_nits);
+        }
+        return std::log2(hi / lo);
+    };
+    CHECK(stops(0.0f, 30, 130) > 0.25f);  // off: the street brightens around the car
+    CHECK(stops(0.5f, 30, 130) < 0.02f);  // on: it stays
+    CHECK_NEAR(stops(0.5f, 139, 141), stops(0.0f, 139, 141), 0.05); // a cut still jumps at once
+    CHECK(stops(0.5f, 139, 141) > 1.0f);
 }

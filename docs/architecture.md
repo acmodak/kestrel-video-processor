@@ -253,6 +253,11 @@ makes two separate decisions:
    In the tracker the target uses the same look-ahead and shot memory as the
    peak, jumps at cuts and otherwise moves at most `tonemap.target_speed` stops
    per second.
+   `tonemap.target_hold` (stops, 0 = off) keeps the background steady: within a
+   shot the target stays while the wanted one is closer than this, and moves
+   only by what is beyond it, so a dark car crossing a street does not brighten
+   the street. A jump in the average while at least half of the 4 × 4 zones
+   stay as they were is an object, not a cut.
 2. **Highlight roll-off.** Below the knee (`tonemap.knee` × display peak, after
    the scaling) the picture is untouched. Above it, the rest of the content
    range is compressed into the rest of the display range in PQ, starting with

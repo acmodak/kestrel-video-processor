@@ -52,6 +52,13 @@ std::optional<ToneDecision> PeakTracker::push(const FrameStats &st)
         f.average_nits = m.average_nits;
     }
 
+    // An object moving in changes some zones a lot; a cut or a flash changes most.
+    int same = 0;
+    for (int i = 0; i < kZones; i++)
+        same += std::fabs(f.fp.zones[i] - det_fp_.zones[i]) < 0.01f;
+    f.background_stays = det_init_ && same * 2 >= kZones;
+    det_fp_ = f.fp;
+
     // Scene change detection against a fast follower of the average.
     const float a = 1.0f - std::exp(-1.0f / std::max(p_.scene_window_frames, 1.0f));
     if (!det_init_) {
@@ -263,11 +270,13 @@ ToneDecision PeakTracker::emit()
     // moves at a capped speed in both directions (a brightness change is far
     // more visible than a highlight change), and jumps only at cuts.
     if (p_.target_strength > 0) {
+        const float hold = std::max(p_.target_hold_stops, 0.0f);
+        const auto new_shot = [hold](const Pending &f) { return f.cut && !(hold > 0 && f.background_stays); };
         const float want_t = std::max(cur.target_log2, floor_t_);
         float ahead = want_t;
         for (int j = 0; j < L; j++) {
             const Pending &f = q_[j];
-            if (f.cut)
+            if (new_shot(f))
                 break;
             if (f.target_log2 > ahead) {
                 float w = 1.0f - float(j + 1) / float(L + 1);
@@ -278,7 +287,13 @@ ToneDecision PeakTracker::emit()
             s_target_ = ahead;
             t_init_ = true;
         } else {
-            s_target_ += cur.change * (ahead - s_target_);
+            float change = cur.change;
+            if (hold > 0 && !new_shot(cur)) {
+                ahead = std::clamp(s_target_, ahead - hold, ahead + hold);
+                if (cur.background_stays)
+                    change = 0; // not a new scene: no jump, only the capped speed
+            }
+            s_target_ += change * (ahead - s_target_);
             float step = ahead - s_target_;
             if (p_.target_speed_stops > 0)
                 step = std::clamp(step, -p_.target_speed_stops, p_.target_speed_stops);

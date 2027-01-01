@@ -710,6 +710,7 @@ void Engine::apply_settings_if_changed()
     pp.target_strength = t.enabled && t.curve == "kestrel" ? t.scene_target : 0.0f;
     pp.bright_area_limit = t.bright_area_limit;
     pp.target_speed_stops = tracker_target_speed();
+    pp.target_hold_stops = t.target_hold;
     tracker_.set_params(pp);
 
     BarDetectorParams bp;

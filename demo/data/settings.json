@@ -207,6 +207,7 @@
   "enabled": true,
   "knee": 0.5,
   "knee_offset": 1.0,
+  "lookahead_auto": true,
   "lookahead_frames": 8,
   "max_peak_nits": 4000.0,
   "min_peak_nits": 100.0,
@@ -218,6 +219,7 @@
   "scene_window_frames": 12.0,
   "smoothing_frames": 60.0,
   "steepness": 0.25,
+  "target_hold": 0.0,
   "target_speed": 0.5
  }
 }
