@@ -27,7 +27,7 @@ the driver has selected, so it can say "no signal" until you press **Use**.
 
 The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
-luminance) is read per frame. SDR is taken as BT.709 at any size, 4K included,
+luminance and colours) is read per frame. SDR is taken as BT.709 at any size, 4K included,
 unless the source signals BT.2020; the Load page shows which.
 
 ### How the card is doing
@@ -220,8 +220,8 @@ What Kestrel does with it:
 - **Colour:** as the driver reports it (primaries, transfer, matrix, range).
   Some HDMI receivers do not pass on the HDR InfoFrame, and V4L2 has no way
   to report HLG: if HDR shows washed out, set **Capture signal** to `hdr10`
-  (or `hlg`). Mastering levels come from the driver when it has them,
-  otherwise 1000 nits.
+  (or `hlg`). Mastering levels and colours come from the driver when it
+  has them, otherwise 1000 nits and BT.2020.
 - **Clock:** the driver's buffer timestamps feed the clock lock, as with
   DeckLink. The capture thread runs at real-time priority 35.
 - **Audio** is not captured: route it around the processor (see above).

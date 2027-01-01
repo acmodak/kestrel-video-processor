@@ -208,6 +208,14 @@ void Pipeline::configure(const Settings &s)
     configured_ = true;
 }
 
+void Pipeline::note_gamut(pl_color_primaries g)
+{
+    if (g == last_gamut_)
+        return;
+    last_gamut_ = g;
+    KLOGI("pipeline", "the picture's colours reach: %s", pl_color_primaries_name(g));
+}
+
 // The film as make_working hands it to libplacebo: a PQ film without its
 // mastering range. PQ says how bright each level is, and nothing is to be tone
 // mapped yet; told that the film's black is 0.005 nits and the working format's
@@ -241,6 +249,7 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     out.height = h;
     out.scale = 1;
     out.gamut = film_gamut(src.color);
+    note_gamut(out.gamut);
     pl_frame dst = working_pl_frame(out);
     dst.color.hdr.max_luma = 10000.0f; // nothing is tone mapped here
     dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
@@ -265,6 +274,7 @@ bool Pipeline::make_enlarged(const pl_frame &src, int w, int h, WorkingFrame &ou
     out.height = 2 * h;
     out.scale = 2;
     out.gamut = film_gamut(src.color);
+    note_gamut(out.gamut);
     pl_frame dst = working_pl_frame(out);
     dst.color.hdr.max_luma = 10000.0f;
     dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;

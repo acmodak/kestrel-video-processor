@@ -156,6 +156,23 @@ pl_color_primaries film_gamut(const pl_color_space &src)
     return is_p3 ? PL_COLOR_PRIM_DISPLAY_P3 : PL_COLOR_PRIM_BT_2020;
 }
 
+pl_raw_primaries mastering_primaries(const pl_cie_xy (&points)[3], pl_cie_xy white)
+{
+    auto ok = [](const pl_cie_xy &p) { return p.x > 0 && p.y > 0 && p.x + p.y <= 1.0f; };
+    int red = 0, green = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (!ok(points[i]))
+            return {};
+        if (points[i].x > points[red].x)
+            red = i;
+        if (points[i].y > points[green].y)
+            green = i;
+    }
+    if (red == green || !ok(white))
+        return {};
+    return {points[red], points[green], points[3 - red - green], white};
+}
+
 } // namespace kestrel
 
 namespace kestrel {
