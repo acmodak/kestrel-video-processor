@@ -9,3 +9,5 @@ demo/dist/
 deps/
 *.ncnn.param
 *.ncnn.bin
+*.c4z
+.pytest_cache/

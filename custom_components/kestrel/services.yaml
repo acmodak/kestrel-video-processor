@@ -1,0 +1,12 @@
+send_command:
+  fields:
+    config_entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: kestrel
+    command:
+      required: true
+      example: "PICTUREMODE 0C"
+      selector:
+        text:

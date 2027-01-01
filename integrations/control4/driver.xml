@@ -1,0 +1,391 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<devicedata>
+  <copyright>Copyright Kestrel contributors. GPL-3.0-or-later.</copyright>
+  <creator>Kestrel</creator>
+  <manufacturer>Kestrel</manufacturer>
+  <name>Kestrel Video Processor</name>
+  <model>Kestrel</model>
+  <created>12/31/2026 12:00 PM</created>
+  <modified>12/31/2026 12:00 PM</modified>
+  <version>1</version>
+  <small image_source="c4z">icons/device_sm.png</small>
+  <large image_source="c4z">icons/device_lg.png</large>
+  <control>lua_gen</control>
+  <controlmethod>ip</controlmethod>
+  <driver>DriverWorks</driver>
+  <composer_categories>
+    <category>Video Processors</category>
+  </composer_categories>
+  <proxies>
+    <proxy proxybindingid="5001" name="Kestrel" primary="True" image_source="c4z" small_image="icons/device_sm.png" large_image="icons/device_lg.png">media_player</proxy>
+  </proxies>
+  <capabilities>
+    <has_pause>true</has_pause>
+    <has_skip_fwd>true</has_skip_fwd>
+    <has_skip_rev>true</has_skip_rev>
+    <has_scan_fwd>true</has_scan_fwd>
+    <has_scan_rev>true</has_scan_rev>
+  </capabilities>
+  <connections>
+    <connection>
+      <id>5001</id>
+      <facing>6</facing>
+      <connectionname>Kestrel</connectionname>
+      <type>2</type>
+      <consumer>False</consumer>
+      <audiosource>False</audiosource>
+      <videosource>False</videosource>
+      <linelevel>False</linelevel>
+      <classes>
+        <class>
+          <classname>MEDIA_PLAYER</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5001">
+      <id>2000</id>
+      <facing>6</facing>
+      <connectionname>HDMI Out</connectionname>
+      <type>5</type>
+      <consumer>False</consumer>
+      <audiosource>False</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5001">
+      <id>4000</id>
+      <facing>6</facing>
+      <connectionname>HDMI Audio Out</connectionname>
+      <type>6</type>
+      <consumer>False</consumer>
+      <audiosource>True</audiosource>
+      <videosource>False</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>HDMI</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection proxybindingid="5001">
+      <id>7000</id>
+      <facing>6</facing>
+      <connectionname>Room Selection</connectionname>
+      <type>7</type>
+      <consumer>False</consumer>
+      <audiosource>True</audiosource>
+      <videosource>True</videosource>
+      <linelevel>True</linelevel>
+      <classes>
+        <class>
+          <classname>VIDEO_SELECTION</classname>
+        </class>
+        <class>
+          <classname>AUDIO_SELECTION</classname>
+        </class>
+      </classes>
+    </connection>
+    <connection>
+      <id>6001</id>
+      <facing>6</facing>
+      <connectionname>Kestrel automation server</connectionname>
+      <type>4</type>
+      <consumer>True</consumer>
+      <audiosource>False</audiosource>
+      <videosource>False</videosource>
+      <linelevel>False</linelevel>
+      <classes>
+        <class>
+          <classname>TCP</classname>
+          <ports>
+            <port>
+              <number>44077</number>
+              <auto_connect>True</auto_connect>
+              <monitor_connection>True</monitor_connection>
+              <keep_connection>True</keep_connection>
+              <keep_alive>True</keep_alive>
+            </port>
+          </ports>
+        </class>
+      </classes>
+    </connection>
+  </connections>
+  <config>
+    <script file="driver.lua" jit="1"/>
+    <documentation file="www/documentation.html"/>
+    <properties>
+      <property>
+        <name>Connection</name>
+        <type>STRING</type>
+        <default>Not connected</default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Kestrel Version</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Driver Version</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>true</readonly>
+      </property>
+      <property>
+        <name>Password</name>
+        <type>STRING</type>
+        <default></default>
+        <readonly>false</readonly>
+        <password>true</password>
+        <tooltip>Only when a password is set on Kestrel's Security page.</tooltip>
+      </property>
+      <property>
+        <name>Debug</name>
+        <type>LIST</type>
+        <default>Off</default>
+        <readonly>false</readonly>
+        <items>
+          <item>Off</item>
+          <item>On</item>
+        </items>
+      </property>
+    </properties>
+    <actions>
+      <action>
+        <name>Connect again</name>
+        <command>Reconnect</command>
+      </action>
+    </actions>
+    <commands>
+      <command>
+        <name>Select Input</name>
+        <description>Select the NAME input PARAM1</description>
+        <sort_order>1</sort_order>
+        <params>
+          <param>
+            <name>Input</name>
+            <type>DYNAMIC_LIST</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Load Profile</name>
+        <description>Load the NAME profile PARAM1</description>
+        <sort_order>2</sort_order>
+        <params>
+          <param>
+            <name>Profile</name>
+            <type>DYNAMIC_LIST</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Lock Shape</name>
+        <description>Lock the NAME picture shape: PARAM1</description>
+        <sort_order>3</sort_order>
+        <params>
+          <param>
+            <name>Shape</name>
+            <type>LIST</type>
+            <items>
+              <item>Follow the film</item>
+              <item>Hold this shape</item>
+              <item>Only go wider</item>
+              <item>1.33</item>
+              <item>1.78</item>
+              <item>1.85</item>
+              <item>2.00</item>
+              <item>2.20</item>
+              <item>2.35</item>
+              <item>2.39</item>
+              <item>2.40</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Smooth Motion</name>
+        <description>Turn smooth motion on NAME PARAM1</description>
+        <sort_order>4</sort_order>
+        <params>
+          <param>
+            <name>State</name>
+            <type>LIST</type>
+            <items>
+              <item>On</item>
+              <item>Off</item>
+            </items>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Tone Mapping Brightness</name>
+        <description>Set the NAME tone mapping brightness to PARAM1 stops</description>
+        <sort_order>5</sort_order>
+        <params>
+          <param>
+            <name>Stops</name>
+            <type>RANGED_FLOAT</type>
+            <minimum>-2</minimum>
+            <maximum>2</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Recall Lens Memory</name>
+        <description>Recall lens memory PARAM1 with NAME</description>
+        <sort_order>6</sort_order>
+        <params>
+          <param>
+            <name>Memory</name>
+            <type>RANGED_INTEGER</type>
+            <minimum>1</minimum>
+            <maximum>10</maximum>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Projector Picture Mode</name>
+        <description>Switch the projector to picture mode PARAM1 with NAME</description>
+        <sort_order>7</sort_order>
+        <params>
+          <param>
+            <name>Code</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+      <command>
+        <name>Open Kestrel Menu</name>
+        <description>Open the NAME on-screen menu</description>
+        <sort_order>8</sort_order>
+      </command>
+      <command>
+        <name>Stop Film</name>
+        <description>Stop the film on NAME</description>
+        <sort_order>9</sort_order>
+      </command>
+      <command>
+        <name>Save Settings</name>
+        <description>Save the NAME settings as they are now</description>
+        <sort_order>10</sort_order>
+      </command>
+      <command>
+        <name>Send Command</name>
+        <description>Send PARAM1 to NAME</description>
+        <sort_order>11</sort_order>
+        <params>
+          <param>
+            <name>Command</name>
+            <type>STRING</type>
+          </param>
+        </params>
+      </command>
+    </commands>
+  </config>
+  <events>
+    <event>
+      <id>1</id>
+      <name>Playing</name>
+      <description>When NAME starts playing</description>
+      <sort_order>1</sort_order>
+    </event>
+    <event>
+      <id>2</id>
+      <name>Paused</name>
+      <description>When NAME is paused</description>
+      <sort_order>2</sort_order>
+    </event>
+    <event>
+      <id>3</id>
+      <name>Film Ended</name>
+      <description>When NAME reaches the end of a film</description>
+      <sort_order>3</sort_order>
+    </event>
+    <event>
+      <id>4</id>
+      <name>Stopped</name>
+      <description>When NAME stops playing</description>
+      <sort_order>4</sort_order>
+    </event>
+    <event>
+      <id>5</id>
+      <name>Kodi Menus</name>
+      <description>When NAME shows Kodi's menus</description>
+      <sort_order>5</sort_order>
+    </event>
+    <event>
+      <id>6</id>
+      <name>HDR Content</name>
+      <description>When NAME gets HDR content</description>
+      <sort_order>6</sort_order>
+    </event>
+    <event>
+      <id>7</id>
+      <name>SDR Content</name>
+      <description>When NAME gets SDR content</description>
+      <sort_order>7</sort_order>
+    </event>
+    <event>
+      <id>8</id>
+      <name>Shape Narrow</name>
+      <description>When NAME gets a picture up to 1.9 wide</description>
+      <sort_order>8</sort_order>
+    </event>
+    <event>
+      <id>9</id>
+      <name>Shape Medium</name>
+      <description>When NAME gets a picture from 1.9 to 2.2 wide</description>
+      <sort_order>9</sort_order>
+    </event>
+    <event>
+      <id>10</id>
+      <name>Shape Scope</name>
+      <description>When NAME gets a scope picture, 2.2 or wider</description>
+      <sort_order>10</sort_order>
+    </event>
+    <event>
+      <id>11</id>
+      <name>Shape Or Ratio Changed</name>
+      <description>When NAME gets a picture of another shape or ratio</description>
+      <sort_order>11</sort_order>
+    </event>
+    <event>
+      <id>12</id>
+      <name>Input Changed</name>
+      <description>When NAME changes to another input</description>
+      <sort_order>12</sort_order>
+    </event>
+    <event>
+      <id>13</id>
+      <name>Game Mode On</name>
+      <description>When NAME goes into game mode</description>
+      <sort_order>13</sort_order>
+    </event>
+    <event>
+      <id>14</id>
+      <name>Game Mode Off</name>
+      <description>When NAME leaves game mode</description>
+      <sort_order>14</sort_order>
+    </event>
+    <event>
+      <id>15</id>
+      <name>Connected</name>
+      <description>When NAME connects</description>
+      <sort_order>15</sort_order>
+    </event>
+    <event>
+      <id>16</id>
+      <name>Connection Lost</name>
+      <description>When NAME loses its connection</description>
+      <sort_order>16</sort_order>
+    </event>
+  </events>
+</devicedata>

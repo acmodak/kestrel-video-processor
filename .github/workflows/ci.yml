@@ -180,6 +180,34 @@ jobs:
           npm run typecheck
           npm test
 
+  integrations:
+    name: Home Assistant integration, Control4 driver
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Control4 driver (LuaJIT, against the real automation server)
+        run: |
+          pip install -q -r integrations/control4/requirements-test.txt
+          python -m unittest discover -v -s integrations/control4/tests
+          python integrations/control4/build.py out
+
+      - name: Home Assistant integration (against the real automation server)
+        working-directory: integrations/home_assistant
+        run: |
+          pip install -q -r requirements-test.txt
+          python -m pytest -q
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kestrel-control4
+          path: out/kestrel.c4z
+
   optional-backends:
     name: Compile check (DeckLink, TensorRT ${{ matrix.tensorrt }})
     runs-on: ubuntu-24.04

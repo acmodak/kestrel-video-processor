@@ -1,0 +1,19 @@
+{
+  "entity": {
+    "binary_sensor": { "game": { "default": "mdi:gamepad-variant-outline" } },
+    "button": { "lens": { "default": "mdi:camera-iris" }, "save": { "default": "mdi:content-save" } },
+    "number": { "brightness": { "default": "mdi:brightness-6" } },
+    "select": { "lock": { "default": "mdi:aspect-ratio" }, "profile": { "default": "mdi:tune-variant" } },
+    "sensor": {
+      "content": { "default": "mdi:hdr" },
+      "shape": { "default": "mdi:aspect-ratio" },
+      "playback": { "default": "mdi:play-circle-outline" },
+      "input": { "default": "mdi:video-input-hdmi" },
+      "ratio": { "default": "mdi:aspect-ratio" },
+      "resolution": { "default": "mdi:monitor-screenshot" },
+      "frame_rate": { "default": "mdi:filmstrip" }
+    },
+    "switch": { "motion": { "default": "mdi:motion-outline" } }
+  },
+  "services": { "send_command": { "service": "mdi:console" } }
+}

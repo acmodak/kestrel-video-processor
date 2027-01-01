@@ -37,8 +37,9 @@ processed on the GPU and sent straight to the projector or TV.
   SDR and HDR content.
 - **Room control:** triggers send TCP, UDP or HTTP messages to masking,
   receivers, lights and controllers when the film's shape, HDR / SDR or
-  playback changes; a plain text automation protocol (TCP) for Control4,
-  Crestron, Savant, RTI and Home Assistant (`docs/automation.md`).
+  playback changes; a **Home Assistant** integration and a **Control4** driver
+  (`docs/integrations.md`); a plain text automation protocol (TCP) for
+  Crestron, Savant, RTI and scripts (`docs/automation.md`).
 - **Game mode:** no look-ahead or interpolation for consoles and PCs.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
   subtitles and audio, geometry patterns, information.

@@ -9,7 +9,9 @@ room can drive Kestrel:
   the screen masking for a scope film, switch the receiver's mode, dim the
   lights on pause (Room tab).
 - **The automation server** is a plain text protocol over TCP for control
-  systems (Control4, Crestron, Savant, RTI, Home Assistant) and scripts.
+  systems (Crestron, Savant, RTI) and scripts. For **Control4 and Home
+  Assistant** there are ready-made integrations on top of it:
+  [integrations.md](integrations.md).
 
 All of this runs in the web UI service (`kestrel-ui`), so that service must
 be running. The room set-up is kept in `/var/lib/kestrel/room.json` and is
@@ -61,7 +63,7 @@ Room tab → **Add a trigger**:
 Messages are text with escapes for control characters and raw bytes:
 `\r`, `\n`, `\t`, `\\` and `\xHH` (one byte in hex). They can hold the current
 values: `{aspect}`, `{ratio}` (e.g. `2.39`), `{hdr}`, `{playback}`, `{input}`,
-`{input_name}` (the virtual input in use),
+`{input_name}` (the virtual input in use), `{title}` (the film's file name),
 `{game}`, `{width}`, `{height}`, `{fps}`. URLs and HTTP bodies take the same
 fields.
 
@@ -90,12 +92,17 @@ connecting, Kestrel sends `OK Kestrel ready`.
 |---|---|---|
 | `HELLO` | Check the connection | `OK Kestrel 0.1.0` |
 | `AUTH <password>` | Sign in, once per connection (only when a password is set) | `OK` or `ERROR wrong password` |
-| `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976` (`-` when not known) |
+| `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976 position=61.0 duration=7200.0` (`-` when not known; position and duration in seconds, more may be added at the end) |
 | `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back`; `osd` opens Kestrel's menu even over Kodi's menus | `OK` |
 | `PLAY`, `PAUSE` | Playback | `OK` |
+| `STOP` | Stop the film and go back to Kodi's menus or black | `OK`, or `ERROR no film is playing` (an HDMI source is left alone) |
+| `SEEK <seconds>` | Jump in the film: `SEEK 600` from the start, `SEEK +30`, `SEEK -30` | `OK 630.0` (the new position), or `ERROR no film is playing` |
+| `TITLE` | The film playing, from its file name | `OK Some Film` (`OK -` for none) |
 | `PROFILE <name>` | Load a profile | `OK` |
+| `PROFILES` | The profiles there are | `OK` and the names, separated by tabs |
 | `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |
 | `INPUT` | The virtual input in use | `OK Apple TV` (`OK -` for none) |
+| `INPUTS` | The virtual inputs there are | `OK` and the names, separated by tabs |
 | `ASPECT <ratio>` | Lock the picture's shape, e.g. `ASPECT 2.39` (1 to 3) | `OK ratio 2.39` |
 | `ASPECT HOLD`, `WIDEN`, `AUTO` | Lock the shape on the screen now / only ever go wider / follow the film | `OK ratio 1.85`, `OK widen`, `OK auto` |
 | `ASPECT` | The lock and the shape shown | `OK auto 2.39` |
@@ -118,10 +125,22 @@ EVENT aspect wide 2.39
 EVENT playback paused
 EVENT input file
 EVENT game off
+EVENT input_name Apple TV
+EVENT title Some Film
+EVENT lock ratio 2.39
 ```
 
+The last three are only pushed here, not offered for triggers: `input_name` is
+the virtual input (two sources on one HDMI port have the same `input`), `title`
+the film's file name, `lock` the shape lock as `ASPECT` reports it. `-` means
+none. Ignore events you do not know: more may be added.
+
 So a control system can keep one connection open, send commands and react to
-events on the same socket. Settings names are the ones in the config file and
+events on the same socket. While the
+picture engine restarts (an update), commands that need it answer `ERROR engine
+not reachable ...` and the connection stays. A client that takes no data for
+two seconds, or does not answer on the network for about a minute, is dropped.
+Settings names are the ones in the config file and
 the REST API (`docs/ui.md`, "Geometry settings in JSON" and `GET /api/schema`).
 
 Try it from a terminal:

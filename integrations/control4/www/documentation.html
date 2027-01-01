@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en"><head><meta charset="utf-8"><title>Kestrel Video Processor</title></head>
+<body>
+<h1>Kestrel Video Processor</h1>
+<h2>Set-up</h2>
+<ol>
+<li>Give the Kestrel box a fixed address (a DHCP reservation in the router).</li>
+<li>In Kestrel's web UI, Room page: <b>Accept control connections</b> is on and the port is 44077.</li>
+<li>Composer, Connections, Network: enter the box's address for Kestrel.</li>
+<li>If Kestrel has a password, enter it under Properties. <b>Connection</b> then says Connected.</li>
+<li>Connect HDMI Out to the projector or display.</li>
+</ol>
+<h2>Remote</h2>
+<p>Arrows, OK, Back, Menu and Info work as on Kestrel's own remote: they go to Kodi while its menus show.
+Guide opens Kestrel's menu, also over Kodi. Skip jumps 30 seconds, scan 10 seconds, repeating while held.
+Play, pause, stop, skip and scan work for films Kestrel plays itself. They do nothing for an HDMI source:
+control that at the source. Turning the room off stops a film.</p>
+<h2>Programming</h2>
+<p>Events: playing, paused, stopped, ended, HDR, SDR, film shape, input, game mode, connection.
+For masking use <b>Shape Scope</b> and <b>Shape Narrow</b>, or <b>Shape Or Ratio Changed</b> with the
+variable FILM_RATIO. Programming runs only when a value changes, so a restarted controller does not
+move the masking during a film.</p>
+<p>Commands: inputs and profiles by name, shape lock, smooth motion, tone mapping brightness, lens memory,
+projector picture mode, and <b>Send Command</b> for everything else in Kestrel's docs/automation.md.
+Changes are live until <b>Save Settings</b>.</p>
+<p>Licence: GNU GPL v3 or later.</p>
+</body></html>

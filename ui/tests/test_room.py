@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from kestrel_ui import room as rm  # noqa: E402
+from kestrel_ui.engine_client import EngineError  # noqa: E402
 from kestrel_ui.profiles import Profiles  # noqa: E402
 
 
@@ -21,8 +22,12 @@ class FakeEngine:
     def __init__(self):
         self.settings = {"tonemap": {"brightness": 0.0}, "input": {"source": "file", "pattern": "black_clipping"}}
         self.calls = []
+        self.path = ""     # the film playing
+        self.down = False  # as while the engine restarts
 
     def call(self, cmd, **kw):
+        if self.down:
+            raise EngineError("engine not reachable")
         self.calls.append(dict(kw, cmd=cmd))
         if cmd == "get_settings":
             return {"ok": True, "settings": self.settings}
@@ -38,7 +43,11 @@ class FakeEngine:
                 self.settings["input"]["pattern"] = "black_clipping"  # as the engine sanitises
             return {"ok": True, "settings": self.settings}
         if cmd == "status":
-            return {"ok": True, "status": status(ratio=2.39)}
+            st = status(ratio=2.39)
+            st["playback"]["path"] = self.path
+            return {"ok": True, "status": st}
+        if cmd == "seek":
+            return {"ok": True, "to": kw["to"] if "to" in kw else 100.0 + kw["by"]}
         if cmd == "projector":
             return {"ok": True, "memory": kw.get("memory", 0), "error": ""}
         return {"ok": True}
@@ -297,9 +306,63 @@ class AutomationTest(unittest.TestCase):
         self.assertTrue(self.ask("FLY").startswith("ERROR unknown command"))
         self.assertTrue(self.ask("STATUS").startswith("OK hdr="))
 
+    def test_stop_and_seek_need_a_film(self):
+        for cmd in ("STOP", "SEEK +30"):
+            self.assertEqual(self.ask(cmd), "ERROR no film is playing")  # an HDMI source stays on
+        self.assertEqual(self.ask("TITLE"), "OK -")
+        self.engine.path = "/mnt/films/Some Film (2019).mkv"
+        self.assertEqual(self.ask("TITLE"), "OK Some Film (2019)")
+        self.assertEqual(self.ask("SEEK +30"), "OK 130.0")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "seek", "by": 30.0})
+        self.assertEqual(self.ask("SEEK -10"), "OK 90.0")
+        self.assertEqual(self.ask("SEEK 600"), "OK 600.0")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "seek", "to": 600.0})
+        for bad in ("SEEK", "SEEK nan", "SEEK 1e9", "SEEK soon"):
+            self.assertTrue(self.ask(bad).startswith("ERROR SEEK"), bad)
+        self.assertEqual(self.ask("STOP"), "OK")
+        self.assertEqual(self.engine.calls[-1], {"cmd": "home"})  # not "stop": that ends the engine
+
+    def test_lists(self):
+        self.assertEqual(self.ask("PROFILES"), "OK Film")
+        self.assertEqual(self.ask("INPUTS"), "OK")
+        self.engine.settings["input"]["virtual_inputs"] = {"in01": {"name": "Apple TV"}, "in02": {"name": "Console"}}
+        self.assertEqual(self.ask("INPUTS"), "OK Apple TV\tConsole")
+
+    def test_engine_restart_keeps_the_connection(self):
+        self.engine.down = True
+        self.assertEqual(self.ask("INPUT"), "ERROR engine not reachable")
+        self.engine.down = False
+        self.assertEqual(self.ask("INPUT"), "OK -")
+
+    def test_input_name_title_and_lock_are_pushed(self):
+        st = status()
+        self.room.observe(st, {"input": {"source": "decklink"}})
+        lines = {self.read() for _ in range(7)}
+        self.assertLessEqual({"EVENT input_name -", "EVENT title -", "EVENT lock auto"}, lines)
+        # Another source on the same port: no "input" event, so the name has to tell.
+        st["virtual_input"] = {"id": "in01", "name": "Apple TV"}
+        st["aspect"] = {"ratio": 2.39, "lock": "ratio"}
+        self.room.observe(st)
+        self.assertEqual({self.read(), self.read()}, {"EVENT input_name Apple TV", "EVENT lock ratio 2.39"})
+        self.room.observe(st)
+        self.assertEqual(self.ask("HELLO").split()[0], "OK")  # nothing pushed twice
+
+    def test_a_client_that_stops_reading_is_dropped(self):
+        t0 = time.monotonic()
+        for i in range(200000):
+            self.room._push("title", "x" * 200 + str(i), {})
+            if not self.room.listeners:
+                break
+        else:
+            self.fail("still connected")
+        self.assertLess(time.monotonic() - t0, 30)
+        t0 = time.monotonic()
+        self.room._push("title", "after", {})
+        self.assertLess(time.monotonic() - t0, 1)  # no longer held up
+
     def test_events_are_pushed(self):
         self.room.observe(status(hdr=True), {"input": {"source": "file"}})
-        lines = {self.read() for _ in range(4)}
+        lines = {self.read() for _ in range(7)}
         self.assertIn("EVENT hdr hdr", lines)
         self.assertIn("EVENT playback playing", lines)
         self.assertIn("EVENT input file", lines)

@@ -27,11 +27,13 @@ import os
 import re
 import socket
 import socketserver
+import struct
 import threading
 import time
 import urllib.request
 
 from . import logs
+from .engine_client import EngineError
 
 log = logs.get("room")
 alog = logs.get("automation")
@@ -43,8 +45,11 @@ EVENTS = {
     "input": ["file", "decklink", "v4l2", "kodi", "patterns", "testpattern", "idle"],
     "game": ["on", "off"],
 }
+# Pushed to automation clients only: free text, so no use as a trigger's value.
+PUSHED = ("input_name", "title", "lock")
 ACTIONS = ("tcp", "udp", "http")
 DEFAULT_PORT = 44077
+SEND_TIMEOUT_S = 2  # a client that takes no data for this long is dropped
 ASPECT_HOLD_S = 2.0  # default for "aspect_hold": seconds a film shape must last
 KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"}
 
@@ -57,6 +62,16 @@ def aspect_band(ratio):
     if ratio < 2.2:
         return "medium"
     return "wide"
+
+
+def one_line(text):
+    """Text as one field of a reply: no tabs or line breaks, which separate things."""
+    return " ".join(str(text).split())
+
+
+def film_title(path):
+    """A film's name from its file: no folder, no extension. "" for none."""
+    return one_line(os.path.splitext(os.path.basename(path or ""))[0])
 
 
 def unescape(text):
@@ -196,6 +211,7 @@ class Room:
         self.lock = threading.Lock()
         self.cfg = self._load()
         self.state = {}             # current event values (and fields for templates)
+        self.pushed = {}            # PUSHED values last sent to automation clients
         self.results = {}           # trigger index -> {"at", "error"}
         self._aspect_seen = ("", "", 0.0)  # shape, locked ratio, since when
         self._aspect_locked = ""    # the locked ratio last reported
@@ -235,7 +251,8 @@ class Room:
         events that happened: [(name, value)]."""
         now = self.clock()
         src = status.get("source", {}) or {}
-        play = (status.get("playback", {}) or {}).get("state", "idle")
+        pb = status.get("playback", {}) or {}
+        play = pb.get("state", "idle")
         if settings is not None:
             self._input = (settings.get("input") or {}).get("source", "") or self._input
         new = {
@@ -261,7 +278,13 @@ class Room:
             self._aspect_locked = locked
         fields = {"ratio": f"{ratio:.2f}", "width": src.get("width", 0), "height": src.get("height", 0),
                   "fps": f"{float(src.get('fps') or 0):.3f}",
-                  "input_name": (status.get("virtual_input") or {}).get("name", "")}
+                  "input_name": (status.get("virtual_input") or {}).get("name", ""),
+                  "title": film_title(pb.get("path")),
+                  "position": f"{float(pb.get('position') or 0):.1f}",
+                  "duration": f"{float(pb.get('duration') or 0):.1f}"}
+        mode = asp.get("lock") or "auto"
+        pushed = {"input_name": one_line(fields["input_name"]) or "-", "title": fields["title"] or "-",
+                  "lock": f"ratio {ratio:.2f}" if mode == "ratio" else mode}
         events = []
         with self.lock:
             for k, v in new.items():
@@ -274,14 +297,21 @@ class Room:
                 relocked = False
             self.state.update(fields)
             state = dict(self.state)
+            news = [(k, v) for k, v in pushed.items() if self.pushed.get(k) != v]
+            self.pushed = pushed
         for name, value in events:
             self._fire(name, value, state, any_only=relocked and name == "aspect")
-            for fn in list(self.listeners):
-                try:
-                    fn(name, value, state)
-                except Exception:  # a client gone away must not stop the others
-                    pass
+            self._push(name, value, state)
+        for name, value in news:
+            self._push(name, value, state)
         return events
+
+    def _push(self, name, value, state):
+        for fn in list(self.listeners):
+            try:
+                fn(name, value, state)
+            except Exception:  # a client gone away must not stop the others
+                pass
 
     def _fire(self, name, value, state, any_only=False):
         """any_only: only the ratio changed, so "becomes scope" and the like have nothing to do."""
@@ -355,8 +385,8 @@ class Room:
         cmd, args = parts[0].upper(), parts[1:]
         try:
             return self._command(cmd, args)
-        except (ValueError, KeyError, OSError) as e:
-            return f"ERROR {e}"
+        except (ValueError, KeyError, OSError, EngineError) as e:
+            return f"ERROR {one_line(e)}"
 
     def _engine(self, cmd, **kw):
         r = self.engine.call(cmd, **kw)
@@ -371,7 +401,7 @@ class Room:
         if cmd == "STATUS":
             snap = self.snapshot()["state"]
             with self.lock:
-                f = {k: self.state.get(k, "") for k in ("ratio", "width", "height", "fps")}
+                f = {k: self.state.get(k, "") for k in ("ratio", "width", "height", "fps", "position", "duration")}
             items = dict(snap, **f)
             return "OK " + " ".join(f"{k}={v if v != '' else '-'}" for k, v in items.items())
         if cmd == "KEY":
@@ -383,6 +413,27 @@ class Room:
         if cmd in ("PLAY", "PAUSE"):
             self._engine("pause", on=cmd == "PAUSE")
             return "OK"
+        if cmd in ("STOP", "SEEK"):
+            pb = self._engine("status")["status"].get("playback") or {}
+            if not pb.get("path"):  # HDMI sources and menus: nothing of ours to stop
+                raise ValueError("no film is playing")
+            if cmd == "STOP":
+                self._engine("home")
+                return "OK"
+            m = re.fullmatch(r"([+-]?)(\d{1,6}(?:\.\d+)?)", args[0]) if args else None
+            if not m:
+                raise ValueError("SEEK <seconds> from the start, or SEEK +30, SEEK -30")
+            n = float(m.group(1) + m.group(2))
+            r = self._engine("seek", **({"by": n} if m.group(1) else {"to": n}))
+            return f"OK {float(r.get('to') or 0):.1f}"
+        if cmd == "TITLE":
+            pb = self._engine("status")["status"].get("playback") or {}
+            return "OK " + (film_title(pb.get("path")) or "-")
+        if cmd == "INPUTS":
+            v = self._engine("get_settings")["settings"].get("input", {}).get("virtual_inputs") or {}
+            return ("OK " + "\t".join(one_line(i["name"]) for i in v.values())).rstrip()
+        if cmd == "PROFILES":
+            return ("OK " + "\t".join(self.profiles.list() if self.profiles else [])).rstrip()
         if cmd == "PROFILE":
             if not args or not self.profiles:
                 raise ValueError("PROFILE <name>")
@@ -473,8 +524,8 @@ class Room:
             self._engine("revert")
             return "OK"
         if cmd == "HELP":
-            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE PROFILE INPUT ASPECT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
-                    "events: " + " ".join(EVENTS))
+            return ("OK HELLO AUTH STATUS KEY PLAY PAUSE STOP SEEK TITLE PROFILE PROFILES INPUT INPUTS ASPECT GET SET PATTERN LENS PICTUREMODE SAVE REVERT QUIT; "
+                    "events: " + " ".join([*EVENTS, *PUSHED]))
         raise ValueError(f"unknown command {cmd} (HELP lists them)")
 
 
@@ -489,6 +540,15 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
     class Handler(socketserver.StreamRequestHandler):
         def setup(self):
             super().setup()
+            # A control system keeps its connection open for days. Events are
+            # sent from the thread that watches the engine, so one that lost
+            # power must neither hold that up nor stay connected for ever.
+            c = self.connection
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", SEND_TIMEOUT_S, 0))
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for opt, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10), ("TCP_KEEPCNT", 3)):
+                if hasattr(socket, opt):
+                    c.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), value)
             self.wlock = threading.Lock()
             self.authed = None  # the secret signed in with; a new password changes it
             room.listeners.append(self.on_event)
@@ -505,8 +565,14 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
 
         def send(self, line):
             with self.wlock:
-                self.wfile.write((line + "\r\n").encode())
-                self.wfile.flush()
+                try:
+                    self.wfile.write((line + "\r\n").encode())
+                except OSError:
+                    try:  # wakes the reading thread, which then cleans up
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    raise
 
         def allowed(self):
             if auth is None or not auth.required:
@@ -520,6 +586,12 @@ def start_automation_server(room, bind="0.0.0.0", port=DEFAULT_PORT, auth=None):
             self.send(f"EVENT {name} {value}{extra}")
 
         def handle(self):
+            try:
+                self.serve_lines()
+            except OSError:  # gone: reset, timed out, or dropped by send()
+                pass
+
+        def serve_lines(self):
             for raw in self.rfile:
                 if len(raw) > 4096:
                     self.send("ERROR line too long")

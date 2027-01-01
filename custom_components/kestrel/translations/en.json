@@ -1,0 +1,63 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Kestrel's automation server must be on (web UI, Room page; it is on by default).",
+        "data": { "host": "Address", "port": "Port", "password": "Password" },
+        "data_description": {
+          "host": "IP address or name of the Kestrel box.",
+          "port": "The automation server's port, 44077 unless changed on the Room page. Not the web UI's port.",
+          "password": "Only when a password is set on Kestrel's Security page."
+        }
+      },
+      "reconfigure": {
+        "description": "Enter the password again if one is set.",
+        "data": { "host": "Address", "port": "Port", "password": "Password" }
+      },
+      "reauth_confirm": {
+        "title": "Kestrel password",
+        "description": "Kestrel's password was set or changed.",
+        "data": { "password": "Password" }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kestrel does not answer there. Check the address and that the automation server is on.",
+      "invalid_auth": "Wrong password, or one is needed. After five wrong tries Kestrel waits a minute."
+    },
+    "abort": {
+      "already_configured": "This Kestrel is already set up.",
+      "reauth_successful": "The new password works.",
+      "reconfigure_successful": "Saved."
+    }
+  },
+  "entity": {
+    "binary_sensor": { "game": { "name": "Game mode" } },
+    "button": { "save": { "name": "Save settings" }, "lens": { "name": "Lens memory {number}" } },
+    "number": { "brightness": { "name": "Tone mapping brightness" } },
+    "remote": { "remote": { "name": "Remote" } },
+    "select": {
+      "lock": { "name": "Shape lock", "state": { "auto": "Follow the film", "hold": "Hold this shape", "widen": "Only go wider" } },
+      "profile": { "name": "Load profile" }
+    },
+    "sensor": {
+      "content": { "name": "Content", "state": { "hdr": "HDR", "sdr": "SDR" } },
+      "shape": { "name": "Film shape", "state": { "narrow": "Narrow (up to 1.9)", "medium": "Medium (1.9 to 2.2)", "wide": "Scope (2.2 and wider)" } },
+      "playback": { "name": "Playback", "state": { "playing": "Playing", "paused": "Paused", "ended": "Ended", "menu": "Kodi menus", "idle": "Idle" } },
+      "input": { "name": "Input type", "state": { "file": "Film file", "decklink": "DeckLink", "v4l2": "Capture device", "kodi": "Kodi", "patterns": "Test patterns", "testpattern": "Test picture", "idle": "None" } },
+      "ratio": { "name": "Film ratio" },
+      "resolution": { "name": "Source resolution" },
+      "frame_rate": { "name": "Source frame rate" }
+    },
+    "switch": { "motion": { "name": "Smooth motion" } }
+  },
+  "services": {
+    "send_command": {
+      "name": "Send command",
+      "description": "Sends one line of Kestrel's automation protocol, for anything without an entity.",
+      "fields": {
+        "config_entry_id": { "name": "Kestrel", "description": "The box to send it to." },
+        "command": { "name": "Command", "description": "For example PICTUREMODE 0C, PATTERN framing or GET tonemap.knee." }
+      }
+    }
+  }
+}
