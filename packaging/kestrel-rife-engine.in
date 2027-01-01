@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Rebuild the RIFE TensorRT engine after a driver, card or TensorRT change.
+export KESTREL_TENSORRT_DIR="@KESTREL_TENSORRT_RUNTIME_DIR@"
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="@KESTREL_DATA_DIR@/ui"
+exec /usr/bin/python3 -m kestrel_ui.rife_engine "$@"

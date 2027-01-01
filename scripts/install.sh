@@ -168,6 +168,9 @@ cmake --install "$ROOT/build"
 # /etc/systemd/system (which would hide the installed ones): clear them.
 rm -rf /opt/kestrel
 rm -f /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
+# The engine rebuild was first set up by hand on some boxes; now it is installed.
+rm -f /etc/systemd/system/kestrel-rife-engine.service /usr/local/sbin/kestrel-rife-engine \
+      /etc/systemd/system/multi-user.target.wants/kestrel-rife-engine.service
 install -d /etc/kestrel /var/lib/kestrel/profiles /var/lib/kestrel/luts /var/lib/kestrel/backups
 # What was installed, for scripts/uninstall.sh (kept with the settings).
 {
