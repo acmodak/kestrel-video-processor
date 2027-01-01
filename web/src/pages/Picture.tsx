@@ -45,6 +45,8 @@ export function Motion() {
       <Group title="Everyday">
         <Controls paths={["interp.enabled", "interp.strength", "interp.target_hz", "interp.adapt_seconds"]} />
         {i.adapt_seconds > 0 && <Control path="interp.adapt_whole" />}
+        {i.strength < 1 && <Control path="interp.even_motion" />}
+        <Control path="interp.even_film" />
         <Control path="input.game_mode" />
         {status?.game_mode && <Note>Game mode is on now, so no frames are made.</Note>}
       </Group>

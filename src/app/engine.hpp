@@ -172,9 +172,12 @@ private:
     double upload_credit_ = 0; // textures upload_ahead may still send (present lane)
     // Smoothness for the pair starting at frame `a` (motion-adaptive mode).
     float adaptive_strength(int64_t a, double fps);
+    // Whether the pair starting at `a`, shown as film, is one shot's motion and
+    // not a cut or a flash (interp.even_film may blend it). Unknown: no.
+    bool same_shot(int64_t a);
     void trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                      float strength, const PairMotion *motion,
-                     const char *fallback, bool cut_ignored);
+                     const char *fallback, bool cut_ignored, bool film_blend);
     void do_tap(const std::string &stage, pl_tex tex, int w, int h);
     void configure_compare(const Settings &held);
     void note_compare_change(const Settings &before);
@@ -301,7 +304,7 @@ private:
     Bypass bypass_;
     StageTimes times_;
     struct Counters {
-        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0, cuts_ignored = 0, uploads_late = 0,
+        int64_t ingested = 0, presented = 0, synthesized = 0, flow_late = 0, flow_failed = 0, blended = 0, cuts_ignored = 0, uploads_late = 0,
                 dropped = 0, scene_cuts = 0, render_errors = 0;
         int64_t late_refreshes = 0; // the display queue ran dry (RefreshClock::late)
     } counters_;

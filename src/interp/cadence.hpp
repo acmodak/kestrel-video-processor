@@ -22,7 +22,31 @@ enum class InterpMode { Repeat, Blend, Flow };
 struct CadenceParams {
     InterpMode mode = InterpMode::Repeat;
     float strength = 1.0f; // < 1 pulls t toward the nearer real frame
+    // Reduced strength without the 3:2 beat (even_position), for rates that are
+    // not a whole multiple of the film's (uneven_ratio). No effect at 1 or 0.
+    bool even = false;
 };
+
+// True when film frames can't all last equally many refreshes: 2x and up, but
+// not a whole multiple (24 -> 60, 25 -> 60). 24 -> 48 or 120: false.
+bool uneven_ratio(double source_fps, double output_hz);
+
+// Where a refresh due at t (0..1 between two film frames) is shown at a reduced
+// strength. Pulling t toward the nearer frame leaves a sawtooth between the
+// motion shown and even motion; its corners hold multiples of 24 Hz that a
+// 60 Hz output can't show, and 48 Hz comes back as a 12 Hz beat: 3:2 pulldown
+// (steps of 20, 70, 20, 70, 20 % at half strength). A plain sine at the film's
+// own rate has no such multiples: t - a sin(2 pi t), steps of 32, 60, 15, 60,
+// 32 %. Film frames stay where they are. The sine is as high as it can be
+// without moving backwards from 40 % strength down. (Idea and the 40 %: FilmFI,
+// MIT licence; see docs/interpolation.md.)
+float even_position(float t, float strength);
+
+// Film shown as film on an uneven ratio: each film frame lasts equally long
+// (2.5 refreshes at 24 -> 60, not 3 and 2) when the refresh during which the
+// picture changes shows both. The later frame's share for a refresh due at t;
+// `step` is one refresh in film frames. 0 or 1: a film frame as it is.
+float film_share(float t, double step);
 
 // Given a presentation time on the source timeline and the source frame times
 // (ascending), choose what to show.
@@ -47,7 +71,7 @@ double track_phase(double offset, double residual, double grid);
 
 // The same step with another strength: `s` must have been planned at strength 1.
 // Used when the strength depends on the frame pair (motion-adaptive smoothness).
-CadenceStep with_strength(const CadenceStep &s, float strength);
+CadenceStep with_strength(const CadenceStep &s, float strength, bool even = false);
 
 // Motion-adaptive smoothness for one pair: 1 for motion at least as fast as
 // crossing the picture in `adapt_seconds`, 0 at a quarter of that speed, smooth
