@@ -8,13 +8,14 @@
 //
 // - Input format detection: the card follows the source's resolution / rate and
 //   switches between YUV 4:2:2 10-bit and RGB 4:4:4 12-bit.
-// - HDR10 metadata (EOTF, mastering luminance) comes from the frame metadata.
+// - HDR10 metadata (EOTF, mastering luminance and primaries) comes from the frame metadata.
 // - Hardware reference timestamps feed the engine's clock lock.
 // - Frames go to the GPU as the card packs them and are taken apart there
 //   (gpu/capture_upload.hpp); on the CPU only when the GPU can't.
 #include "core/log.hpp"
 #include "core/realtime.hpp"
 #include "gpu/capture_upload.hpp"
+#include "gpu/gpu_context.hpp"
 #include "io/source.hpp"
 
 #include <DeckLinkAPI.h>
@@ -35,6 +36,22 @@ namespace kestrel {
 
 namespace {
 
+// The mastering display's primaries, when the source sends them.
+pl_raw_primaries read_primaries(IDeckLinkVideoFrameMetadataExtensions &meta)
+{
+    auto xy = [&](BMDDeckLinkFrameMetadataID x, BMDDeckLinkFrameMetadataID y) {
+        double a = 0, b = 0;
+        if (meta.GetFloat(x, &a) != S_OK || meta.GetFloat(y, &b) != S_OK)
+            return pl_cie_xy{};
+        return pl_cie_xy{float(a), float(b)};
+    };
+    const pl_cie_xy points[3] = {
+        xy(bmdDeckLinkFrameMetadataHDRDisplayPrimariesRedX, bmdDeckLinkFrameMetadataHDRDisplayPrimariesRedY),
+        xy(bmdDeckLinkFrameMetadataHDRDisplayPrimariesGreenX, bmdDeckLinkFrameMetadataHDRDisplayPrimariesGreenY),
+        xy(bmdDeckLinkFrameMetadataHDRDisplayPrimariesBlueX, bmdDeckLinkFrameMetadataHDRDisplayPrimariesBlueY)};
+    return mastering_primaries(points, xy(bmdDeckLinkFrameMetadataHDRWhitePointX, bmdDeckLinkFrameMetadataHDRWhitePointY));
+}
+
 struct CapturedFrame {
     double arrived = -1, ready = -1; // SourceFrame's
     int w = 0, h = 0;
@@ -42,6 +59,7 @@ struct CapturedFrame {
     bool hdr = false;          // PQ transfer signalled
     BMDColorspace space = bmdColorspaceRec709; // matrix and primaries
     float max_luma = 1000, min_luma = 0.005f;
+    pl_raw_primaries mastered_on{}; // HDR: the mastering display's primaries, empty if not sent
     double pts = 0;            // seconds (hardware reference clock)
     RawFrame raw;                       // as the card packed it
     std::vector<uint16_t> planes[3];    // or unpacked on the CPU
@@ -115,6 +133,7 @@ public:
         if (f_->hdr) { // SDR: libplacebo's own white and black, as for files
             out->color.hdr.max_luma = f_->max_luma;
             out->color.hdr.min_luma = f_->min_luma;
+            out->color.hdr.prim = f_->mastered_on;
         }
         out->crop = {0, 0, float(f_->w), float(f_->h)};
     }
@@ -344,6 +363,8 @@ public:
                 f->max_luma = float(v);
             if (meta->GetFloat(bmdDeckLinkFrameMetadataHDRMinDisplayMasteringLuminance, &v) == S_OK)
                 f->min_luma = float(v);
+            if (f->hdr)
+                f->mastered_on = read_primaries(*meta);
             // SDR is BT.709 at any size unless the source says otherwise: 4K
             // alone does not make it wide colour.
             int64_t cs = 0;

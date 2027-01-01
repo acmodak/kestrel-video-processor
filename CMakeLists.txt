@@ -339,16 +339,24 @@ endif()
 
 # ---- installed files ---------------------------------------------------------
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME kestrel)
-foreach(f kestreld.service kestrel-ui.service kestrel-kodi.service kestrel-play kodi/playercorefactory.xml)
+# Where kestrel-rife-engine also looks for trtexec; package builds (stubs) have
+# only the headers there.
+set(KESTREL_TENSORRT_RUNTIME_DIR "")
+if(KESTREL_WITH_TENSORRT AND NOT KESTREL_TENSORRT_STUBS)
+  set(KESTREL_TENSORRT_RUNTIME_DIR "${TENSORRT_DIR}")
+endif()
+foreach(f kestreld.service kestrel-ui.service kestrel-kodi.service kestrel-rife-engine.service
+        kestrel-play kestrel-rife-engine kodi/playercorefactory.xml)
   configure_file(packaging/${f}.in ${CMAKE_BINARY_DIR}/packaging/${f} @ONLY)
 endforeach()
 
 install(TARGETS kestreld RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play ${CMAKE_BINARY_DIR}/packaging/kestrel-rife-engine
+        DESTINATION ${CMAKE_INSTALL_BINDIR})
 # Updates from Kestrel's apt repository, with checks and undo (docs/install.md).
 install(PROGRAMS packaging/kestrel-update DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}/packaging/kestrel-ui.service
-        ${CMAKE_BINARY_DIR}/packaging/kestrel-kodi.service
+        ${CMAKE_BINARY_DIR}/packaging/kestrel-kodi.service ${CMAKE_BINARY_DIR}/packaging/kestrel-rife-engine.service
         DESTINATION lib/systemd/system)
 # Lets the kestrel group hold a CPU latency limit (core/realtime.hpp).
 install(FILES packaging/udev/60-kestrel.rules DESTINATION lib/udev/rules.d)

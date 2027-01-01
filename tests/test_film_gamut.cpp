@@ -37,3 +37,19 @@ TEST(film_gamut_hdr)
     c.hdr.prim.red = {0.1f, 0.9f};
     CHECK(film_gamut(c) == PL_COLOR_PRIM_BT_2020);
 }
+
+TEST(mastering_primaries_in_any_order)
+{
+    const pl_raw_primaries &p3 = *pl_raw_primaries_get(PL_COLOR_PRIM_DISPLAY_P3);
+    const pl_cie_xy orders[3][3] = {{p3.red, p3.green, p3.blue}, {p3.green, p3.blue, p3.red}, {p3.blue, p3.red, p3.green}};
+    for (const auto &points : orders) {
+        pl_color_space c = space(PL_COLOR_PRIM_BT_2020, PL_COLOR_TRC_PQ);
+        c.hdr.prim = mastering_primaries(points, p3.white);
+        CHECK(film_gamut(c) == PL_COLOR_PRIM_DISPLAY_P3);
+    }
+    // Sent as 0, or nonsense: nothing known, so BT.2020.
+    const pl_cie_xy none[3] = {}, same[3] = {p3.red, p3.red, p3.red};
+    CHECK(mastering_primaries(none, {}).red.x == 0);
+    CHECK(mastering_primaries(same, p3.white).red.x == 0);
+    CHECK(mastering_primaries(orders[0], {}).red.x == 0);
+}
