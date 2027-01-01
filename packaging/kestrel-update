@@ -1,0 +1,581 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Update Kestrel from its apt repository, check that it still works, and go
+back by itself when it does not.
+
+  kestrel-update                     what is installed, and whether there is something newer
+  sudo kestrel-update check          look for a newer version now
+  sudo kestrel-update install        update to the newest version
+  sudo kestrel-update install VER    ... or to this one (also an older one)
+  sudo kestrel-update undo           back to the version before the last update
+  sudo kestrel-update channel test   test builds and releases (or: channel stable)
+
+Options for install and undo:
+  --now       also while something is playing (the picture stops for some seconds)
+  --no-undo   install even when no copy of the present version can be kept
+
+How an update goes:
+ 1. The new packages are downloaded; apt checks them against the repository's
+    signature. A copy of the present ones is kept, so going back needs no network.
+ 2. What works now is noted: the services, the graphics card, the capture card,
+    the display, the motion plugins, the web UI.
+ 3. The packages are installed, which restarts the services that were running.
+ 4. What worked before must work again, and keep working for a while. If it does
+    not, the old packages are put back.
+
+Only the kestrel packages are changed. The graphics driver, the kernel,
+Blackmagic's driver, TensorRT and Kodi are never touched: apt may add a library
+that a new Kestrel needs, but an update that would remove anything is refused.
+Settings, profiles and LUTs stay as they are, both ways.
+
+Standard library only; docs/install.md has the set-up of the repository.
+"""
+
+import argparse
+import fcntl
+import glob
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+PACKAGES = ["kestrel", "kestrel-tensorrt", "kestrel-ncnn"]
+UNITS = ["kestreld", "kestrel-ui", "kestrel-kodi"]
+SOURCES = "/etc/apt/sources.list.d/kestrel.sources"
+STATE = "/var/lib/kestrel-update"   # root's own: the kestrel user must not be able to swap packages
+SOCKET = "/run/kestrel/kestreld.sock"
+PLUGINS = "/usr/lib/kestrel"
+UI = "http://127.0.0.1:8080/"
+READY_S = 90    # for everything to be back; the first start after an update builds shaders
+STEADY_S = 15   # and then to stay up
+APT = ["-o", "Acquire::Retries=3", "-o", "DPkg::Lock::Timeout=120"]
+OUR_LISTS = ["-o", "Dir::Etc::sourcelist=" + SOURCES, "-o", "Dir::Etc::sourceparts=-",
+             "-o", "APT::Get::List-Cleanup=0"]
+
+
+class Stop(Exception):
+    """Ends the command with a message for the person; nothing was changed."""
+
+
+def say(text):
+    try:
+        print(text, flush=True)
+    except OSError:
+        pass    # the terminal is gone (SSH dropped): the update itself goes on
+
+
+def run(args, **kw):
+    # NEEDRESTART_SUSPEND: Ubuntu's needrestart would restart other services too.
+    env = dict(os.environ, LC_ALL="C", DEBIAN_FRONTEND="noninteractive", NEEDRESTART_SUSPEND="1")
+    # A session of its own: Ctrl+C or a closed terminal does not reach apt half-way.
+    return subprocess.run(args, env=env, text=True, stdin=subprocess.DEVNULL, start_new_session=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+
+
+# ---- versions ---------------------------------------------------------------------
+def newer(a, b):
+    """Version a is newer than b, as apt sees it."""
+    return subprocess.run(["dpkg", "--compare-versions", a, "gt", b]).returncode == 0
+
+
+def installed():
+    """Kestrel's installed packages: {name: version}."""
+    out = subprocess.run(["dpkg-query", "-W", "-f=${Package} ${Version} ${db:Status-Status}\n"] + PACKAGES,
+                         text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    rows = [line.split() for line in out.splitlines()]
+    return {r[0]: r[1] for r in rows if len(r) == 3 and r[2] == "installed"}
+
+
+def parse_madison(text):
+    """`apt-cache madison`: the versions that a repository has, newest first."""
+    out = []
+    for line in text.splitlines():
+        cols = [c.strip() for c in line.split("|")]
+        if len(cols) == 3 and cols[2].endswith("Packages") and cols[1] not in out:
+            out.append(cols[1])
+    return out
+
+
+def available():
+    return parse_madison(run(["apt-cache"] + OUR_LISTS + ["madison", "kestrel"]).stdout)
+
+
+# ---- the channel ------------------------------------------------------------------
+def channel_of(text):
+    m = re.search(r"^Suites:\s*[a-z]+-(stable|test)\s*$", text, re.M)
+    return m.group(1) if m else ""
+
+
+def with_channel(text, name):
+    return re.sub(r"^(Suites:\s*[a-z]+)-(stable|test)\s*$", r"\1-" + name, text, flags=re.M)
+
+
+def read_sources():
+    try:
+        with open(SOURCES) as f:
+            return f.read()
+    except OSError:
+        raise Stop("Kestrel's repository is not set up on this box: see \"Install Kestrel\" in "
+                   "/usr/share/doc/kestrel/install.md (scripts/setup-apt.sh does it).")
+
+
+# ---- what works -------------------------------------------------------------------
+def ask_engine(cmd):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(3)
+            s.connect(SOCKET)
+            s.sendall((json.dumps({"cmd": cmd}) + "\n").encode())
+            buf = b""
+            while b"\n" not in buf:
+                part = s.recv(65536)
+                if not part:
+                    return None
+                buf += part
+        return json.loads(buf.split(b"\n", 1)[0])
+    except (OSError, ValueError):
+        return None
+
+
+def services():
+    """{unit: main process id} of the units that are up."""
+    if not os.path.isdir("/run/systemd/system"):
+        return {}
+    up = {}
+    for u in UNITS:
+        out = run(["systemctl", "show", "-p", "ActiveState,MainPID", u + ".service"]).stdout
+        v = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+        if v.get("ActiveState") == "active":
+            up[u] = v.get("MainPID", "0")
+    return up
+
+
+def plugin_works(pattern):
+    """One of the plugin's files finds all its libraries on this box."""
+    for f in glob.glob(os.path.join(PLUGINS, pattern)):
+        p = run(["ldd", f])
+        if p.returncode == 0 and "not found" not in p.stdout:
+            return True
+    return False
+
+
+def ui_answers():
+    try:
+        with urllib.request.urlopen(UI, timeout=3) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as e:
+        return e.code in (401, 403)     # up, and asking for its password
+    except OSError:
+        return False
+
+
+def engine_info():
+    """`kestreld --version`: the version, and the kinds of capture built in."""
+    try:
+        p = run(["/usr/bin/kestreld", "--version"], timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return "", []
+    m = re.search(r"^kestreld (\S+) \(capture: (.*)\)", p.stdout, re.M)
+    if p.returncode != 0 or not m:
+        return "", []
+    return m.group(1), [c.strip() for c in m.group(2).split(",") if c.strip() != "none"]
+
+
+def look():
+    """What works on this box right now."""
+    version, capture = engine_info()
+    st = (ask_engine("status") or {}).get("status") or {}
+    out = st.get("output") or {}
+    card = (st.get("capture") or st.get("idle_card") or {}).get("card", "")
+    return {
+        "version": version,
+        "capture": capture,
+        "services": services(),
+        "engine": bool(st),
+        "gpu": out.get("gpu", ""),
+        "sink": out.get("sink", ""),
+        "picture": bool(out.get("width")),
+        "doing": (st.get("playback") or {}).get("state", ""),
+        "card": card,
+        "tensorrt": plugin_works("libkestrel-rife-trt*.so"),
+        "ncnn": plugin_works("libkestrel-rife-ncnn.so"),
+        "ui": ui_answers(),
+    }
+
+
+def lost(before, now, version):
+    """What worked before and does not now, in words. [] = all is well."""
+    bad = []
+    if now["version"] != version:
+        bad.append("the engine does not start" if not now["version"]
+                   else f"the engine is {now['version']}, not {version}")
+    for u in before["services"]:
+        if u not in now["services"]:
+            bad.append(f"{u} is not running")
+        elif now["services"][u] == before["services"][u]:
+            # Still the old program: everything else here would then say "fine".
+            bad.append(f"{u} was not restarted")
+    if before["engine"] and not now["engine"]:
+        bad.append("the engine does not answer")
+    elif before["engine"]:
+        if before["gpu"] and now["gpu"] != before["gpu"]:
+            bad.append(f"the graphics card was {before['gpu']}, now {now['gpu'] or 'none'}")
+        if before["card"] and not now["card"]:
+            bad.append(f"the capture card ({before['card']}) is not found")
+        # The restart ends a film, so the display is only compared like with like.
+        if before["doing"] == now["doing"]:
+            if before["sink"] and now["sink"] != before["sink"]:
+                bad.append(f"the output was {before['sink']}, now {now['sink'] or 'none'}")
+            elif before["picture"] and not now["picture"]:
+                bad.append("the display is not driven")
+    for c in before["capture"]:
+        if c not in now["capture"]:
+            bad.append(f"{c} capture is missing")
+    if before["tensorrt"] and not now["tensorrt"]:
+        bad.append("the TensorRT motion plugin does not load")
+    if before["ncnn"] and not now["ncnn"]:
+        bad.append("the ncnn motion plugin does not load")
+    if before["ui"] and not now["ui"]:
+        bad.append("the web UI does not answer")
+    return bad
+
+
+def wait_well(before, version, look=look, sleep=time.sleep, clock=time.monotonic):
+    """Waits until everything is back and stays up. Returns what is wrong, [] for nothing."""
+    end = clock() + READY_S
+    while True:
+        now = look()
+        bad = lost(before, now, version)
+        if not bad:
+            break
+        if clock() >= end:
+            return bad
+        sleep(2)
+    if not before["services"]:
+        return []
+    # A crash loop looks fine between two crashes: the processes must be the same ones.
+    until = clock() + STEADY_S
+    while clock() < until:
+        sleep(3)
+        again = services() if look is globals()["look"] else look()["services"]
+        for u in before["services"]:
+            if again.get(u) != now["services"][u]:
+                return [f"{u} started and then stopped again"]
+    return lost(before, look(), version)
+
+
+def busy():
+    """What would be interrupted, in words, or "" when nothing is."""
+    st = (ask_engine("status") or {}).get("status") or {}
+    state = (st.get("playback") or {}).get("state")
+    if state not in ("playing", "paused"):
+        return ""
+    source = st.get("source") or {}
+    if source.get("live"):
+        return "" if source.get("signal") == "none" else "an input is being shown"
+    return "a film is " + state
+
+
+# ---- packages ---------------------------------------------------------------------
+def refresh():
+    p = run(["apt-get"] + APT + OUR_LISTS + ["-o", "APT::Update::Error-Mode=any", "update"])
+    if p.returncode != 0:
+        raise Stop("cannot read Kestrel's repository:\n" + p.stdout.strip()[-1500:])
+
+
+def folder(version):
+    if not re.fullmatch(r"[0-9][A-Za-z0-9.+~]*", version):
+        raise Stop(f"{version!r} is not a version")
+    return os.path.join(STATE, "debs", version)
+
+
+def have(version, names):
+    """The kept .deb files of this version, or None when one is missing."""
+    files = []
+    for n in names:
+        f = [p for p in glob.glob(os.path.join(folder(version), n + "_*.deb"))
+             if run(["dpkg-deb", "-f", p, "Version"]).stdout.strip() == version]
+        if not f:
+            return None
+        files.append(f[0])
+    return files
+
+
+def fetch(version, names):
+    """Downloads this version's packages (apt checks the signature); None if it cannot."""
+    files = have(version, names)
+    if files:
+        return files
+    final = folder(version)
+    part = final + ".part"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part, mode=0o700)
+    p = run(["apt-get"] + APT + OUR_LISTS + ["-o", "APT::Sandbox::User=root", "download"] +
+            [f"{n}={version}" for n in names], cwd=part)
+    if p.returncode != 0:
+        shutil.rmtree(part, ignore_errors=True)
+        return None
+    shutil.rmtree(final, ignore_errors=True)
+    os.rename(part, final)
+    return have(version, names)
+
+
+def removals(text):
+    """Packages that a simulated apt-get run would remove."""
+    return [line.split()[1] for line in text.splitlines() if line.startswith("Remv ")]
+
+
+def held_changes(text):
+    """Packages held with apt-mark, other than Kestrel's, that a simulated run would change."""
+    m = re.search(r"^The following held packages will be changed:\n((?:  .*\n)+)", text + "\n", re.M)
+    return [n for n in (m.group(1).split() if m else []) if n.split(":")[0] not in PACKAGES]
+
+
+def apt_install(files, simulate=False):
+    return run(["apt-get"] + APT + ["install", "-y", "--allow-downgrades", "--no-install-recommends",
+                                    # Kestrel itself may be held; anything else held is refused first (held_changes).
+                                    "--allow-change-held-packages",
+                                    "-o", "Dpkg::Options::=--force-confold"] +
+               (["--simulate"] if simulate else []) + files)
+
+
+def put_in(files):
+    """Installs the files; returns "" or apt's complaint."""
+    p = apt_install(files)
+    if p.returncode == 0:
+        return ""
+    return "\n".join(p.stdout.strip().splitlines()[-15:]) or f"apt-get failed ({p.returncode})"
+
+
+def hold(names):
+    """Held before, held after: installing a package can end its hold."""
+    if names:
+        run(["apt-mark", "hold"] + names)
+
+
+def start_again(units):
+    """Starts those that are down. The packages restart only what is running, and
+    a service that the new version crashed is not."""
+    down = [u for u in units if u not in services()]
+    if down:
+        run(["systemctl", "reset-failed"] + [u + ".service" for u in down])
+        run(["systemctl", "restart"] + [u + ".service" for u in down])
+
+
+def keep_only(versions):
+    for d in glob.glob(os.path.join(STATE, "debs", "*")):
+        if os.path.basename(d) not in versions:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+# ---- the record of the last update ------------------------------------------------
+def last():
+    try:
+        with open(os.path.join(STATE, "last.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def note(**kw):
+    path = os.path.join(STATE, "last.json")
+    with open(path + ".new", "w") as f:
+        json.dump(dict(kw, time=int(time.time())), f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+
+
+# ---- commands ---------------------------------------------------------------------
+def change_to(version, args):
+    """Install `version`, check, and go back when something is lost. Returns the exit code."""
+    have_now = installed()
+    old = have_now["kestrel"]
+    names = list(have_now)
+    if not args.now:
+        why = busy()
+        if why:
+            raise Stop(f"{why}: updating stops the picture for some seconds.\n"
+                       "Try again when nothing is playing, or add --now.")
+    say(f"Downloading {version}")
+    new_files = fetch(version, names)
+    if not new_files:
+        raise Stop(f"{version} is not in the repository for: {', '.join(names)}")
+    old_files = fetch(old, names)
+    if not old_files and not args.no_undo:
+        raise Stop(f"the repository no longer has the installed version ({old}), so there would be no way back.\n"
+                   "Add --no-undo to update all the same.")
+    sim = apt_install(new_files, simulate=True)
+    if sim.returncode != 0:
+        raise Stop("apt cannot install it:\n" + sim.stdout.strip()[-1500:])
+    if removals(sim.stdout):
+        raise Stop("not updating, because it would remove: " + ", ".join(removals(sim.stdout)))
+
+    if held_changes(sim.stdout):
+        raise Stop("not updating, because it would change packages that are held: " + ", ".join(held_changes(sim.stdout)))
+    held = [n for n in run(["apt-mark", "showhold"]).stdout.split() if n in names]
+
+    before = look()
+    # From here on a dropped SSH connection or Ctrl+C must not leave it half done.
+    # (A handler, not SIG_IGN: apt and what it starts would inherit that.)
+    for s in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda *_: None)
+    say(f"Installing {version} (was {old})")
+    err = put_in(new_files)
+    hold(held)
+    if not err:
+        say("Checking that everything still works")
+        bad = wait_well(before, version)
+        if not bad:
+            keep_only([version, old] if old_files else [version])
+            note(result="updated", **{"from": old, "to": version, "undo": old if old_files else ""})
+            say(f"Done: Kestrel is now {version}.")
+            if old_files:
+                say("To go back: sudo kestrel-update undo")
+            return 0
+        err = "; ".join(bad)
+    say(f"Something is wrong: {err}")
+    if not old_files:
+        note(result="broken", why=err, **{"from": old, "to": version, "undo": ""})
+        say("There is no copy of the old version to go back to. Log: journalctl -u kestreld -b")
+        return 3
+    say(f"Going back to {old}")
+    back = put_in(old_files)
+    hold(held)
+    start_again(before["services"])
+    bad = [back] if back else wait_well(before, old)
+    result = "broken" if bad else "went back"
+    note(result=result, why=err, **{"from": old, "to": version, "undo": ""})
+    keep_only([old])
+    if bad:
+        say("Going back did not bring everything back: " + "; ".join(bad))
+        say("Log: journalctl -u kestreld -b")
+        return 3
+    say(f"Kestrel is {old} again, and works as before.")
+    return 2
+
+
+def cmd_status(args):
+    now = installed()
+    say(f"Installed: {now['kestrel']}  ({', '.join(now)})")
+    ch = channel_of(read_sources())
+    say(f"Channel:   {ch or 'unknown'}")
+    if not ch:
+        say(f"  (Suites in {SOURCES} should end in -stable or -test)")
+    # As root the list is fresh; otherwise it is as old as the last look.
+    versions = available()
+    if not versions:
+        say("Newest:    none in this channel yet" if args.fresh else "Newest:    not known yet: sudo kestrel-update check")
+    elif newer(versions[0], now["kestrel"]):
+        say(f"Newest:    {versions[0]}\nTo update: sudo kestrel-update install")
+    else:
+        say("Newest:    this one")
+    try:
+        l = last()
+    except PermissionError:
+        l = {}
+    if l.get("result") == "went back":
+        say(f"The last update, to {l['to']}, was taken back: {l['why']}")
+    elif l.get("result") == "broken":
+        say(f"The last update, to {l['to']}, did not go well: {l['why']}")
+    elif l.get("undo") and now["kestrel"] == l.get("to"):
+        say(f"Before:    {l['undo']}  (sudo kestrel-update undo)")
+    return 0
+
+
+def cmd_check(args):
+    read_sources()
+    refresh()
+    args.fresh = True
+    return cmd_status(args)
+
+
+def cmd_install(args):
+    read_sources()
+    refresh()
+    now = installed()["kestrel"]
+    versions = available()
+    if args.version:
+        if args.version == now:
+            say(f"{now} is already installed.")
+            return 0
+        return change_to(args.version, args)
+    if not versions:
+        raise Stop("nothing in this channel yet. Test builds: sudo kestrel-update channel test")
+    if not newer(versions[0], now):
+        say(f"Up to date: {now}")
+        return 0
+    l = last()
+    if l.get("result") == "went back" and l.get("to") == versions[0]:
+        raise Stop(f"{versions[0]} was tried and taken back: {l['why']}\n"
+                   f"To try it again: sudo kestrel-update install '{versions[0]}'")
+    return change_to(versions[0], args)
+
+
+def cmd_undo(args):
+    l, now = last(), installed()["kestrel"]
+    if not l.get("undo") or l.get("to") != now:
+        raise Stop("there is no update to undo. A particular version: sudo kestrel-update install VERSION")
+    return change_to(l["undo"], args)
+
+
+def cmd_channel(args):
+    text = read_sources()
+    if not channel_of(text):
+        raise Stop(f"{SOURCES} has no line like \"Suites: resolute-stable\"")
+    with open(SOURCES + ".new", "w") as f:
+        f.write(with_channel(text, args.name))
+    os.chmod(SOURCES + ".new", 0o644)
+    os.replace(SOURCES + ".new", SOURCES)
+    return cmd_check(args)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="kestrel-update", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.set_defaults(fn=cmd_status, fresh=False)
+    sub = p.add_subparsers(title="commands", metavar="")
+    sub.add_parser("status", help="what is installed").set_defaults(fn=cmd_status)
+    sub.add_parser("check", help="look for a newer version").set_defaults(fn=cmd_check)
+    i = sub.add_parser("install", help="update")
+    i.add_argument("version", nargs="?")
+    i.set_defaults(fn=cmd_install)
+    u = sub.add_parser("undo", help="back to the version before")
+    u.set_defaults(fn=cmd_undo)
+    for x in (i, u):
+        x.add_argument("--now", action="store_true", help="also while something is playing")
+        x.add_argument("--no-undo", action="store_true", help="even when there is no way back")
+    c = sub.add_parser("channel", help="stable or test")
+    c.add_argument("name", choices=["stable", "test"])
+    c.set_defaults(fn=cmd_channel)
+    args = p.parse_args()
+    try:
+        if "kestrel" not in installed():
+            raise Stop("Kestrel is not installed from a package on this box (docs/install.md).")
+        if args.fn is cmd_status:
+            return cmd_status(args)
+        if os.geteuid() != 0:
+            raise Stop("this needs root: sudo " + " ".join(["kestrel-update"] + sys.argv[1:]))
+        os.makedirs(os.path.join(STATE, "debs"), exist_ok=True)
+        # Everyone may read the record (status without sudo); only root writes.
+        os.chmod(STATE, 0o755)
+        os.umask(0o022)
+        lock = open(os.path.join(STATE, "lock"), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Stop("another update is running")
+        return args.fn(args)
+    except Stop as e:
+        print(f"kestrel-update: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

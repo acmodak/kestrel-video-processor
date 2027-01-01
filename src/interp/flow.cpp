@@ -276,9 +276,10 @@ static std::vector<std::string> plugin_dirs()
 }
 
 std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const std::string &model,
-                                                int w, int h, std::string *why)
+                                                int w, int h, std::string *why, PluginLoad *result)
 {
-    std::string errors;
+    if (result)
+        *result = PluginLoad::NotInstalled;
     for (const auto &dir : plugin_dirs()) {
         const std::string path = dir + "/" + file;
         if (access(path.c_str(), F_OK) != 0)
@@ -289,8 +290,12 @@ std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const s
         if (!h_lib) {
             // Usually a missing NVIDIA library, e.g. "libnvinfer.so.10: cannot open shared object file".
             *why = dlerror();
+            if (result)
+                *result = PluginLoad::LibraryMissing;
             return nullptr;
         }
+        if (result)
+            *result = PluginLoad::Loaded;
         auto abi = reinterpret_cast<PluginAbiFn>(dlsym(h_lib, "kestrel_plugin_abi"));
         auto make = reinterpret_cast<MakeFlowFn>(dlsym(h_lib, "kestrel_make_flow"));
         if (!abi || !make) {
@@ -313,13 +318,42 @@ std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const s
     return nullptr;
 }
 
+std::unique_ptr<FlowEstimator> load_first_flow_plugin(const std::vector<std::string> &files,
+                                                      const std::string &model, int w, int h,
+                                                      std::string *why)
+{
+    std::string missing, none;
+    for (const auto &file : files) {
+        std::string err;
+        PluginLoad result;
+        auto e = load_flow_plugin(file, model, w, h, &err, &result);
+        if (result == PluginLoad::Loaded) { // this is the one for this box, whether or not the model works
+            *why = err;
+            return e;
+        }
+        if (result == PluginLoad::LibraryMissing && missing.find(err) == std::string::npos)
+            missing += (missing.empty() ? "" : "; ") + err;
+        else if (result == PluginLoad::NotInstalled && none.empty())
+            none = err;
+    }
+    *why = missing.empty() ? none : missing;
+    return nullptr;
+}
+
+// A build from source makes the first, for the TensorRT on that machine. The
+// package has one per pair of TensorRT and CUDA major versions (CMakeLists.txt):
+// only the one that matches the installed libraries loads. Newest first.
+static const std::vector<std::string> kTensorrtPlugins = {
+    "libkestrel-rife-trt.so",       "libkestrel-rife-trt-11-13.so", "libkestrel-rife-trt-11-12.so",
+    "libkestrel-rife-trt-10-13.so", "libkestrel-rife-trt-10-12.so"};
+
 std::unique_ptr<FlowEstimator> make_flow_estimator(const InterpSettings &s, int w, int h)
 {
     const bool any = s.flow_backend == "auto";
     // RIFE on TensorRT: RTX 20xx and newer (TensorRT 10 dropped GTX 9xx / 10xx).
     if (s.flow_backend == "tensorrt" || (any && !s.model_path.empty())) {
         std::string why;
-        if (auto e = load_flow_plugin("libkestrel-rife-trt.so", s.model_path, w, h, &why))
+        if (auto e = load_first_flow_plugin(kTensorrtPlugins, s.model_path, w, h, &why))
             return e;
         KLOGW("flow", "RIFE on TensorRT unavailable: %s%s", why.c_str(),
               any ? "" : "; using the CPU estimator");

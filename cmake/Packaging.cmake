@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Debian packages (Ubuntu 24.04), made with `cpack` after a build configured with
+# Debian packages (Ubuntu 24.04 and 26.04), made with `cpack` after a build configured with
 # -DCMAKE_INSTALL_PREFIX=/usr. scripts/build-packages.sh does the whole thing.
 #
 #   kestrel           kestreld, web UI, kestrel-play, services, tools (DeckLink
@@ -50,7 +50,7 @@ Kestrel plays films (launched from Kodi) and processes HDMI capture
 ratio handling, geometry correction, subtitles, motion interpolation,
 3D LUTs and a calibration pattern generator, with a web UI on port 8080.
 .
-This is a test build: it has not yet been run on real hardware.")
+Versions with alpha in them are test builds.")
 set(CPACK_DEBIAN_KESTREL_PACKAGE_CONTROL_EXTRA
   "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel/prerm;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel/postrm")
 
@@ -61,9 +61,8 @@ set(CPACK_DEBIAN_TENSORRT_PACKAGE_SHLIBDEPS OFF)
 set(CPACK_DEBIAN_TENSORRT_PACKAGE_DEPENDS "kestrel (= ${KESTREL_PACKAGE_VERSION})")
 set(CPACK_DEBIAN_TENSORRT_DESCRIPTION "RIFE motion estimation on TensorRT for Kestrel
 Plugin that lets Kestrel measure motion with a RIFE model on the GPU.
-Needs NVIDIA's TensorRT ${KESTREL_TENSORRT_MAJOR} and CUDA ${KESTREL_CUDA_MAJOR} runtime
-libraries (libnvinfer.so.${KESTREL_TENSORRT_MAJOR}, libcudart.so.${KESTREL_CUDA_MAJOR}),
-installed from NVIDIA. See /usr/share/doc/kestrel/install.md.")
+Needs NVIDIA's TensorRT 10 (10.8 or later) or 11, and the CUDA 12 or 13
+runtime library, installed from NVIDIA. See /usr/share/doc/kestrel/install.md.")
 set(CPACK_DEBIAN_TENSORRT_PACKAGE_CONTROL_EXTRA
   "${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-tensorrt/postinst;${CMAKE_SOURCE_DIR}/packaging/debian/kestrel-tensorrt/postrm")
 
