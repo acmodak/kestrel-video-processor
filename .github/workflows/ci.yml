@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build and test Kestrel on every push and pull request.
+# Build and test Kestrel on every pull request and every push to main. (A branch
+# without a pull request: Actions > CI > Run workflow.)
 #
 # GitHub's runners have no GPU, so the engine runs on Mesa's software Vulkan
 # driver (lavapipe): slow, but it renders the same pipeline, so pictures can be
@@ -10,6 +11,7 @@ name: CI
 
 on:
   push:
+    branches: [main]   # not every branch: a pull request would be tested twice
   pull_request:
   workflow_dispatch:
 
@@ -30,22 +32,29 @@ env:
     python3 python3-numpy
 
 jobs:
+  # The smoke tests take longest, so they run in two halves, each on its own
+  # runner (not side by side on one: several check timing).
   build-test:
-    name: Build, unit tests, smoke tests (software GPU)
+    name: Build, smoke tests ${{ matrix.part }}/2 (software GPU)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install dependencies
-        run: |
+      - uses: ./.github/actions/engine-deps
+        with:
           # sway + swaybg + foot: the Kodi input and key smoke tests (a headless compositor).
-          scripts/ci-apt.sh $APT_PACKAGES sway swaybg foot
+          packages: ${{ env.APT_PACKAGES }} sway swaybg foot
+          ccache: engine
 
       # ncnn (BSD 3-Clause) for the RIFE/ncnn Vulkan plugin, built from source
       # (Ubuntu has no package) and cached by version.
       - name: Cache ncnn
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: deps/ncnn
           key: ncnn-${{ runner.os }}-${{ hashFiles('scripts/build-ncnn.sh') }}
@@ -53,32 +62,99 @@ jobs:
       - name: Build ncnn
         run: scripts/build-ncnn.sh deps/ncnn
 
-      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
-      - name: Cache libplacebo
-        uses: actions/cache@v4
-        with:
-          path: deps/placebo
-          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
-
-      - name: Build libplacebo
-        run: scripts/build-placebo.sh deps/placebo
-
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON \
             -DKESTREL_WITH_NCNN=ON -DNCNN_DIR="$PWD/deps/ncnn"
 
       - name: Build
-        run: cmake --build build
+        run: cmake --build build && ccache -s
+
+      - name: Save the compiler cache
+        if: github.ref == 'refs/heads/main' && matrix.part == 1
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-engine-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: C++ unit tests
+        if: matrix.part == 1
         run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke tests (engine end to end on lavapipe)
+        run: scripts/ci-smoke.sh build --part ${{ matrix.part }}   # no GPU on the runner: Vulkan falls back to lavapipe
+
+      - name: Uninstall script (remove, purge, dry run on an installed image)
+        if: matrix.part == 1
+        run: scripts/test-uninstall.sh build
+
+      - name: Keep mismatching frames
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-mismatches-${{ matrix.part }}
+          path: out/
+          if-no-files-found: ignore
+
+  # The same engine on 64-bit ARM (RK3588 boards and the like), on GitHub's
+  # ARM runners: build, unit tests and the lavapipe smoke tests. No ncnn
+  # plugin here (the RIFE path is for Nvidia boxes). No packages yet.
+  arm64:
+    name: ARM64 build, smoke tests ${{ matrix.part }}/2 (software GPU)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/engine-deps
+        with:
+          packages: ${{ env.APT_PACKAGES }}
+          ccache: engine
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build && ccache -s
+
+      - name: Save the compiler cache
+        if: github.ref == 'refs/heads/main' && matrix.part == 1
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-engine-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: C++ unit tests
+        if: matrix.part == 1
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke tests (engine end to end on lavapipe)
+        run: scripts/ci-smoke.sh build --part ${{ matrix.part }}
+
+      - name: Keep mismatching frames
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-mismatches-arm64-${{ matrix.part }}
+          path: out/
+          if-no-files-found: ignore
+
+  web:
+    name: Python tests, web UI, demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Python tests (web UI, kestrel-play)
         working-directory: ui
         run: python3 -m unittest discover -v tests
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -97,64 +173,6 @@ jobs:
       - name: Web demo builds (docs/demo.md)
         run: node --check demo/mock.js && node demo/build.mjs
 
-      - name: Smoke tests (engine end to end on lavapipe)
-        run: scripts/ci-smoke.sh build   # no GPU on the runner: Vulkan falls back to lavapipe
-
-      - name: Uninstall script (remove, purge, dry run on an installed image)
-        run: scripts/test-uninstall.sh build
-
-      - name: Keep mismatching frames
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-mismatches
-          path: out/
-          if-no-files-found: ignore
-
-  # The same engine on 64-bit ARM (RK3588 boards and the like), on GitHub's
-  # ARM runners: build, unit tests and the lavapipe smoke tests. No ncnn
-  # plugin here (the RIFE path is for Nvidia boxes). No packages yet.
-  arm64:
-    name: ARM64 build, unit tests, smoke tests (software GPU)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install dependencies
-        run: |
-          scripts/ci-apt.sh $APT_PACKAGES
-
-      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
-      - name: Cache libplacebo
-        uses: actions/cache@v4
-        with:
-          path: deps/placebo
-          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
-
-      - name: Build libplacebo
-        run: scripts/build-placebo.sh deps/placebo
-
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DKESTREL_BUILD_TESTS=ON
-
-      - name: Build
-        run: cmake --build build
-
-      - name: C++ unit tests
-        run: ctest --test-dir build --output-on-failure
-
-      - name: Smoke tests (engine end to end on lavapipe)
-        run: scripts/ci-smoke.sh build
-
-      - name: Keep mismatching frames
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: smoke-mismatches-arm64
-          path: out/
-          if-no-files-found: ignore
-
   node-server:
     name: Node server (Node ${{ matrix.node }}), API contract against the Python server
     runs-on: ubuntu-24.04
@@ -164,9 +182,9 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
 
@@ -181,14 +199,11 @@ jobs:
           npm test
 
   optional-backends:
-    name: Compile check (DeckLink, TensorRT ${{ matrix.tensorrt }})
+    name: Compile check (DeckLink, TensorRT 10 and 11)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        tensorrt: [v10.16, v11.5]
     env:
+      TENSORRT_TAGS: v10.16 v11.5
       # Headers only. The DeckLink SDK headers come from OBS Studio, which
       # carries them; TensorRT's public headers come from NVIDIA's repository;
       # CUDA's from NVIDIA's Python wheels. Nothing here is committed to Kestrel.
@@ -196,21 +211,12 @@ jobs:
       CUDA_RUNTIME_WHEEL: nvidia-cuda-runtime-cu12==12.9.79
       CUDA_NVCC_WHEEL: nvidia-cuda-nvcc-cu12==12.9.86
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install dependencies
-        run: |
-          scripts/ci-apt.sh $APT_PACKAGES python3-pip unzip
-
-      # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
-      - name: Cache libplacebo
-        uses: actions/cache@v4
+      - uses: ./.github/actions/engine-deps
         with:
-          path: deps/placebo
-          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
-
-      - name: Build libplacebo
-        run: scripts/build-placebo.sh deps/placebo
+          packages: ${{ env.APT_PACKAGES }} python3-pip unzip
+          ccache: backends
 
       - name: Fetch DeckLink SDK headers
         run: |
@@ -227,21 +233,33 @@ jobs:
 
       - name: Fetch TensorRT and CUDA headers
         run: |
-          git clone -q --depth 1 --branch "${{ matrix.tensorrt }}" --filter=blob:none --sparse \
-            https://github.com/NVIDIA/TensorRT "$RUNNER_TEMP/trt"
-          git -C "$RUNNER_TEMP/trt" sparse-checkout set include
+          for tag in $TENSORRT_TAGS; do
+            git clone -q --depth 1 --branch "$tag" --filter=blob:none --sparse \
+              https://github.com/NVIDIA/TensorRT "$RUNNER_TEMP/trt-$tag"
+            git -C "$RUNNER_TEMP/trt-$tag" sparse-checkout set include
+          done
           python3 -m pip download -q --no-deps -d "$RUNNER_TEMP/wheels" "$CUDA_RUNTIME_WHEEL" "$CUDA_NVCC_WHEEL"
           mkdir -p "$RUNNER_TEMP/cuda"
           for w in "$RUNNER_TEMP"/wheels/*.whl; do unzip -q -o "$w" 'nvidia/*/include/*' -d "$RUNNER_TEMP/cuda"; done
 
       - name: Build the RIFE/TensorRT plugin (linked against stand-ins for NVIDIA's libraries)
         run: |
-          major="${{ matrix.tensorrt }}"; major="${major#v}"; major="${major%%.*}"
-          cmake -S . -B build-trt -G Ninja -DKESTREL_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-Werror \
-            -DKESTREL_WITH_TENSORRT=ON -DKESTREL_TENSORRT_STUBS=ON -DKESTREL_TENSORRT_MAJOR="$major" \
-            -DTENSORRT_DIR="$RUNNER_TEMP/trt" \
-            -DCUDA_INCLUDE_DIR="$RUNNER_TEMP/cuda/nvidia/cuda_runtime/include;$RUNNER_TEMP/cuda/nvidia/cuda_nvcc/include"
-          cmake --build build-trt --target kestrel_rife_trt
-          readelf -d build-trt/libkestrel-rife-trt.so | grep NEEDED
-          readelf -d build-trt/libkestrel-rife-trt.so | grep -q "libnvinfer.so.$major"
-          echo "plugin builds against TensorRT ${{ matrix.tensorrt }}"
+          for tag in $TENSORRT_TAGS; do
+            major="${tag#v}"; major="${major%%.*}"
+            cmake -S . -B "build-trt-$tag" -G Ninja -DKESTREL_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-Werror \
+              -DKESTREL_WITH_TENSORRT=ON -DKESTREL_TENSORRT_STUBS=ON -DKESTREL_TENSORRT_MAJOR="$major" \
+              -DTENSORRT_DIR="$RUNNER_TEMP/trt-$tag" \
+              -DCUDA_INCLUDE_DIR="$RUNNER_TEMP/cuda/nvidia/cuda_runtime/include;$RUNNER_TEMP/cuda/nvidia/cuda_nvcc/include"
+            cmake --build "build-trt-$tag" --target kestrel_rife_trt
+            readelf -d "build-trt-$tag/libkestrel-rife-trt.so" | grep NEEDED
+            readelf -d "build-trt-$tag/libkestrel-rife-trt.so" | grep -q "libnvinfer.so.$major"
+            echo "plugin builds against TensorRT $tag"
+          done
+          ccache -s
+
+      - name: Save the compiler cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-backends-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
