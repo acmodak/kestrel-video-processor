@@ -1,11 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Test builds: every push to main that passes CI becomes a GitHub pre-release
-# with the .deb packages for Ubuntu 24.04.
+# Packages for Ubuntu 24.04 and 26.04, and the apt repository that boxes update
+# from (docs/install.md, "Update").
 #
-# Versions are 0.1.0~alphaYYYYMMDD.<commit> ("~" sorts before 0.1.0, so the first
-# real release upgrades over them); tags are v0.1.0-alpha.YYYYMMDD.<commit>.
-# The newest 10 pre-releases are kept. Stable releases (tags like v0.1.0) come
-# later, once Kestrel has been checked on real hardware.
+# Test builds: every push to main that passes CI becomes a GitHub pre-release.
+# Versions are 0.1.0~alphaYYYYMMDD.HHMMSS.<commit>+ubuntu26.04: "~" sorts before
+# 0.1.0, so the first real release upgrades over them, and the time (UTC, of the
+# commit) keeps several builds a day in order. Tags are
+# v0.1.0-alpha.YYYYMMDD.HHMMSS.<commit>. The newest 10 pre-releases are kept.
+#
+# Releases: Actions > Pre-release > Run workflow, on main, with the version
+# (0.1.0) in the box; the tag v0.1.0 is made with it. (Not by pushing a tag:
+# GitHub Pages takes deployments from the main branch only, by default.)
+#
+# The apt repository is made again from the packages of all GitHub releases after
+# each of these, signed, and put on GitHub Pages: suites *-test hold everything,
+# *-stable only full releases. It needs, once (scripts/make-apt-key.sh):
+#   - the Actions secret APT_SIGNING_KEY
+#   - Settings > Pages > Source: GitHub Actions
+# Without the secret that step is skipped and the rest works as before.
 name: Pre-release
 
 on:
@@ -14,6 +26,11 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:   # build one now from the chosen branch (not published unless main)
+    inputs:
+      release:
+        description: 'Full release: its version, e.g. 0.1.0. Empty: a test build.'
+        required: false
+        default: ''
 
 concurrency:
   group: prerelease
@@ -24,23 +41,36 @@ permissions:
 
 jobs:
   build:
-    name: Build packages
+    name: Build packages (Ubuntu ${{ matrix.ubuntu }})
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    outputs:
+    container: ubuntu:${{ matrix.ubuntu }}
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        ubuntu: ['24.04', '26.04']
+    defaults:
+      run:
+        shell: bash
+    outputs:   # the same from both: without the Ubuntu version
       version: ${{ steps.pkg.outputs.version }}
       tag: ${{ steps.pkg.outputs.tag }}
       sha: ${{ steps.pkg.outputs.sha }}
     steps:
+      # Before the checkout, which is a plain download without git in the container.
+      - name: Install git
+        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Install build dependencies
         run: |
+          # The checkout belongs to another user than the container's root.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/ci-apt.sh \
             build-essential cmake ninja-build pkg-config dpkg-dev file \
             meson libshaderc-dev liblcms2-dev libvulkan-dev \
@@ -52,44 +82,55 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-pkg/deps/ncnn
-          key: ncnn-${{ runner.os }}-${{ hashFiles('scripts/build-ncnn.sh') }}
+          key: ncnn-ubuntu${{ matrix.ubuntu }}-${{ hashFiles('scripts/build-ncnn.sh') }}
 
       # libplacebo (LGPL 2.1+): Ubuntu's is too old; built from source, cached.
       - name: Cache libplacebo
         uses: actions/cache@v4
         with:
           path: build-pkg/deps/placebo
-          key: placebo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
+          key: placebo-ubuntu${{ matrix.ubuntu }}-${{ runner.arch }}-${{ hashFiles('scripts/build-placebo.sh', 'third_party/libplacebo/**') }}
 
       # FFmpeg (LGPL 2.1+): Ubuntu's has GPL parts; built from source, cached.
       - name: Cache FFmpeg
         uses: actions/cache@v4
         with:
           path: build-pkg/deps/ffmpeg
-          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
+          key: ffmpeg-ubuntu${{ matrix.ubuntu }}-${{ runner.arch }}-${{ hashFiles('scripts/build-ffmpeg.sh') }}
 
       - name: Build packages
         id: pkg
+        env:
+          RELEASE: ${{ inputs.release }}
         run: |
-          scripts/build-packages.sh
+          if [[ -n "$RELEASE" ]]; then
+            [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a release is a version like 0.1.0"; exit 1; }
+            scripts/build-packages.sh "$RELEASE"
+          else
+            scripts/build-packages.sh
+          fi
           deb=$(ls build-pkg/packages/kestrel_*_amd64.deb)
           version=$(dpkg-deb -f "$deb" Version)
+          version="${version%%+ubuntu*}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v${version/\~alpha/-alpha.}" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: packages
+          name: packages-${{ matrix.ubuntu }}
           path: build-pkg/packages/*.deb
           if-no-files-found: error
 
   install-test:
-    name: Install on a clean Ubuntu 24.04
+    name: Install, update, go back (clean Ubuntu ${{ matrix.ubuntu }})
     needs: build
     runs-on: ubuntu-24.04
-    container: ubuntu:24.04
-    timeout-minutes: 15
+    container: ubuntu:${{ matrix.ubuntu }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        ubuntu: ['24.04', '26.04']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -97,13 +138,15 @@ jobs:
           sparse-checkout: scripts
       - uses: actions/download-artifact@v4
         with:
-          name: packages
+          name: packages-${{ matrix.ubuntu }}
           path: debs
       - name: Install, run, purge
         run: scripts/test-package-install.sh debs
+      - name: Update from a repository, broken version, undo
+        run: scripts/test-package-update.sh debs
 
   publish:
-    name: Publish pre-release
+    name: Publish
     needs: [build, install-test]
     if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -118,31 +161,34 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: packages
+          pattern: packages-*
           path: debs
+          merge-multiple: true
 
-      - name: Create the pre-release
+      - name: Create the release
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "$TAG already published"; exit 0
           fi
+          if [[ "$VERSION" == *"~"* ]]; then
+            kind=(--prerelease --title "Kestrel $VERSION (test build)")
+            first="**Test build.** Built from ${SHA:0:7} after the automated tests passed; not tried on a real box first."
+          else
+            kind=(--title "Kestrel $VERSION")
+            first="Built from ${SHA:0:7}."
+          fi
           cat > notes.md <<EOF
-          **Test build, not yet run on real hardware.** Built from ${SHA:0:7} after CI passed.
+          $first
 
-          Install on Ubuntu 24.04 (instructions: [docs/install.md](https://github.com/$GH_REPO/blob/$SHA/docs/install.md)):
-
-          \`\`\`sh
-          sudo apt install ./kestrel_${VERSION}_amd64.deb
-          sudo apt install ./kestrel-tensorrt_${VERSION}_amd64.deb   # optional: RIFE motion on TensorRT (RTX 20xx and newer)
-          sudo apt install ./kestrel-ncnn_${VERSION}_amd64.deb       # optional: RIFE motion on Vulkan (any GPU, e.g. GTX 10xx)
-          \`\`\`
+          For Ubuntu 24.04 and 26.04 (the end of each file name says which). A box
+          with Kestrel's repository set up gets it with \`sudo kestrel-update install\`;
+          otherwise see [docs/install.md](https://github.com/$GH_REPO/blob/$SHA/docs/install.md).
 
           Changes: https://github.com/$GH_REPO/commits/$SHA
 
           Source: [Kestrel](https://github.com/$GH_REPO/tree/$SHA) (GPL v3 or later). The scripts \`build-ffmpeg.sh\`, \`build-placebo.sh\` and \`build-ncnn.sh\` in it fetch the exact source of the libraries built in. Their licences: \`/usr/share/doc/kestrel*/copyright\`.
           EOF
-          gh release create "$TAG" debs/*.deb --prerelease --target "$SHA" \
-            --title "Kestrel $VERSION (test build)" --notes-file notes.md
+          gh release create "$TAG" debs/*.deb --target "$SHA" --notes-file notes.md "${kind[@]}"
 
       - name: Keep the newest 10 pre-releases
         run: |
@@ -152,3 +198,74 @@ jobs:
             echo "deleting $old"
             gh release delete "$old" --cleanup-tag --yes
           done
+
+  apt-repository:
+    name: Signed apt repository
+    needs: [build, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      made: ${{ steps.key.outputs.have }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Is there a signing key?
+        id: key
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [[ -z "$APT_SIGNING_KEY" ]]; then
+            echo "::notice::No APT_SIGNING_KEY secret: the apt repository is not made (scripts/make-apt-key.sh)."
+            echo "have=no" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+          fpr=$(gpg --batch --with-colons --list-secret-keys | sed -n 's/^fpr:*\([0-9A-F]*\):/\1/p' | head -1)
+          [[ -n "$fpr" ]] || { echo "::error::APT_SIGNING_KEY is not a secret key"; exit 1; }
+          echo "have=yes" >> "$GITHUB_OUTPUT"
+          echo "fpr=$fpr" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.have == 'yes'
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          sparse-checkout: scripts
+
+      - name: Make the repository from all releases
+        if: steps.key.outputs.have == 'yes'
+        run: |
+          scripts/ci-apt.sh apt-utils dpkg-dev
+          mkdir debs
+          gh release list --limit 200 --json tagName --jq '.[].tagName' |
+          while read -r tag; do
+            mkdir part
+            # Releases from before there was a repository have no such files.
+            if gh release download "$tag" --dir part --pattern '*ubuntu*_amd64.deb' 2>/dev/null; then
+              for f in part/*.deb; do mv "$f" "debs/$tag-$(basename "$f")"; done
+            else
+              echo "nothing for the repository in $tag"
+            fi
+            rm -rf part
+          done
+          scripts/build-apt-repo.sh debs site "${{ steps.key.outputs.fpr }}"
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.key.outputs.have == 'yes'
+        with:
+          path: site
+
+  apt-publish:
+    name: Put the repository on GitHub Pages
+    needs: apt-repository
+    if: needs.apt-repository.outputs.made == 'yes'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
