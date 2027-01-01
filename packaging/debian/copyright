@@ -96,3 +96,17 @@ Copyright: 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
 License: OFL-1.1
  The Barlow typeface (latin subset, from the Fontsource package), licensed
  under the SIL Open Font License 1.1; the full text is in web/fonts/OFL.txt.
+
+Files: share/kestrel/ui/kestrel_ui/web/assets/index-*.js
+Copyright: Meta Platforms, Inc. and affiliates
+License: MIT
+ React, React DOM and Scheduler (https://github.com/facebook/react), built into
+ the web UI. Same MIT licence text as the ArtCNN entry above.
+
+Files: nlohmann-json (built into kestreld and the motion plugins)
+Copyright: 2013-2023 Niels Lohmann
+           2009 Florian Loitsch
+           2008-2009 Bjoern Hoehrmann
+License: MIT
+ JSON for Modern C++ (https://github.com/nlohmann/json). Same MIT licence text
+ as the ArtCNN entry above.

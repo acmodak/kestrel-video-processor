@@ -32,7 +32,13 @@ who shares Kestrel, changed or not, must share its source under the same terms.
 ## Third-party code
 
 The permission above can only be granted for code whose authors agree to it.
-Code copied into Kestrel from other GPL projects (for example SymphonyVP or
-Unplugged) does not carry it unless its authors grant it too. Such code should
+Code copied into Kestrel from other GPL projects does not carry it unless its
+authors grant it too. Such code should
 either come with that agreement, or live in a separate process that never links
 with the libraries listed above (like the Python web UI, `ui/`).
+
+The same goes for libraries. Ubuntu's FFmpeg is built with GPL parts, so
+Kestrel's packages carry their own FFmpeg, built under the LGPL
+(`scripts/build-ffmpeg.sh`). If you build Kestrel for yourself, the system's
+FFmpeg is fine: the GPL's conditions on combining apply when you pass a build on.
+If you do pass one on, build it with `scripts/build-packages.sh`.
