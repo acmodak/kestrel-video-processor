@@ -134,6 +134,10 @@ TEST(menu_leaves_out_what_does_nothing)
     r.settings["aspect"]["mode"] = "nls";
     r.settings["aspect"]["lock"] = "widen";
     CHECK(has("Leave the middle alone") && has("Keep for the next film"));
+    r.settings["aspect"]["projector_zoom"] = true; // the lens does it: nothing to choose
+    CHECK(!has("Your screen") && !has("Other film shapes") && !has("Leave the middle alone"));
+    r.settings["aspect"]["projector_zoom"] = false;
+    CHECK(has("Your screen") && has("Other film shapes"));
     r.go("Cut a little first");
     r.settings["aspect"]["mode"] = "fit"; // changed from the web page while selected
     r.key("down");

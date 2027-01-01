@@ -167,6 +167,8 @@ canvas[hidden] { display: none; }
 .sp-ball { fill: #e8b27f; } .sp-ring { fill: none; stroke: #efe8dc; stroke-width: 2; }
 .sp-black { fill: #000; } .sp-screen { fill: none; stroke: #efe8dc; stroke-width: 2; }
 .sp-lost { opacity: .3; }
+.sp-panel { fill: none; stroke: #9aa3ad; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.shape-uses { margin: 4px 0 0; color: var(--ink2); font-size: 15px; }
 .narrow-only { display: none; }
 
 /* ---- controls ------------------------------------------------------------------------- */

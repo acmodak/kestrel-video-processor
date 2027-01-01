@@ -423,7 +423,7 @@ void Engine::update_subtitles(double t)
     L.pixel_aspect = std::max(settings_.aspect.anamorphic_factor, 1.0f);
     // The area subtitles stay inside: the picture, or the whole screen; never
     // under a mask.
-    RectF a = ss.placement == "picture" ? placement_.dst : placement_.screen;
+    RectF a = ss.placement == "picture" ? placement_.dst : placement_.visible;
     const auto &as = settings_.aspect;
     a.x0 = std::max({a.x0, 0.0f, as.mask_left * m.width});
     a.x1 = std::min({a.x1, float(m.width), m.width - as.mask_right * m.width});
@@ -2587,7 +2587,7 @@ void Engine::update_osd()
 RectF Engine::osd_area() const
 {
     const DisplayMode m = sink_->mode();
-    RectF area = placement_.screen;
+    RectF area = placement_.visible;
     const auto &as = settings_.aspect;
     area.x0 = std::max({area.x0, 0.0f, as.mask_left * m.width});
     area.x1 = std::min({area.x1, float(m.width), m.width - as.mask_right * m.width});

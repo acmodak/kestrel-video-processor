@@ -18,6 +18,7 @@
   "nls_crop": 0.0,
   "nls_squeeze": 0.30000001192092896,
   "nls_strength": 0.5,
+  "projector_zoom": false,
   "screen_aspect": 1.7777777910232544,
   "vertical_anchor": "center"
  },
