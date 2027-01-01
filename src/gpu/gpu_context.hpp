@@ -148,4 +148,9 @@ pl_frame working_pl_frame(const WorkingFrame &w);
 // not known or unusual: colours are then pulled in more than needed, never clipped.
 pl_color_primaries film_gamut(const pl_color_space &src);
 
+// The mastering display's primaries as HDMI sends them: three points in any
+// order, told apart by their place (CTA-861). Empty when they make no sense,
+// e.g. all 0 for "not known".
+pl_raw_primaries mastering_primaries(const pl_cie_xy (&points)[3], pl_cie_xy white);
+
 } // namespace kestrel
