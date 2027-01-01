@@ -60,6 +60,10 @@ struct LookSettings {
 struct AspectSettings {
     bool auto_detect = true;
     float screen_aspect = 16.0f / 9.0f;  // physical screen shape (2.35, 2.40 for scope)
+    // The projector's zoom makes each film fill the screen (lens memories, or by
+    // hand): films are fitted to the whole panel, whatever its shape, and
+    // screen_aspect and mode are not used.
+    bool projector_zoom = false;
     std::string mode = "fit";            // fit | fill_height | fill_width | nls | crop_fill
     float nls_strength = 0.5f;           // 0..1 share of the expansion done non-linearly
     float nls_center = 0.6f;             // protected (linear) centre fraction, both axes

@@ -69,7 +69,7 @@ public:
 std::unique_ptr<FlowEstimator> make_cpu_flow();
 
 // Optional estimators live in plugins (shared libraries) so the engine runs on
-// machines without their libraries: RIFE on TensorRT is libkestrel-rife-trt.so,
+// machines without their libraries: RIFE on TensorRT is libkestrel-rife-trt*.so,
 // shipped in the kestrel-tensorrt package. A plugin exports two C functions:
 //   int kestrel_plugin_abi();   // must equal KESTREL_PLUGIN_ABI
 //   kestrel::FlowEstimator *kestrel_make_flow(const char *model, int w, int h);
@@ -82,8 +82,18 @@ using MakeFlowFn = FlowEstimator *(*)(const char *model, int width, int height);
 
 // Loads plugin `file` (e.g. "libkestrel-rife-trt.so") and asks it for an estimator.
 // On failure returns nullptr and puts the reason in *why.
+// *result (optional) says how far it got: not there, there but one of its
+// libraries is missing, or loaded (then a failure is about the model or version).
+enum class PluginLoad { NotInstalled, LibraryMissing, Loaded };
 std::unique_ptr<FlowEstimator> load_flow_plugin(const std::string &file, const std::string &model,
-                                                int width, int height, std::string *why);
+                                                int width, int height, std::string *why,
+                                                PluginLoad *result = nullptr);
+
+// The same plugin built for different versions of a library: uses the first
+// whose libraries are all on this box.
+std::unique_ptr<FlowEstimator> load_first_flow_plugin(const std::vector<std::string> &files,
+                                                      const std::string &model, int width, int height,
+                                                      std::string *why);
 
 // Chooses the backend from settings, falling back to the CPU estimator.
 // "auto" tries TensorRT (when interp.model_path is set), then ncnn (when

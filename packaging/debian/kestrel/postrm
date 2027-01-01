@@ -9,7 +9,7 @@ remove)
 purge)
     # Settings, profiles, LUTs and the resume list. The kestrel user stays
     # (Debian practice: files elsewhere may still belong to it).
-    rm -rf /etc/kestrel /var/lib/kestrel /var/cache/kestrel
+    rm -rf /etc/kestrel /var/lib/kestrel /var/cache/kestrel /var/lib/kestrel-update
     rm -f /etc/systemd/system/multi-user.target.wants/kestreld.service \
           /etc/systemd/system/multi-user.target.wants/kestrel-ui.service \
           /etc/systemd/system/multi-user.target.wants/kestrel-kodi.service

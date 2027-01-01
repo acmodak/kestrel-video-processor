@@ -69,6 +69,7 @@ public:
         // Shown only while a setting (path) has this value; "!x": any other.
         // For settings that do nothing otherwise.
         std::string when_path, when_is;
+        std::string unless; // left out while this switch is on
     };
     struct Page {
         std::string id, title;

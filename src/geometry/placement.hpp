@@ -38,7 +38,9 @@ struct NlsParams {
 struct Placement {
     RectF src;               // crop of the source frame, in source pixels
     RectF dst;               // where src lands, in output pixels (inside the output)
-    RectF screen;            // the screen's area in output pixels
+    RectF screen;            // the screen's area in output pixels (the whole output with projector_zoom)
+    RectF visible;           // where subtitles and the menu are sure to be seen: the screen, or the
+                             // picture when the projector zooms (its black bars can miss the screen)
     NlsParams nls_h;         // applied horizontally across dst
     NlsParams nls_v;         // applied vertically across dst
     float nls_crop = 0;      // share of the content cut off before stretching

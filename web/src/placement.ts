@@ -9,6 +9,8 @@ export interface Rect { x0: number; y0: number; x1: number; y1: number }
 
 export interface ShapeSettings {
   screen_aspect: number;
+  projector_zoom?: boolean; // films fill the panel, whatever the screen: see throughPanel
+  anamorphic_factor?: number;
   mode: string; // fit | fill_height | fill_width | nls | crop_fill
   vertical_anchor: string; // center | top | bottom
   auto_detect: boolean;
@@ -65,6 +67,34 @@ export function nlsCurve(expansion: number, center: number, strength: number, n 
   return (s) => {
     const x = clamp(s, 0, 1) * (n - 1), i = Math.min(Math.floor(x), n - 2);
     return (f[i] + (f[i + 1] - f[i]) * (x - i)) / end;
+  };
+}
+
+/** The size in pixels of what is sent to the display: a projector's panel. */
+export interface Panel { width: number; height: number }
+
+/** The settings as the engine uses them on this panel: with projector_zoom the
+ * panel (seen through the lens, if any) is the shape to fill, always whole. */
+export function throughPanel<T extends ShapeSettings>(a: T, p: Panel): T {
+  if (!a.projector_zoom) return a;
+  return { ...a, screen_aspect: (p.width / p.height) * Math.max(a.anamorphic_factor || 1, 1), mode: "fit" };
+}
+
+/** The whole panel as it is seen, in the screen's own units (the screen is
+ * `screen_aspect` wide and 1 high). Give it the result of throughPanel. */
+export function panelRect(a: ShapeSettings, p: Panel): Rect {
+  const S = a.screen_aspect, seen = (p.width / p.height) * Math.max(a.anamorphic_factor || 1, 1);
+  if (seen >= S) return { x0: (S - seen) / 2, y0: 0, x1: (S + seen) / 2, y1: 1 };
+  const h = S / seen; // rows left over: where depends on the vertical position
+  const y0 = a.vertical_anchor === "top" ? 0 : a.vertical_anchor === "bottom" ? 1 - h : (1 - h) / 2;
+  return { x0: 0, y0, x1: S, y1: y0 + h };
+}
+
+/** How many of the panel's pixels a picture placed at `dst` uses. */
+export function pixelsUsed(dst: Rect, panel: Rect, p: Panel): Panel {
+  return {
+    width: Math.round(((dst.x1 - dst.x0) / (panel.x1 - panel.x0)) * p.width),
+    height: Math.round(((dst.y1 - dst.y0) / (panel.y1 - panel.y0)) * p.height),
   };
 }
 

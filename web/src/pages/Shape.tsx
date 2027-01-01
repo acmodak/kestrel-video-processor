@@ -2,7 +2,7 @@
 // The shape of the screen, of the film, and what happens where they differ:
 // three questions, and a drawing of the result.
 import { useId, useState, type ReactNode } from "react";
-import { placeShape, type ShapeResult, type ShapeSettings } from "../placement";
+import { panelRect, pixelsUsed, placeShape, throughPanel, type Panel, type ShapeResult, type ShapeSettings } from "../placement";
 import { usePoll, useStore } from "../store";
 import { Advanced, Cards, Controls, Group, Note, NumberBox, Picks, Row } from "../ui";
 import { errMsg, type Obj } from "../util";
@@ -12,14 +12,32 @@ const near = (a: number, b: number) => Math.abs(a - b) < 0.004;
 
 // ---- the three questions -----------------------------------------------------------
 
-function ScreenShape() {
+// What is really sent, once the engine says so: a projector may not take the
+// size that is asked for, and smaller films can be sent at their own.
+function usePanel(): Panel {
+  const { settings, status } = useStore();
+  const o = status?.output, d = settings.display || {};
+  return o?.width > 0 && o?.height > 0 ? { width: o.width, height: o.height }
+    : { width: +d.width || 3840, height: +d.height || 2160 };
+}
+
+type Way = "still" | "zoom" | "lens";
+const WAYS: [Way, string, string][] = [
+  ["still", "One fixed picture", "A TV, or a projector whose zoom and lens stay put"],
+  ["zoom", "The projector zooms", "Its zoom makes each film fill the screen"],
+  ["lens", "An anamorphic lens", "An extra lens makes the picture wider"],
+];
+const LENSES = [1.25, 1.33, 1.5];
+
+function ScreenPicks() {
   const { settings, change } = useStore();
   const S = +settings.aspect?.screen_aspect || 16 / 9;
   const at = SCREENS.findIndex(([v]) => near(v, S));
   const [own, setOwn] = useState(at < 0);
   const typed = own || at < 0;
   return (
-    <Group title="1. What shape is your screen?">
+    <>
+      <p className="cap">Shape of your screen</p>
       <Picks label="Screen shape" value={typed ? "own" : String(at)}
         options={[...SCREENS.map(([, n], i) => [String(i), n] as [string, ReactNode]), ["own", "Other"]]}
         onChange={(v) => {
@@ -31,6 +49,65 @@ function ScreenShape() {
           <NumberBox value={S} min={1} max={3} step={0.01} label="Screen shape" onCommit={(v) => change("aspect.screen_aspect", v)} />
         </Row>
       )}
+    </>
+  );
+}
+
+function LensPicks({ factor }: { factor: number }) {
+  const { change } = useStore();
+  const known = LENSES.find((f) => near(f, factor));
+  const [own, setOwn] = useState(false);
+  const typed = own || (factor > 1.001 && !known);
+  return (
+    <>
+      <p className="cap">How much wider the lens makes it</p>
+      <Picks label="Lens" value={typed ? "own" : known ? String(known) : null}
+        options={[...LENSES.map((f) => [String(f), f.toFixed(2)] as [string, ReactNode]), ["own", "Other"]]}
+        onChange={(v) => {
+          setOwn(v === "own");
+          if (v !== "own") change("aspect.anamorphic_factor", +v);
+        }} />
+      {typed && (
+        <Row name="Lens stretch" help="From the lens maker, 1 to 2">
+          <NumberBox value={factor} min={1} max={2} step={0.01} label="Lens stretch" onCommit={(v) => change("aspect.anamorphic_factor", v)} />
+        </Row>
+      )}
+      {factor <= 1.001 && !typed && <Note>Pick your lens: nothing changes until you do.</Note>}
+      <Note>Turn off the projector&rsquo;s own anamorphic or stretch mode: Kestrel does that part.</Note>
+    </>
+  );
+}
+
+function FillScreen() {
+  const { settings, patch, toast } = useStore();
+  const a = settings.aspect || {};
+  const factor = +a.anamorphic_factor || 1;
+  const panel = usePanel();
+  const [lens, setLens] = useState(false); // chosen, but not yet which one
+  const [last, setLast] = useState(1); // to come back to after trying another way
+  const way: Way = a.projector_zoom ? "zoom" : factor > 1.001 || lens ? "lens" : "still";
+  const set = (v: Way) => {
+    if (v === way) return;
+    if (factor > 1.001) setLast(factor);
+    setLens(v === "lens");
+    patch({ aspect: { projector_zoom: v === "zoom", anamorphic_factor: v === "lens" ? last : 1 } }).catch((e) => toast(errMsg(e)));
+  };
+  return (
+    <Group title="1. How do you fill your screen?">
+      <Cards label="How do you fill your screen?" value={way} options={WAYS} onChange={set} />
+      {way === "zoom" ? (
+        <Note>
+          Kestrel uses the whole panel, {(panel.width / panel.height).toFixed(2)} wide, whatever your screen&rsquo;s shape.
+          Set up a <a href="#projector">lens memory</a> for each film shape, or zoom by hand. Subtitles and the menu
+          stay on the picture, since the black bars can fall off the screen.
+        </Note>
+      ) : <ScreenPicks />}
+      {way === "lens" && <LensPicks factor={factor} />}
+      <Note>
+        Sent to the display: {panel.width} × {panel.height}.{" "}
+        {panel.width * 9 === panel.height * 16 && way !== "still" && "A 17:9 projector has more: 4K DCI (4096 × 2160). "}
+        Change it under <a href="#display">Display</a>.
+      </Note>
     </Group>
   );
 }
@@ -44,6 +121,12 @@ const FILL: [string, string, string][] = [
 function Fill() {
   const { settings, change } = useStore();
   const mode = settings.aspect?.mode;
+  if (settings.aspect?.projector_zoom)
+    return (
+      <Group title="2. If the film is a different shape">
+        <Note>Nothing to choose: Kestrel sends the whole film, and the projector&rsquo;s zoom fills the screen.</Note>
+      </Group>
+    );
   return (
     <Group title="2. If the film is a different shape">
       <Cards label="If the film is a different shape" value={mode} options={FILL} onChange={(m) => change("aspect.mode", m)} />
@@ -107,30 +190,31 @@ export function Shape() {
   const { settings, change } = useStore();
   const a = settings.aspect || {};
   const now = [
-    +a.anamorphic_factor > 1.001 && `lens ${(+a.anamorphic_factor).toFixed(2)}`,
     a.vertical_anchor !== "center" && `picture at the ${a.vertical_anchor}`,
     !a.auto_detect && "black bars not detected",
     ["top", "bottom", "left", "right"].some((k) => +a["mask_" + k] > 0) && "black masks on",
-    a.mode === "fill_height" && "always fills the height",
-    a.mode === "fill_width" && "always fills the width",
+    !a.projector_zoom && a.mode === "fill_height" && "always fills the height",
+    !a.projector_zoom && a.mode === "fill_width" && "always fills the width",
   ].filter(Boolean).join(", ");
   return (
     <>
       <div className="narrow-only"><ShapePreview /></div>
-      <ScreenShape />
+      <FillScreen />
       <Fill />
       <Changes />
-      <Advanced about="Lens, black bars, masks" now={now && `In use: ${now}`}>
-        <Group title="Screen and lens">
-          <Controls paths={["aspect.anamorphic_factor", "aspect.vertical_anchor"]} />
-          <Row name="Always fill one way" help="For a screen with a fixed height or width, whatever the film's shape">
-            <select aria-label="Always fill one way" value={a.mode === "fill_height" || a.mode === "fill_width" ? a.mode : ""}
-              onChange={(e) => change("aspect.mode", e.target.value || "fit")}>
-              <option value="">Off (question 2 decides)</option>
-              <option value="fill_height">Fill the height</option>
-              <option value="fill_width">Fill the width</option>
-            </select>
-          </Row>
+      <Advanced about="Position, black bars, masks" now={now && `In use: ${now}`}>
+        <Group title="Position">
+          <Controls paths={["aspect.vertical_anchor"]} />
+          {!a.projector_zoom && (
+            <Row name="Always fill one way" help="For a screen with a fixed height or width, whatever the film's shape">
+              <select aria-label="Always fill one way" value={a.mode === "fill_height" || a.mode === "fill_width" ? a.mode : ""}
+                onChange={(e) => change("aspect.mode", e.target.value || "fit")}>
+                <option value="">Off (question 2 decides)</option>
+                <option value="fill_height">Fill the height</option>
+                <option value="fill_width">Fill the width</option>
+              </select>
+            </Row>
+          )}
         </Group>
         <Group title="Finding black bars">
           <Controls paths={["aspect.auto_detect", "aspect.detect_threshold", "aspect.detect_hold_frames", "aspect.dark_frame_nits", "aspect.keep_subtitles"]} />
@@ -165,7 +249,8 @@ export function shapeText(p: ShapeResult, S: number): string {
 
 export function ShapePreview() {
   const { settings, status } = useStore();
-  const a = (settings.aspect || {}) as ShapeSettings & Obj;
+  const size = usePanel();
+  const a = throughPanel((settings.aspect || {}) as ShapeSettings & Obj, size);
   const live: number = status?.aspect?.detected || status?.aspect?.ratio || 0;
   const [pick, setPick] = useState("imax");
   const id = useId();
@@ -176,10 +261,15 @@ export function ShapePreview() {
   const S = +a.screen_aspect || 16 / 9;
   const p = placeShape(c.film, shown, locked, a);
 
-  // The drawing: the screen in the middle, room around it for what is cut off.
+  const panel = panelRect(a, size), pw = panel.x1 - panel.x0, ph = panel.y1 - panel.y0;
+  const used = pixelsUsed(p.dst, panel, size);
+  const spare = pw > S * 1.02 || ph > 1.02; // part of the panel misses the screen
+
+  // The drawing: the panel in the middle, the screen on it, and room around
+  // them for what is cut off.
   const W = 480, H = 250;
-  const k = Math.min((W * 0.86) / S, H * 0.74);
-  const X = (x: number) => (W - S * k) / 2 + x * k, Y = (y: number) => (H - k) / 2 + y * k;
+  const k = Math.min((W * 0.86) / pw, (H * 0.74) / ph);
+  const X = (x: number) => (W - pw * k) / 2 + (x - panel.x0) * k, Y = (y: number) => (H - ph * k) / 2 + (y - panel.y0) * k;
   const at = (u: number, v: number) => {
     const [x, y] = p.map(u, v);
     return `${X(x).toFixed(1)},${Y(y).toFixed(1)}`;
@@ -214,24 +304,31 @@ export function ShapePreview() {
       <path d={circle(0.86, 0.5, 0.15)} className="sp-ring" />
     </>
   );
-  const text = shapeText(p, S);
+  const text = a.projector_zoom
+    ? "The projector's whole panel. Its zoom then makes the picture fill your screen."
+    : shapeText(p, S) + (spare ? " The dashed part of the panel is not used." : "");
   const options: [string, ReactNode][] = Object.entries(CASES).map(([key, v]) => [key, v.name]);
   if (nowCase) options.unshift(["now", nowCase.name]);
   return (
     <section className="pane">
-      <h2>On your screen</h2>
+      <h2>{a.projector_zoom ? "On the projector’s panel" : "On your screen"}</h2>
       <svg className="shape-preview" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={text}>
         <defs>
           <clipPath id={id}>
             <rect x={X(p.dst.x0)} y={Y(p.dst.y0)} width={(p.dst.x1 - p.dst.x0) * k} height={(p.dst.y1 - p.dst.y0) * k} />
           </clipPath>
         </defs>
+        {spare && <rect x={X(panel.x0)} y={Y(panel.y0)} width={pw * k} height={ph * k} className="sp-panel" />}
         {p.lost > 0.01 && !p.stretched && <g className="sp-lost">{scene}</g>}
         <rect x={X(0)} y={Y(0)} width={S * k} height={k} className="sp-black" />
         <g clipPath={`url(#${id})`}>{scene}</g>
         <rect x={X(0)} y={Y(0)} width={S * k} height={k} className="sp-screen" />
       </svg>
       <p className="shape-says">{text}</p>
+      <p className="shape-uses">
+        Uses {used.width} × {used.height} of {size.width} × {size.height} pixels
+        ({Math.round((100 * used.width * used.height) / (size.width * size.height))}%)
+      </p>
       <p className="cap">Try it with</p>
       <Picks label="Example picture" value={pick === "now" && !nowCase ? "scope" : pick} options={options} onChange={setPick} />
     </section>

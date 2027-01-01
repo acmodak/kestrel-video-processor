@@ -92,6 +92,9 @@
   "min": 0.0,
   "type": "float"
  },
+ "aspect.projector_zoom": {
+  "type": "bool"
+ },
  "aspect.screen_aspect": {
   "max": 3.0,
   "min": 1.0,

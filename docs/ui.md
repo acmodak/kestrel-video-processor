@@ -274,10 +274,24 @@ screen, where the picture lands on it, what stays black and what is cut off
 the engine's own rules, stretch included; it leaves out subtitles, black masks
 and geometry correction.
 
-### 1. What shape is your screen?
+### 1. How do you fill your screen?
 
-The width of the physical screen divided by its height: 1.78 for 16:9, 2.35 or
-2.40 for a scope screen, or **Other** to type it (1.0 to 3.0).
+| Choice | For | What it asks |
+|---|---|---|
+| **One fixed picture** (default) | A TV, or a projector whose zoom and lens stay put | The shape of your screen: its width divided by its height. 1.78 for 16:9, 2.35 or 2.40 for a scope screen, or **Other** to type it (1.0 to 3.0). |
+| **The projector zooms** | Lens memories, or zooming by hand for wide films | Nothing. Every film is fitted whole to the projector's panel, and the zoom makes it fill the screen. Subtitles and the on-screen menu stay on the picture, because its black bars can fall off the screen. |
+| **An anamorphic lens** | An extra lens that widens the picture | The shape of your screen, and the lens's stretch (1.25, 1.33, 1.5, or typed: 1 to 2). Kestrel squeezes the picture so the lens stretches it back; turn off the projector's own anamorphic or stretch mode. |
+
+**A 17:9 projector (4096 × 2160).** Choose 4K DCI under Display → Largest
+picture size, and native or 1:1 on the projector. The page shows the size that
+is really sent, and the drawing how much of it a film uses (a dashed outline is
+panel that misses the screen). A 2.40 film uses 4096 × 1707 with the projector's
+zoom, and 4096 × 2133 with a 1.25 lens on a 2.40 screen. 16:9 films are 3840
+wide at most: the panel is wider than they are.
+
+In the settings file: `aspect.projector_zoom`, `aspect.screen_aspect` and
+`aspect.anamorphic_factor`. With `projector_zoom` on, `screen_aspect` and `mode`
+are kept but not used.
 
 ### 2. If the film is a different shape
 
@@ -287,7 +301,8 @@ The width of the physical screen divided by its height: 1.78 for 16:9, 2.35 or
 | **Fill, cut the edges** | No bars: whatever doesn't fit is cut off. |
 | **Fill, stretch the edges** | No bars: the edges are stretched more than the middle. See [Stretching](#stretching). |
 
-For a screen that is always filled one way, whatever the film: Advanced →
+With **The projector zooms** there is nothing to choose here: films are shown
+whole. For a screen that is always filled one way, whatever the film: Advanced →
 **Always fill one way**, the height or the width.
 
 ### 3. If the shape changes during a film
@@ -338,11 +353,10 @@ picture.
 | Share with the other direction | 0 to 1 | 0.3 | 0: only the stretched axis changes. Higher: that share of the change of shape (in stops) is done by squeezing the other axis — the top and bottom for 16:9 on scope, the sides for scope on 16:9 — again mostly at its edges. |
 | Cut a little first | 0 to 0.25 | 0 | Share of the picture cut off before stretching: top and bottom for a narrower picture, the sides for a wider one. Less is then left to stretch. Never cuts more than a plain zoom to fill would. |
 
-### Advanced: lens, black bars, masks
+### Advanced: position, black bars, masks
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Anamorphic lens | 1.0 to 2.0 | 1.0 | 1.0 without a lens. With an anamorphic lens, its stretch factor (commonly 1.25, 1.33 or 1.5). Kestrel then squeezes the picture so the lens stretches it back. |
 | Vertical position | Centre, Top, Bottom | Centre | For a scope picture on a 16:9 screen (constant image width): move it to the top or bottom of the screen. |
 | Always fill one way | off, height, width | off | **Height:** films wider than the screen are cut at the sides, narrower ones get bars there. **Width:** taller films are cut at the top and bottom, wider ones get bars there. |
 | Detect black bars | on / off | on | Find the film's real shape from its black bars and follow changes (IMAX scenes that open up). Dark sides count as bars only when both are equally wide and there are no bars above and below: a shot against black is not a narrower film. |
@@ -521,7 +535,7 @@ convergence (with the zones) and the grid size.
 ### Suggested order
 
 1. Projector: lens shift, zoom, focus; its own keystone and warping off.
-2. Shape page: your screen, and the lens under Advanced.
+2. Shape page: how you fill your screen, its shape and the lens.
 3. Geometry on, pattern **Grid**.
 4. **Keystone**: move the four corners onto the screen's corners, then the
    edge centres to straighten the edges.
@@ -758,7 +772,7 @@ A track counts as forced when the file marks it so, or its name contains
 |---|---|---|---|
 | Size | 0.5 to 2 | 1 | Relative to the size the subtitles were made with. |
 | Brightness | 20 to 400 nits | 80 | How bright white text is. Subtitles at full HDR brightness are glaring in a dark room; 60–100 nits is comfortable. On an SDR output it cannot go above Display peak. |
-| Keep inside | screen, picture | screen | **screen:** subtitles stay inside the screen area. On a 16:9 screen a letterboxed scope film then gets its subtitles in the black bar below the picture. **picture:** subtitles stay on the picture itself. Either way, image subtitles that would fall off a cropped or zoomed screen are moved up into view. |
+| Keep inside | screen, picture | screen | **screen:** subtitles stay inside the screen area (on the picture when the projector zooms). On a 16:9 screen a letterboxed scope film then gets its subtitles in the black bar below the picture. **picture:** subtitles stay on the picture itself. Either way, image subtitles that would fall off a cropped or zoomed screen are moved up into view. |
 | Bottom gap | 0 to 0.3 | 0.04 | Distance from the bottom of that area, as a fraction of its height. |
 
 With an anamorphic lens, text is drawn squeezed so the lens restores its
@@ -1027,7 +1041,7 @@ web UI.
 |---|---|
 | (first page) | Input (once devices are named), Brightness, the pages below, **Save** (says whether anything is unsaved) |
 | Tone mapping | On/off, Brightness (0.1 stop steps), Shadow detail, Contrast, Saturation, Highlight desaturation; Curve: its shape, Scene brightness, Knee, Steepness, Contrast recovery |
-| Shape | Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
+| Shape | Projector zooms to fit, Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
 | Motion | Smooth motion, Smoothness, Smooth only motion faster than, Even rhythm, Even film, Game mode, Method |
 | Geometry | Correction on/off, alignment pattern |
 | Display | Display peak (5 nits), 3D LUT, Enlarge in Kestrel, AI upscaling |

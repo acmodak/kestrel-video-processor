@@ -51,7 +51,7 @@ Options:
 | `KESTREL_WITH_WAYLAND` | ON | Kodi as an input: Kestrel hosts Kodi as a small Wayland server and uses its GPU buffers (docs/kodi.md); needs `libwayland-dev`, `libxkbcommon-dev`, `wayland-protocols` |
 | `KESTREL_WITH_DECKLINK` | OFF | capture; set `DECKLINK_SDK_DIR` to the Desktop Video SDK's `Linux/include` (headers only: the driver is found at run time) |
 | `KESTREL_WITH_TENSORRT` | OFF | builds the RIFE plugin `libkestrel-rife-trt.so`; needs CUDA and TensorRT (`TENSORRT_DIR`) |
-| `KESTREL_TENSORRT_STUBS` | OFF | link the plugin against stand-ins with NVIDIA's library names instead of the real libraries (package builds; set `CUDA_INCLUDE_DIR`, `KESTREL_TENSORRT_MAJOR`) |
+| `KESTREL_TENSORRT_STUBS` | OFF | link the plugin against stand-ins with NVIDIA's library names instead of the real libraries (package builds; set `CUDA_INCLUDE_DIR`, and `KESTREL_TENSORRT_MAJOR` or, for several plugins, `KESTREL_TENSORRT_VARIANTS`) |
 | `KESTREL_PACKAGE_VERSION` | project version | shown by `kestreld --version`, used for packages |
 
 The RIFE backend is a plugin so that `kestreld` runs on machines without
@@ -238,8 +238,8 @@ Kestrel builds the in-between frames itself at full resolution
    trtexec --onnx=rife.onnx --fp16 --saveEngine=/var/lib/kestrel/rife_1920x1080.engine
    ```
    Kestrel needs its RIFE plugin: package `kestrel-tensorrt`, or a build with
-   `-DKESTREL_WITH_TENSORRT=ON`. The packaged plugin is built for TensorRT 10
-   and CUDA 12; check what it loads with:
+   `-DKESTREL_WITH_TENSORRT=ON`. The package has plugins for TensorRT
+   10 and 11 with CUDA 12 and 13; check what it loads with:
    ```sh
    journalctl -u kestreld | grep flow
    ```

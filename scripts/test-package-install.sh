@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install Kestrel's .deb packages, check the result, then purge them.
-# Run as root on a clean Ubuntu 24.04 system or container (CI does), so the
+# Run as root on a clean Ubuntu 24.04 or 26.04 system or container (CI does), so the
 # packages' own dependencies are what makes it work.
 #
 #   scripts/test-package-install.sh DIR_WITH_DEBS
@@ -24,8 +24,9 @@ apt-get install -y -qq "$DEBS"/kestrel_*.deb "$DEBS"/kestrel-tensorrt_*.deb "$DE
 dpkg -s kestrel kestrel-tensorrt kestrel-ncnn | grep -E '^(Package|Version|Status):'
 
 echo "== files and user"
-for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/bin/kestrel-rife-engine \
-         /usr/lib/systemd/system/kestrel-rife-engine.service /usr/lib/kestrel/libkestrel-rife-trt.so \
+for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/bin/kestrel-update /usr/bin/kestrel-rife-engine \
+         /usr/lib/systemd/system/kestrel-rife-engine.service \
+         /usr/lib/kestrel/libkestrel-rife-trt-10-12.so /usr/lib/kestrel/libkestrel-rife-trt-11-13.so \
          /usr/lib/kestrel/libkestrel-rife-ncnn.so /usr/share/doc/kestrel-ncnn/copyright \
          /usr/share/kestrel/tools/export_rife_ncnn.py \
          /usr/lib/systemd/system/kestreld.service /usr/lib/systemd/system/kestrel-ui.service \

@@ -84,18 +84,19 @@ licence. Contributions: see `CONTRIBUTING.md`.
 | Training tools (`tools/train/`): film-like examples from high-frame-rate footage, fine-tuning scored through a PyTorch copy of Kestrel's synthesis (checked against the engine), evaluation, export | done; whole chain run on synthetic clips on CPU; no real fine-tune yet |
 | Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
 | Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
-| Packages: `.deb` for Ubuntu 24.04, test builds published from `main` after CI (install, run and purge checked on a clean system) | done |
+| Packages: `.deb` for Ubuntu 24.04 and 26.04, test builds published from `main` after CI (install, update, going back and purge checked on clean systems) | done |
 | Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
 
 ## Install
 
-Test builds for Ubuntu 24.04 are on the
-[Releases page](https://github.com/acmodak/kestrel-video-processor/releases)
-(pre-releases: they pass the automated tests but have not yet run on real
-hardware):
+Packages for Ubuntu 24.04 and 26.04 come from Kestrel's apt repository. Only test
+builds so far: they pass the automated tests, and are not tried on a real box first.
 
 ```sh
-sudo apt install ./kestrel_*_amd64.deb
+curl -fsSLO https://acmodak.github.io/kestrel-video-processor/setup-apt.sh
+sudo bash setup-apt.sh --test
+sudo apt install kestrel
+sudo kestrel-update install     # later: update, with checks and a way back
 ```
 
 Then follow [docs/install.md](docs/install.md) (NVIDIA driver, how the picture
