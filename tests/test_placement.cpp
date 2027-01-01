@@ -58,6 +58,57 @@ TEST(placement_anamorphic_lens_uses_full_raster)
     CHECK(p.dst.h() > 2100);
 }
 
+// A 17:9 panel (4096x2160). web/test/placement.test.ts has the same numbers.
+TEST(placement_17x9_panel_lens_and_fixed)
+{
+    GeometrySettings g;
+    PlacementInput in = scope_in_16x9();
+    in.out_w = 4096;
+    AspectSettings a; // a 16:9 screen uses the middle of the panel
+    Placement p = compute_placement(in, a, g);
+    CHECK_NEAR(p.screen.x0, 128, 0.5);
+    CHECK_NEAR(p.screen.w(), 3840, 0.5);
+    a.screen_aspect = 2.4f; // a 1.25 lens: 4096 wide, 13 rows unused above and below
+    a.anamorphic_factor = 1.25f;
+    p = compute_placement(in, a, g);
+    CHECK_NEAR(p.dst.w(), 4096, 0.5);
+    CHECK_NEAR(p.dst.h(), 2133.3, 0.5);
+    a.anamorphic_factor = 1.33f;
+    p = compute_placement(in, a, g);
+    CHECK_NEAR(p.dst.w(), 3897.7, 0.5);
+    CHECK_NEAR(p.dst.h(), 2160, 0.5);
+}
+
+TEST(placement_projector_zoom_uses_the_whole_panel)
+{
+    GeometrySettings g;
+    PlacementInput in = scope_in_16x9();
+    in.out_w = 4096;
+    AspectSettings a;
+    a.projector_zoom = true;
+    a.screen_aspect = 2.4f; // not used, nor is a stretch left on from before
+    a.mode = "nls";
+    Placement p = compute_placement(in, a, g);
+    CHECK_NEAR(p.screen.w(), 4096, 0.01);
+    CHECK_NEAR(p.screen.h(), 2160, 0.01);
+    CHECK_NEAR(p.dst.w(), 4096, 0.5);
+    CHECK_NEAR(p.dst.h(), 1706.7, 0.5);
+    CHECK(!p.needs_warp);
+    // Zoomed up, the bars fall off a scope screen: subtitles stay on the picture.
+    CHECK_NEAR(p.visible.h(), p.dst.h(), 0.01);
+    in.active = {}; // 16:9: the full height
+    p = compute_placement(in, a, g);
+    CHECK_NEAR(p.dst.w(), 3840, 0.5);
+    CHECK_NEAR(p.dst.h(), 2160, 0.5);
+    in.out_w = 3840; // it follows the output's size
+    p = compute_placement(scope_in_16x9(), a, g);
+    CHECK_NEAR(p.screen.w(), 3840, 0.01);
+    a.projector_zoom = false;
+    p = compute_placement(in, a, g);
+    CHECK_NEAR(p.visible.h(), p.screen.h(), 0.01);
+    CHECK_NEAR(p.screen.h(), 1600, 0.5);
+}
+
 TEST(placement_16x9_on_scope_screen_nls_fills_width)
 {
     AspectSettings a;

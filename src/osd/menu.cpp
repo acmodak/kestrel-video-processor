@@ -53,6 +53,10 @@ Menu::Menu()
         it.when_is = is;
         return it;
     };
+    auto unless = [](Item it, const char *path) {
+        it.unless = path;
+        return it;
+    };
     pages_ = {
         {"main", "Kestrel", {
             when({"Input", K::Input, "input.selected"}, "input.virtual_inputs", "!{}"),
@@ -85,16 +89,17 @@ Menu::Menu()
             {"Contrast recovery", K::Number, "tonemap.contrast_recovery", 0.05, {}, "", 2},
         }},
         {"shape", "Shape", {
-            {"Your screen", K::Presets, "aspect.screen_aspect", 0, {1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40}, "", 2},
-            {"Other film shapes", K::Choice, "aspect.mode"},
+            {"Projector zooms to fit", K::Bool, "aspect.projector_zoom"},
+            unless({"Your screen", K::Presets, "aspect.screen_aspect", 0, {1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40}, "", 2}, "aspect.projector_zoom"),
+            unless({"Other film shapes", K::Choice, "aspect.mode"}, "aspect.projector_zoom"),
             {"If the shape changes", K::Lock, "aspect.lock"},
             when({"Keep for the next film", K::Bool, "aspect.lock_keep"}, "aspect.lock", "!auto"),
             {"Vertical position", K::Choice, "aspect.vertical_anchor"},
             {"Detect black bars", K::Bool, "aspect.auto_detect"},
             {"Keep subtitles in view", K::Bool, "aspect.keep_subtitles"},
-            when({"Leave the middle alone", K::Number, "aspect.nls_strength", 0.05, {}, "", 2}, "aspect.mode", "nls"),
-            when({"Share with the other direction", K::Number, "aspect.nls_squeeze", 0.05, {}, "", 2}, "aspect.mode", "nls"),
-            when({"Cut a little first", K::Number, "aspect.nls_crop", 0.01, {}, "", 2}, "aspect.mode", "nls"),
+            unless(when({"Leave the middle alone", K::Number, "aspect.nls_strength", 0.05, {}, "", 2}, "aspect.mode", "nls"), "aspect.projector_zoom"),
+            unless(when({"Share with the other direction", K::Number, "aspect.nls_squeeze", 0.05, {}, "", 2}, "aspect.mode", "nls"), "aspect.projector_zoom"),
+            unless(when({"Cut a little first", K::Number, "aspect.nls_crop", 0.01, {}, "", 2}, "aspect.mode", "nls"), "aspect.projector_zoom"),
         }},
         {"motion", "Motion", {
             {"Smooth motion", K::Bool, "interp.enabled"},
@@ -137,6 +142,9 @@ const Menu::Page &Menu::page() const { return pages_[size_t(page_)]; }
 
 bool Menu::shown(const Item &it, const json &settings)
 {
+    if (!it.unless.empty())
+        if (const json *u = json_at(settings, it.unless); u && u->is_boolean() && u->get<bool>())
+            return false;
     if (it.when_path.empty())
         return true;
     const json *v = json_at(settings, it.when_path);

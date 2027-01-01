@@ -24,7 +24,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ToneMapSettings, enabled, curve,
                                                 scene_target, bright_area_limit, target_speed, target_hold)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LookSettings, shadows, contrast, saturation, highlight_desat,
                                                 gamut_compress)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, mode,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AspectSettings, auto_detect, screen_aspect, projector_zoom, mode,
                                                 nls_strength, nls_center, nls_squeeze, nls_crop, anamorphic_factor,
                                                 vertical_anchor, mask_top, mask_bottom, mask_left,
                                                 mask_right, detect_threshold, detect_hold_frames,
@@ -856,7 +856,7 @@ json settings_schema()
         opts.erase(std::remove(opts.begin(), opts.end(), "testcapture"), opts.end());
         out[c.path] = {{"type", "choice"}, {"options", opts}};
     }
-    for (const char *b : {"tonemap.enabled", "tonemap.lookahead_auto", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep",
+    for (const char *b : {"tonemap.enabled", "tonemap.lookahead_auto", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep", "aspect.projector_zoom",
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.adapt_whole", "interp.occlusion_mask", "calibration.lut_on_patterns",
                           "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
         out[b] = {{"type", "bool"}};

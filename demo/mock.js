@@ -327,6 +327,7 @@
     const fr = currentFrame(), st = clone(fr.status);
     if (pausedAt == null) { counters.ingested += 6; counters.presented += 6; }
     st.counters = counters;
+    st.output.width = settings.display.width; st.output.height = settings.display.height;
     const lock = settings.aspect;
     st.aspect.detected = st.aspect.ratio;
     st.aspect.lock = lock.lock;

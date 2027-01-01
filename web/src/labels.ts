@@ -33,6 +33,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "tonemap.target_hold": ["Steady background", "Stops; smaller brightness changes within a shot are ignored, so a dark object crossing the picture does not brighten the rest (0 off, try 0.5)"],
   "tonemap.scene_memory_s": ["Scene memory", "Seconds; a cut back to a recent shot keeps the scene's curve (0 off)"],
   "aspect.screen_aspect": ["Screen shape", "1.78 for 16:9, 2.35 / 2.40 for scope"],
+  "aspect.projector_zoom": ["Projector zooms to fit", "Use the whole panel; the projector's zoom fills the screen"],
   "aspect.anamorphic_factor": ["Anamorphic lens", "1.0 without one; otherwise its stretch: 1.25, 1.33 or 1.5"],
   "aspect.mode": ["Fit", "How the picture fills the screen"],
   "aspect.vertical_anchor": ["Vertical position", "Where a picture shorter than the screen sits"],

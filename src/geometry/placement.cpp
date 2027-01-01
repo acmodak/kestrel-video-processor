@@ -126,7 +126,8 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
 
     // Screen area in output pixels. With an anamorphic lens the lens widens the
     // raster by af, so the screen's shape in raster pixels is screen_aspect / af.
-    float screen_raster_aspect = a.screen_aspect / af;
+    // When the projector zooms, the panel is the shape to fill, as it is.
+    float screen_raster_aspect = a.projector_zoom ? ow / oh : a.screen_aspect / af;
     RectF raster{0, 0, ow, oh};
     p.screen = fit_rect(screen_raster_aspect, raster);
     // Vertical anchor of the screen band (CIW: picture to the top or bottom).
@@ -136,10 +137,12 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
         else if (a.vertical_anchor == "bottom") { p.screen.y1 = oh; p.screen.y0 = oh - h; }
     }
 
+    const std::string mode = a.projector_zoom ? "fit" : a.mode;
+
     // Active picture in source pixels.
     const float sw = float(in.src_w), sh = float(in.src_h);
     ActiveArea act = a.auto_detect || a.lock != "auto" ? in.active : ActiveArea{};
-    if (a.mode == "nls") { // stretching black bars of the picture's own makes no sense
+    if (mode == "nls") { // stretching black bars of the picture's own makes no sense
         act.top = std::max(act.top, 0.0f);
         act.bottom = std::max(act.bottom, 0.0f);
     }
@@ -161,7 +164,6 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     float content_raster_aspect = content_aspect / af;
 
     RectF dst;
-    const std::string &mode = a.mode;
     const RectF &S = p.screen;
     if (mode == "fill_height") {
         float h = S.h(), w = h * content_raster_aspect;
@@ -258,6 +260,7 @@ Placement compute_placement(const PlacementInput &in, const AspectSettings &a,
     }
     p.src = csrc;
     p.dst = vis;
+    p.visible = a.projector_zoom ? vis : p.screen;
 
     // User masks (fractions of the output).
     auto add_mask = [&](RectF r) {
