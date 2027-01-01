@@ -121,8 +121,8 @@ else
     done
     PREFIX=${PREFIX:-/usr/local}
     if [[ "$PREFIX" == /usr ]]; then warn "Kestrel found in /usr with no install list: removing the known files there"; fi
-    FILES=("$PREFIX/bin/kestreld" "$PREFIX/bin/kestrel-play"
-           "$PREFIX"/lib/systemd/system/{kestreld,kestrel-ui,kestrel-kodi}.service
+    FILES=("$PREFIX/bin/kestreld" "$PREFIX/bin/kestrel-play" "$PREFIX/bin/kestrel-rife-engine"
+           "$PREFIX"/lib/systemd/system/{kestreld,kestrel-ui,kestrel-kodi,kestrel-rife-engine}.service
            "$PREFIX/lib/udev/rules.d/60-kestrel.rules" "$PREFIX/share/polkit-1/rules.d/60-kestrel.rules")
 fi
 PREFIX=${PREFIX:-/usr/local}
@@ -133,7 +133,9 @@ DIRS=("$PREFIX/share/kestrel" "$PREFIX/lib/kestrel" "$PREFIX/share/doc/kestrel"
 # install.sh writes these outside the list; older versions used the others.
 EXTRA=(/etc/udev/rules.d/60-kestrel.rules /etc/polkit-1/rules.d/60-kestrel.rules
        /etc/systemd/system/kestreld.service /etc/systemd/system/kestrel-ui.service
-       /etc/systemd/system/kestrel-kodi.service)
+       /etc/systemd/system/kestrel-kodi.service
+       /etc/systemd/system/kestrel-rife-engine.service /usr/local/sbin/kestrel-rife-engine
+       /etc/systemd/system/multi-user.target.wants/kestrel-rife-engine.service)
 LEGACY_DIRS=(/opt/kestrel)
 WANTS=()
 for u in "${UNITS[@]}"; do WANTS+=("/etc/systemd/system/multi-user.target.wants/$u.service"); done

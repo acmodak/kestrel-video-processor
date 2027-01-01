@@ -96,6 +96,9 @@ public:
     void update_warp(const Placement &p, const GeometrySettings &g, int out_w, int out_h);
 
 private:
+    void note_gamut(pl_color_primaries g); // logs it when it changes
+    pl_color_primaries last_gamut_ = PL_COLOR_PRIM_UNKNOWN;
+
     static pl_hook_res look_hook(void *priv, const pl_hook_params *params);
 
     // Tone map + scale + LUT of `src` into `dst` (dst.crop is set from p).

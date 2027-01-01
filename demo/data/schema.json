@@ -510,6 +510,8 @@
    "interp.cut_match",
    "interp.adapt_seconds",
    "interp.adapt_whole",
+   "interp.even_motion",
+   "interp.even_film",
    "interp.occlusion_mask",
    "input.capture_signal",
    "input.game_mode"
@@ -535,6 +537,12 @@
   "type": "float"
  },
  "interp.enabled": {
+  "type": "bool"
+ },
+ "interp.even_film": {
+  "type": "bool"
+ },
+ "interp.even_motion": {
   "type": "bool"
  },
  "interp.flow_backend": {

@@ -46,6 +46,7 @@ struct SynthParams {
     float t = 0.5f;
     float confidence = 0.5f; // consistency below this falls back to the nearest frame (RIFE too; there 0 = off)
     bool use_flow = true;    // false: plain cross-fade
+    bool linear = false;     // the cross-fade is of light, not of PQ values (which comes out too dark)
     // Where motion at and around a pixel (both directions) is below this many
     // flow pixels, show the nearer real frame: still titles, logos and grain
     // stay as filmed. 0: off (output identical to before).

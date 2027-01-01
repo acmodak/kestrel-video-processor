@@ -87,6 +87,8 @@
     "confidence": 0.5,
     "cut_match": 0.6,
     "enabled": false,
+    "even_film": false,
+    "even_motion": true,
     "flow_backend": "auto",
     "flow_fail": 80.0,
     "flow_width": 480,

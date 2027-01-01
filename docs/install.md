@@ -187,8 +187,30 @@ Both plugins can be installed together. The motion size is the same for both:
 3. Export a RIFE model and build an engine **on the PC with the card** (an
    engine only runs on the GPU model it was built for), as in `docs/build.md`;
    the export tool is installed as `/usr/share/kestrel/tools/export_rife_onnx.py`.
-4. Web UI, Motion → Advanced: TensorRT engine = the engine file. Rebuild it after
-   changing cards; until then `auto` falls back to ncnn (if set) or the CPU.
+4. Web UI, Motion → Advanced: TensorRT engine = the engine file, then **Save**.
+5. Have it rebuilt by itself: an engine belongs to one card, driver and
+   TensorRT version. Put the exported model next to the engine, under the same
+   name, readable by the `kestrel` user:
+   ```sh
+   sudo install -o kestrel -g kestrel -m 644 rife_960x540.onnx /var/lib/kestrel/models/
+   ```
+   Before `kestreld` starts, `kestrel-rife-engine` compares the card, driver and
+   TensorRT with what the engine was built for (`rife_960x540.built-for`) and
+   rebuilds it if they differ. The picture waits for that, usually about a
+   minute, 5 at most. The first start after adding the model always builds.
+   The old engine is kept as `rife_960x540.plan.previous`; if the build fails,
+   it stays in use and the next try is after another change.
+   - What it did: `journalctl -u kestrel-rife-engine`; trtexec's own output is in
+     `rife_960x540.log`.
+   - Build now: `sudo -u kestrel kestrel-rife-engine --force`, then
+     `sudo systemctl restart kestreld`.
+   - Extra trtexec options (such as `--fp16` on TensorRT 10) go in
+     `rife_960x540.options`.
+   - Needs `trtexec`. If it is in an unusual place, `sudo systemctl edit
+     kestrel-rife-engine` and add `[Service]` with `Environment=TRTEXEC=/path/to/trtexec`.
+
+   Without the model next to it, rebuild the engine yourself after changing
+   cards; until then `auto` falls back to ncnn (if set) or the CPU.
 
 If a plugin cannot load, the engine log says why (for example
 `libnvinfer.so.10: cannot open shared object file`, or a model made for

@@ -74,6 +74,8 @@ export const LABELS: Record<string, [string, string?]> = {
   "interp.cut_match": ["Ignore light-only cuts", "A brightness jump is still interpolated when the two frames match at least this well once motion is applied (flashes, strobes, lights switched on). 1 off"],
   "interp.adapt_seconds": ["Smooth only fast motion", "Smooth what crosses the screen in this many seconds or less; slower motion keeps the film's look (0 off)"],
   "interp.adapt_whole": ["All or nothing", "Each stretch is fully smooth or plain film, never in between"],
+  "interp.even_motion": ["Even rhythm", "When the screen's rate is not a whole multiple of the film's (24 to 60): Smoothness below 100 % keeps the film's own beat, without the 3:2 stutter"],
+  "interp.even_film": ["Even film", "At such rates, where the film plays unsmoothed: blend the frame in which the picture changes, so every film frame lasts equally long. Fast motion shows a faint double image there"],
   "display.output": ["Signal sent", "SDR in BT.709 or BT.2020, or HDR10"],
   "display.peak_nits": ["Display peak", "Measured white, in nits"],
   "display.black_nits": ["Display black", "Measured black, in nits"],

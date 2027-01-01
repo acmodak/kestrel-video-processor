@@ -660,6 +660,8 @@ Motion interpolation makes in-between frames so 24 fps films move smoothly at
 | Method | repeat, blend, flow | flow | **flow**: motion-compensated (the real thing). **blend**: cross-fade between frames, for comparison. **repeat**: show each frame several times, as without interpolation. |
 | Screen rate to aim for | Standard rates: 24, 25, 30, 48, 50, 59.94, 60, 72, 90, 100, 119.88, 120, 144, 240 Hz | 120 | The display rate to aim for. Kestrel picks, from the modes the display really offers, the standard rate nearest to it that is at least twice the source rate: a whole multiple (24 → 120, 25 → 100) or a half step (23.976 → 59.94) is preferred when about as close, but any standard rate works, since Motion makes every frame at its own moment (23.976 → 60.000 on a 4K link that stops at 60 Hz). Rates a hair off a multiple (24.000 on 119.88) are never picked. 1:1 only when nothing else is offered: there is nothing to make there. "Whole multiples of the source only" (0): no other rates. |
 | Smoothness | 0 to 1 | 1 | 1: full motion. Lower values keep the in-between frames nearer the real ones, keeping some of the film's cadence. |
+| Even rhythm | On / off | On | Shown when Smoothness is below 1. On a screen rate that is not a whole multiple of the film's (24 → 60), keeps the film's own beat instead of a 3:2 stutter. No effect at whole multiples. |
+| Even film | On / off | Off | On such rates, where the film plays unsmoothed: blends the refresh in which the picture changes, so every film frame lasts equally long. Fast motion shows a faint double image there. |
 | Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
 | Motion estimator | cpu, tensorrt, nvof | cpu | **cpu**: works on any machine, lowest quality. **tensorrt**: RIFE on the GPU, the quality target (needs a model, see `docs/build.md`). **nvof**: not built yet; falls back to cpu. |
 | Model / engine file | path | (empty) | ONNX model or TensorRT engine for the tensorrt estimator. |
@@ -1039,7 +1041,7 @@ web UI.
 | (first page) | Input (once devices are named), Brightness, the pages below, **Save** (says whether anything is unsaved) |
 | Tone mapping | On/off, Brightness (0.1 stop steps), Shadow detail, Contrast, Saturation, Highlight desaturation; Curve: its shape, Scene brightness, Knee, Steepness, Contrast recovery |
 | Shape | Projector zooms to fit, Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
-| Motion | Smooth motion, Smoothness, Smooth only motion faster than, Game mode, Method |
+| Motion | Smooth motion, Smoothness, Smooth only motion faster than, Even rhythm, Even film, Game mode, Method |
 | Geometry | Correction on/off, alignment pattern |
 | Display | Display peak (5 nits), 3D LUT, Enlarge in Kestrel, AI upscaling |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |

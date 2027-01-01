@@ -207,6 +207,7 @@ TEST(choose_refresh_without_mode_list)
 {
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 0, {}), 24000.0 / 1001, 1e-9);
     CHECK_NEAR(choose_refresh(24000.0 / 1001, 120, {}), 5 * 24000.0 / 1001, 1e-9);
+    CHECK_NEAR(choose_refresh(24000.0 / 1001, 59.94, {}), 60000.0 / 1001, 1e-3); // a half step when asked for
 }
 
 TEST(snap_rates)
@@ -507,6 +508,103 @@ TEST(speed_latch_changes_within_a_shot_only_when_it_lasts)
     for (int i = 0; i < SpeedLatch::release_pairs - 1; i++)
         CHECK(l.feed(false, {0.01f, 0.01f}, on));
     CHECK(!l.feed(false, {0.01f, 0.01f}, on));
+}
+
+// The 12 Hz part (3:2 beat) of the distance from even motion at 24 -> 60.
+static double beat_12hz(const std::vector<CadenceStep> &v)
+{
+    double re = 0, im = 0;
+    for (int k = 0; k < 30; k++) {
+        const double x = v[size_t(k)].a + (v[size_t(k)].synthesize() ? v[size_t(k)].t : 0) - k * 0.4;
+        re += x * std::cos(2 * M_PI * k / 5);
+        im += x * std::sin(2 * M_PI * k / 5);
+    }
+    return 2 * std::hypot(re, im) / 30;
+}
+
+TEST(even_rhythm_leaves_no_3_2_beat_at_reduced_strength)
+{
+    CadenceParams p;
+    p.mode = InterpMode::Flow;
+    for (float s : {0.9f, 0.8f, 0.65f, 0.5f, 0.4f, 0.1f}) {
+        p.strength = s;
+        p.even = false;
+        const double before = beat_12hz(ideal_cadence(24, 60, 30, p));
+        p.even = true;
+        const auto v = ideal_cadence(24, 60, 30, p);
+        CHECK_NEAR(before, 0.21 * (1 - s), 0.03);
+        CHECK(beat_12hz(v) < 0.025); // what is left comes from showing film frames as they are
+        double last = -1;
+        for (const auto &c : v) { // never backwards
+            const double x = c.a + (c.synthesize() ? c.t : 0);
+            CHECK(x >= last);
+            last = x;
+        }
+    }
+    p.strength = 0.5f;
+    CHECK(beat_12hz(ideal_cadence(24, 60, 30, p)) < 1e-4);
+    p.strength = 0.4f; // 3 of 5 are film frames
+    int real = 0;
+    for (const auto &c : ideal_cadence(24, 60, 10, p))
+        real += !c.synthesize();
+    CHECK(real == 6);
+}
+
+TEST(even_rhythm_is_steady_with_times_rounded_to_milliseconds)
+{
+    std::vector<double> ft;
+    std::vector<int64_t> idx;
+    for (int i = 0; i < 202; i++) {
+        ft.push_back(std::round(i * 1001.0 / 24.0) / 1000.0);
+        idx.push_back(i);
+    }
+    CadenceParams p;
+    p.mode = InterpMode::Flow;
+    p.even = true;
+    for (float s : {0.3f, 0.4f, 0.5f, 0.6f}) {
+        p.strength = s;
+        for (int k = 5; k < 495; k++) {
+            const bool film = !plan_step(k * 1001.0 / 60000.0, ft, idx, p).synthesize();
+            const int at = k % 5; // positions 0, 0.4, 0.8, 0.2, 0.6
+            CHECK(film == (at == 0 || (s <= 0.4f && (at == 2 || at == 3))));
+        }
+    }
+}
+
+TEST(even_rhythm_changes_nothing_at_full_or_no_strength)
+{
+    CadenceParams p, e;
+    p.mode = e.mode = InterpMode::Flow;
+    e.even = true;
+    for (float s : {1.0f, 0.0f}) {
+        p.strength = e.strength = s;
+        const auto a = ideal_cadence(24, 60, 40, p), b = ideal_cadence(24, 60, 40, e);
+        for (size_t k = 0; k < a.size(); k++)
+            CHECK(a[k].a == b[k].a && a[k].b == b[k].b && a[k].t == b[k].t);
+    }
+    CHECK(uneven_ratio(24, 60) && uneven_ratio(24000.0 / 1001, 60) && uneven_ratio(25, 60));
+    CHECK(!uneven_ratio(24, 48) && !uneven_ratio(24, 120) && !uneven_ratio(24000.0 / 1001, 120));
+    CHECK(!uneven_ratio(30, 50) && !uneven_ratio(0, 60));
+}
+
+TEST(film_share_gives_every_film_frame_the_same_time)
+{
+    for (double hz : {60.0, 50.0, 144.0 * 24 / 25}) {
+        const double step = 24 / hz;
+        std::vector<double> shown(40, 0.0);
+        for (int k = 0; k * step < 30; k++) {
+            const double x = k * step + 1e-6;
+            const int a = int(x);
+            const float w = film_share(float(x - a), step);
+            shown[size_t(a)] += 1 - w;
+            shown[size_t(a) + 1] += w;
+        }
+        for (int i = 2; i < 28; i++)
+            CHECK_NEAR(shown[size_t(i)], 1 / step, 1e-3);
+    }
+    CHECK_NEAR(film_share(0.4f, 0.4), 0.25, 1e-5);
+    CHECK_NEAR(film_share(0.6f, 0.4), 0.75, 1e-5);
+    CHECK(film_share(0.2f, 0.4) == 0 && film_share(0.8f, 0.4) == 1);
 }
 
 TEST(distrust_ramp_spreads_to_neighbours)

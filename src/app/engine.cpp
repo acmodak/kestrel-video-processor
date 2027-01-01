@@ -345,7 +345,7 @@ bool Engine::init()
             sink_->set_mode(choose_mode(settings_.interp.enabled));
         out_hz_ = sink_->mode().refresh;
     } else {
-        out_hz_ = target > 0 ? fps * std::max(1.0, std::round(target / fps)) : fps;
+        out_hz_ = choose_refresh(fps, target, {});
         DisplayMode m{want.width, want.height, out_hz_};
         sink_ = out.sink == "y4m" ? make_y4m_sink(*ctx_, out.path, m)
                                   : make_null_sink(*ctx_, m, out.sink == "null-paced");
@@ -1418,6 +1418,18 @@ float Engine::adaptive_strength(int64_t a, double fps)
     return (adapt ? ramp_factor(f, R) : 1.0f) * distrust_ramp(tr, T);
 }
 
+bool Engine::same_shot(int64_t a)
+{
+    if (auto it = film_pairs_.find(a); it != film_pairs_.end() && it->second == ShotLatch::Cut)
+        return false;
+    auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
+    auto it = flow_stats_.find(a);
+    if (it == flow_stats_.end() || !std::isgreaterequal(it->second.match, ShotLatch::low_match))
+        return false;
+    const FrameRecord *b = find(a + 1);
+    return b && b->tone && (!b->tone->scene_cut || !honours_cut(&it->second));
+}
+
 bool Engine::present_one()
 {
     auto t_frame = clk::now();
@@ -1635,6 +1647,8 @@ bool Engine::present_one()
     cp.strength = settings_.interp.strength;
     if (rate_slips(fps, out_hz_))
         cp.mode = InterpMode::Repeat; // a clock mismatch: real frames, an occasional repeat or skip
+    const bool uneven = uneven_ratio(fps, out_hz_);
+    cp.even = uneven && settings_.interp.even_motion;
     // Phase lock (real time): shift the cadence by at most half a grid step
     // (2.5x: a tenth of a frame, ~4 ms) so real frames land on refreshes. The
     // offset follows the measured residual smoothly, so a small steady offset
@@ -1665,10 +1679,24 @@ bool Engine::present_one()
                 flow_cv_.wait_for(lk, std::chrono::seconds(30), [&] { return flow_pending_ <= 0 || stop_.load(); });
             }
             strength = cp.strength * adaptive_strength(step.a, fps);
-            step = with_strength(step, strength);
+            step = with_strength(step, strength, cp.even);
         }
     } else {
         step = plan_step(t_plan, times, idx, cp);
+    }
+    // Film shown as film, evenly: the refresh in which the picture changes
+    // shows both frames (interp.even_film). Never held on screen (paused).
+    bool film_blend = false;
+    if (uneven && settings_.interp.even_film && cp.mode == InterpMode::Flow && strength <= 0 && !frozen_) {
+        CadenceParams full = cp;
+        full.strength = 1.0f;
+        CadenceStep raw = plan_step(t_plan, times, idx, full);
+        const float share = raw.synthesize() ? film_share(raw.t, fps / out_hz_) : 0.0f;
+        if (share > 0.02f && share < 0.98f && same_shot(raw.a)) {
+            film_blend = true;
+            step = raw;
+            step.t = share;
+        }
     }
     FrameRecord *A = find(step.a), *B = find(step.b);
     if (!A)
@@ -1681,7 +1709,7 @@ bool Engine::present_one()
     bool synth = step.synthesize() && B && B != A;
     // A brightness cut stops interpolation at once unless the motion estimate
     // can show it was only light (interp.cut_match): then wait for it below.
-    const bool cut_candidate = synth && B->tone && B->tone->scene_cut;
+    const bool cut_candidate = synth && !film_blend && B->tone && B->tone->scene_cut;
     const bool cut_checkable = cut_candidate && cp.mode == InterpMode::Flow && settings_.interp.cut_match < 1.0f;
     if (cut_candidate && !cut_checkable) {
         synth = false;
@@ -1690,7 +1718,7 @@ bool Engine::present_one()
     bool cut_ignored = false;
     bool flow_used = false;
     double t_upload_now = 0; // motion uploaded on the spot because it wasn't ahead
-    if (synth && cp.mode == InterpMode::Flow) {
+    if (synth && !film_blend && cp.mode == InterpMode::Flow) {
         if (!A->flow) {
             auto lk = lock_timed(flow_m_, &PresentTimings::wait_flow);
             auto ready = [&] { return flow_done_.count(A->index) > 0; };
@@ -1751,7 +1779,8 @@ bool Engine::present_one()
         sp.t = step.t;
         sp.confidence = settings_.interp.confidence;
         sp.use_mask = settings_.interp.occlusion_mask;
-        sp.use_flow = cp.mode == InterpMode::Flow;
+        sp.use_flow = cp.mode == InterpMode::Flow && !film_blend;
+        sp.linear = film_blend;
         // Still areas keep the real frame (threshold in flow pixels).
         if (flow_used && A->working.width > 0)
             sp.still = settings_.interp.still_px * float(A->gpu_flow.width) / float(A->working.film_w());
@@ -1770,7 +1799,7 @@ bool Engine::present_one()
                                   (std::log2(B->tone->scene_target_nits) - std::log2(A->tone->scene_target_nits)) * step.t);
                 tone.frame_peak_nits = A->tone->frame_peak_nits;
             }
-            counters_.synthesized++;
+            (film_blend ? counters_.blended : counters_.synthesized)++;
         } else {
             counters_.render_errors++;
         }
@@ -2012,7 +2041,7 @@ bool Engine::present_one()
         pt_.loop = ms_since(t_frame);
     }
     if (trace_)
-        trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback, cut_ignored);
+        trace_frame(step, tone, synth, flow_used, strength, motion ? &*motion : nullptr, fallback, cut_ignored, film_blend);
     if (pt_on_)
         pt_end_ = clk::now();
     if (settings_.output.max_frames > 0 && counters_.presented >= settings_.output.max_frames)
@@ -2775,10 +2804,10 @@ int Engine::run()
         }
     }
     pl_gpu_finish(ctx_->gpu());
-    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped, %lld cuts ignored, %lld uploads late",
+    KLOGI("engine", "done: %lld presented, %lld synthesised, %lld flow late, %lld flow failed, %lld dropped, %lld cuts ignored, %lld uploads late, %lld blended",
           (long long)counters_.presented, (long long)counters_.synthesized,
           (long long)counters_.flow_late, (long long)counters_.flow_failed, (long long)counters_.dropped,
-          (long long)counters_.cuts_ignored, (long long)counters_.uploads_late);
+          (long long)counters_.cuts_ignored, (long long)counters_.uploads_late, (long long)counters_.blended);
     return counters_.render_errors > 0 ? 2 : 0;
 }
 
@@ -2937,7 +2966,7 @@ void Engine::do_tap(const std::string &stage, pl_tex tex, int w, int h)
 
 void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synth, bool flow_used,
                          float strength, const PairMotion *motion, const char *fallback,
-                         bool cut_ignored)
+                         bool cut_ignored, bool film_blend)
 {
     json j = {{"out", counters_.presented},
               {"time", now()},
@@ -2946,6 +2975,7 @@ void Engine::trace_frame(const CadenceStep &st, const ToneDecision &d, bool synt
               {"t", st.t},
               {"synth", synth},
               {"flow", flow_used},
+              {"blend", film_blend},
               {"peak", d.frame_peak_nits},
               {"target", d.target_peak_nits},
               {"cut", d.scene_cut},
@@ -3067,7 +3097,7 @@ json Engine::status_json()
                     {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
-                      {"synthesized", counters_.synthesized}, {"flow_late", counters_.flow_late},
+                      {"synthesized", counters_.synthesized}, {"blended", counters_.blended}, {"flow_late", counters_.flow_late},
                       {"flow_failed", counters_.flow_failed}, {"cuts_ignored", counters_.cuts_ignored}, {"uploads_late", counters_.uploads_late}, {"dropped", counters_.dropped}, {"late_refreshes", counters_.late_refreshes}, {"scene_cuts", counters_.scene_cuts},
                       {"render_errors", counters_.render_errors}, {"flow_skipped", flow_skipped_.load()}}},
         {"tone", {{"frame_peak_nits", last_tone_.frame_peak_nits},
