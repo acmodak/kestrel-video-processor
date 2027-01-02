@@ -1,6 +1,6 @@
 # Debugging the pipeline
 
-Everything below is also on the web UI's Debug tab.
+Everything below is also on the web UI's Debug page.
 
 ## Logs
 
@@ -43,7 +43,7 @@ time         level module    message
   on the control socket: `{"cmd":"log","after":SEQ}`.
 
 Per-frame detail is not in the log (it would be 120 lines a second): use
-the trace below, the status counters and the Debug tab's timings.
+the trace below, the status counters and the Debug page's timings.
 
 ### Keeping the size down
 
@@ -120,7 +120,7 @@ curl -s http://box:8080/api/status | jq .timings_ms
 | GPU time per stage (ms): `upload`, `upscale` (AI upscaling), `measure` per source frame; `synth`, `render`, `warp` per refresh; `per_refresh` (all of it, spread over the refreshes) against `budget` (one refresh) | `status` → `timings_ms.gpu` |
 | Recent log lines (`seq`, `time`, `level`, `module`, `message`) | `{"cmd":"log","after":0}` |
 | Per-frame log: A, B, t, synthesised?, flow used?, fallback, peak, target, cut, shot return, scene floor, scene target (`scene_target`, nits; 0 = off), frame average (`average`), timings | `{"cmd":"trace","path":"/tmp/trace.jsonl"}` (empty path stops) |
-| Save a stage as a PFM image | `{"cmd":"tap","stage":"working|flow|synth|final","path":"/tmp/x.pfm"}` |
+| Save a stage as a PFM image | `{"cmd":"tap","stage":"working\|flow\|synth\|final","path":"/tmp/x.pfm"}` |
 | Save one synthesis step completely (both frames, both motion fields, result, t) | `{"cmd":"tap","stage":"synthset","path":"/tmp/ss"}` → `/tmp/ss.{a,b,out,fwd,bwd}.pfm` + `/tmp/ss.json` |
 | Switch a stage off | `{"cmd":"bypass","interp":true}` (also `tonemap`, `warp`, `lut`) |
 | Time an AI upscaler that is too slow, without it being switched off | `{"cmd":"bypass","ai_limit":true}`; its state, reason and time: `status` → `ai_upscaling` |
@@ -164,8 +164,9 @@ round trips. Mismatching frames are saved to `out/got_N.png`.
 
 It runs on any Vulkan driver. On a machine without a GPU it uses Mesa's
 software driver (lavapipe), which is far too slow for real time: there the
-paced run is reported, not judged. GitHub Actions does exactly this on every
-push.
+paced run is reported, not judged. GitHub Actions does this on every pull request
+and on `main`, in two halves side by side (`--part 1` and `--part 2`; without
+`--part`, everything runs).
 
 ## Known issue: contrast recovery on lavapipe
 
