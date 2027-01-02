@@ -232,6 +232,15 @@ static pl_frame as_stored(const pl_frame &src)
     return f;
 }
 
+// The brightest level the working picture is said to hold. libplacebo fits HLG
+// to the peak it is given, which also sets HLG's gamma: with 10,000 nits that is
+// 1.7 in place of 1.2, and the mid-tones come out far too dark. So HLG is made
+// for its reference display; everything else keeps all of PQ.
+static float working_peak(const pl_color_space &film)
+{
+    return film.transfer == PL_COLOR_TRC_HLG ? PL_COLOR_HLG_PEAK : 10000.0f;
+}
+
 bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
 {
     int w = int(src.crop.x1 - src.crop.x0 + 0.5f), h = int(src.crop.y1 - src.crop.y0 + 0.5f);
@@ -251,7 +260,7 @@ bool Pipeline::make_working(const pl_frame &src, WorkingFrame &out)
     out.gamut = film_gamut(src.color);
     note_gamut(out.gamut);
     pl_frame dst = working_pl_frame(out);
-    dst.color.hdr.max_luma = 10000.0f; // nothing is tone mapped here
+    dst.color.hdr.max_luma = working_peak(src.color); // nothing is tone mapped here
     dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
     pl_render_params rp = pl_render_default_params;
     rp.upscaler = &pl_filter_bilinear;
@@ -276,7 +285,7 @@ bool Pipeline::make_enlarged(const pl_frame &src, int w, int h, WorkingFrame &ou
     out.gamut = film_gamut(src.color);
     note_gamut(out.gamut);
     pl_frame dst = working_pl_frame(out);
-    dst.color.hdr.max_luma = 10000.0f;
+    dst.color.hdr.max_luma = working_peak(src.color);
     dst.color.hdr.min_luma = PL_COLOR_HDR_BLACK;
     pl_render_params rp = pl_render_default_params;
     rp.upscaler = upscaler_; // only for a shader that enlarges less than twice
