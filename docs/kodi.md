@@ -28,7 +28,8 @@ add-ons) stay in Kodi's own player.
 ## Blu-ray folders and images
 
 Kestrel plays Blu-ray and UHD Blu-ray folders (the one with `BDMV` in it) and
-`.iso` images of them, like any film. It picks the main film itself and plays
+`.iso` images of them, like any film. An `.iso` with an ordinary video file in
+it (an `.mkv`, say) plays too: the largest one. It picks the main film itself and plays
 it as one piece, also when the disc keeps it in several files (films with two
 versions). The log lists the longer titles on the disc. For another one, play
 its playlist: `kestrel-play "/films/Alien/BDMV/PLAYLIST/00801.mpls"`, or
