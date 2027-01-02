@@ -518,13 +518,13 @@ MenuView Menu::view(const json &settings, const json &schema, const json &status
     return v;
 }
 
-static constexpr int kInfoPages = 3;
+static constexpr int kInfoPages = 4;
 
-// Information: what comes in and goes out, how bright the picture is, and how
-// well the box keeps up.
+// Information: the main things together, then what comes in and goes out, how
+// bright the picture is, and how well the box keeps up, each in full.
 void Menu::info_view(const json &settings, const json &st, MenuView *v) const
 {
-    static const char *const names[kInfoPages] = {"Signal", "Brightness", "Performance"};
+    static const char *const names[kInfoPages] = {"Overview", "Signal", "Brightness", "Performance"};
     v->title = std::string("Information: ") + names[info_];
     if (!list_)
         v->hint = "← → next page (" + std::to_string(info_ + 1) + " of " + std::to_string(kInfoPages) + ") · Back pages";
@@ -545,16 +545,108 @@ void Menu::info_view(const json &settings, const json &st, MenuView *v) const
     const json *src = json_at(st, "source"), *tone = json_at(st, "tone");
     const bool have = num(src, "height") > 0;
     const bool hdr = have && src->value("hdr", false);
-    if (info_ == 0) {
-        if (have) {
-            snprintf(b, sizeof b, "%.0fx%.0f  %.3f fps  %s", num(src, "width"), num(src, "height"), num(src, "fps"),
-                     hdr ? "HDR" : "SDR");
-            add("Source", b);
-        } else {
-            add("Source", "none");
-        }
+    auto set = [&](const char *path) { // a setting's value, by its name in the menu
+        const json *x = json_at(settings, path);
+        return x && x->is_string() ? nice(path, x->get<std::string>()) : std::string("–");
+    };
+    auto on = [&](const char *path) {
+        const json *x = json_at(settings, path);
+        return x && x->is_boolean() && x->get<bool>();
+    };
+    auto source = [&] {
+        snprintf(b, sizeof b, "%.0fx%.0f  %.3f fps  %s", num(src, "width"), num(src, "height"), num(src, "fps"),
+                 hdr ? "HDR" : "SDR");
+        add("Source", have ? b : "none");
         if (text(src, "signal") == "none")
             add("Input signal", "No signal");
+    };
+    auto output = [&] {
+        if (const json *o = json_at(st, "output")) {
+            snprintf(b, sizeof b, "%.0fx%.0f  %.3f Hz", num(o, "width"), num(o, "height"), num(o, "refresh"));
+            add("Output", b);
+        }
+    };
+    auto shape = [&] {
+        if (const json *a = json_at(st, "aspect")) {
+            snprintf(b, sizeof b, "%.2f:1%s", num(a, "ratio"), a->value("subtitles", false) ? ", subtitles in bar" : "");
+            add("Shape", b);
+        }
+    };
+    auto tracks_shown = [&] {
+        for (const bool audio : {true, false}) {
+            const Item it{"", audio ? Kind::AudioTrack : Kind::SubTrack, ""};
+            add(audio ? "Sound" : "Subtitles", value_text(it, settings, st));
+        }
+    };
+    auto delay = [&] {
+        if (const json *d = json_at(st, "delay"); d && d->is_object()) {
+            snprintf(b, sizeof b, "%.0f ms, longest %.0f", num(d, "total_ms"), num(d, "worst_ms"));
+            add("Delay in Kestrel", b);
+        }
+    };
+    auto gpu = [&] {
+        if (const json *g = json_at(st, "timings_ms.gpu"); g && num(g, "budget") > 0) {
+            snprintf(b, sizeof b, "%.1f of %.1f ms", num(g, "per_refresh"), num(g, "budget"));
+            add("Graphics card, each refresh", b);
+        }
+    };
+    auto ai = [&] {
+        if (const json *a = json_at(st, "ai_upscaling"); a && a->value("setting", std::string("off")) != "off") {
+            const std::string state = text(a, "state"), why = text(a, "reason");
+            snprintf(b, sizeof b, ", %.1f ms", num(a, "gpu_ms"));
+            add("AI upscaling", state == "active" ? text(a, "model") + b
+                                                  : (state == "idle" ? "not used" : "off") + (why.empty() ? "" : ": " + why));
+        }
+    };
+    auto clock = [&](bool full) {
+        if (const json *c = json_at(st, "clock")) {
+            snprintf(b, sizeof b, ", %+.0f ppm", num(c, "drift_ppm"));
+            add("Clock", (text(c, "mode").empty() ? "?" : text(c, "mode")) + (full ? b : "") +
+                             (st.value("game_mode", false) ? ", game mode" : ""));
+        }
+    };
+    auto count = [&](const char *label, std::initializer_list<const char *> names) {
+        const json *c = json_at(st, "counters");
+        double n = 0;
+        for (const char *k : names)
+            n += num(c, k);
+        snprintf(b, sizeof b, "%.0f", n);
+        if (c)
+            add(label, b);
+    };
+    const json *counters = json_at(st, "counters");
+    const double peak = num(tone, "frame_peak_nits"), fit = num(tone, "target_peak_nits"),
+                 avg = num(tone, "frame_average_nits"), disp = num(json_at(settings, "display"), "peak_nits");
+    const bool mapped = on("tonemap.enabled");
+
+    if (info_ == 0) { // all that fits on one page
+        source();
+        output();
+        if (tone) {
+            snprintf(b, sizeof b, "%.0f nits, fitted to %.0f", peak, fit);
+            add("Frame peak", have ? b : "–");
+        }
+        snprintf(b, sizeof b, ", display %.0f nits", disp);
+        add("Tone mapping", (mapped ? set("tonemap.curve") : "Off") + b);
+        shape();
+        add("Smooth motion", on("interp.enabled") ? set("interp.mode") : "Off");
+        if (counters) {
+            snprintf(b, sizeof b, "%.0f made, %.0f late, %.0f dropped", num(counters, "synthesized"),
+                     num(counters, "flow_late"), num(counters, "dropped"));
+            add("Frames", b);
+        }
+        ai();
+        delay();
+        gpu();
+        clock(false);
+        tracks_shown();
+    } else if (info_ == 1) {
+        source();
+        if (const json *c = json_at(st, "capture"); c && c->is_object())
+            for (const auto &[label, key] : {std::pair<const char *, const char *>{"Capture card", "card"},
+                                             {"Sent to the card as", "format"}})
+                if (!text(c, key).empty())
+                    add(label, text(c, key));
         if (hdr) {
             const double cll = num(src, "max_cll"), fall = num(src, "max_fall"), mast = num(src, "mastering_nits");
             snprintf(b, sizeof b, "%.0f nits", mast);
@@ -562,14 +654,15 @@ void Menu::info_view(const json &settings, const json &st, MenuView *v) const
             snprintf(b, sizeof b, "%.0f / %.0f nits", cll, fall);
             add("MaxCLL / MaxFALL", cll > 0 ? b : "not given");
         }
-        if (const json *a = json_at(st, "aspect")) {
-            snprintf(b, sizeof b, "%.2f:1%s", num(a, "ratio"), a->value("subtitles", false) ? ", subtitles in bar" : "");
-            add("Shape", b);
+        shape();
+        if (const json *a = json_at(st, "aspect"); a && have) {
+            snprintf(b, sizeof b, "%.0f / %.0f / %.0f / %.0f", num(a, "top"), num(a, "bottom"), num(a, "left"),
+                     num(a, "right"));
+            add("Bars top/bottom/left/right", b);
         }
-        if (const json *o = json_at(st, "output")) {
-            snprintf(b, sizeof b, "%.0fx%.0f  %.3f Hz", num(o, "width"), num(o, "height"), num(o, "refresh"));
-            add("Output", b);
-        }
+        output();
+        if (const json *o = json_at(st, "output"); o && !text(o, "display").empty())
+            add("Display", text(o, "display"));
         if (const json *d = json_at(settings, "display")) {
             static const std::map<std::string, std::string> sig = {
                 {"sdr_bt709", "SDR, BT.709"}, {"sdr_bt2020", "SDR, BT.2020"}, {"hdr10", "HDR10"}};
@@ -577,22 +670,17 @@ void Menu::info_view(const json &settings, const json &st, MenuView *v) const
             if (f != sig.end())
                 add("Sent as", f->second);
         }
-        for (const bool audio : {true, false}) {
-            const Item it{"", audio ? Kind::AudioTrack : Kind::SubTrack, ""};
-            add(audio ? "Sound" : "Subtitles", value_text(it, settings, st));
-        }
-    } else if (info_ == 1) {
-        const double peak = num(tone, "frame_peak_nits"), fit = num(tone, "target_peak_nits"),
-                     avg = num(tone, "frame_average_nits");
-        const double disp = num(json_at(settings, "display"), "peak_nits");
+        tracks_shown();
+    } else if (info_ == 2) {
         snprintf(b, sizeof b, "%.0f nits", peak);
         add("Brightest in this frame", have ? b : "–");
         snprintf(b, sizeof b, avg < 10 ? "%.1f nits" : "%.0f nits", avg);
         add("Average of this frame", have ? b : "–");
-        const json *on = json_at(settings, "tonemap.enabled");
-        const bool mapped = on && on->is_boolean() && on->get<bool>();
         snprintf(b, sizeof b, "%.0f nits into %.0f", fit, disp);
         add("Tone mapping", !have ? "–" : !mapped ? "Off" : !hdr ? "SDR: not needed" : b);
+        add("Curve", mapped ? set("tonemap.curve") : "–");
+        if (const json *x = json_at(settings, "tonemap.brightness"); x && x->is_number())
+            add("Brightness", fmt_num(x->get<double>(), 1, " stops"));
         if (const json *h = json_at(st, "histogram"); have && h && h->is_array() && h->size() > 1) {
             // Bright parts are small: a square root keeps them visible.
             double top = 0;
@@ -606,31 +694,29 @@ void Menu::info_view(const json &settings, const json &st, MenuView *v) const
             if (disp > 0) v->graph.display_peak = pq_from_nits(float(disp));
         }
     } else {
-        if (const json *d = json_at(st, "delay"); d && d->is_object()) {
-            snprintf(b, sizeof b, "%.0f ms, longest %.0f", num(d, "total_ms"), num(d, "worst_ms"));
-            add("Delay in Kestrel", b);
-        }
-        if (const json *c = json_at(st, "counters")) {
-            snprintf(b, sizeof b, "%.0f made, %.0f too late", num(c, "synthesized"), num(c, "flow_late"));
+        delay();
+        if (counters) {
+            snprintf(b, sizeof b, "%.0f made, %.0f too late", num(counters, "synthesized"), num(counters, "flow_late"));
             add("In-between frames", b);
-            snprintf(b, sizeof b, "%.0f", num(c, "dropped"));
-            add("Dropped frames", b);
-            snprintf(b, sizeof b, "%.0f", num(c, "late_refreshes"));
-            add("Late screen refreshes", b);
         }
-        if (const json *g = json_at(st, "timings_ms.gpu"); g && num(g, "budget") > 0) {
-            snprintf(b, sizeof b, "%.1f of %.1f ms", num(g, "per_refresh"), num(g, "budget"));
-            add("Graphics card, each refresh", b);
+        count("Frames shown", {"presented"});
+        count("Dropped frames", {"dropped"});
+        count("Late screen refreshes", {"late_refreshes"});
+        count("Scene cuts", {"scene_cuts"});
+        count("Errors", {"flow_failed", "render_errors"});
+        gpu();
+        ai();
+        if (const json *o = json_at(st, "output"); o && !text(o, "gpu").empty())
+            add("Graphics card", text(o, "gpu"));
+        if (const json *c = json_at(st, "capture"); c && num(c, "temp_c") > 0) {
+            snprintf(b, sizeof b, "%.0f °C", num(c, "temp_c"));
+            add("Capture card temperature", b);
         }
-        if (const json *a = json_at(st, "ai_upscaling"); a && a->value("setting", std::string("off")) != "off") {
-            const std::string state = text(a, "state"), why = text(a, "reason");
-            snprintf(b, sizeof b, ", %.1f ms", num(a, "gpu_ms"));
-            add("AI upscaling", state == "active" ? text(a, "model") + b
-                                                  : (state == "idle" ? "not used" : "off") + (why.empty() ? "" : ": " + why));
+        if (const json *c = json_at(st, "capture"); c && c->is_object()) {
+            snprintf(b, sizeof b, "%.0f", num(c, "missed"));
+            add("Capture frames missed", b);
         }
-        if (const json *c = json_at(st, "clock"))
-            add("Clock", (text(c, "mode").empty() ? "?" : text(c, "mode")) +
-                             (st.value("game_mode", false) ? ", game mode" : ""));
+        clock(true);
     }
 }
 
@@ -645,6 +731,8 @@ bool Menu::key(const std::string &k, const json &settings, const json &schema, c
     if (direct && !(open_ && !list_ && page().id == k)) { // straight to a page, also from another
         open_ = true;
         stack_.clear();
+        if (k == "info")
+            info_ = 0; // the overview
         enter(find(k), settings);
         return true;
     }

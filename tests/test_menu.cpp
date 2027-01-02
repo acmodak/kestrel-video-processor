@@ -5,6 +5,7 @@
 #include "osd/osd_render.hpp"
 #include "test.hpp"
 
+#include <algorithm>
 #include <cstdio>
 
 using namespace kestrel;
@@ -335,10 +336,12 @@ TEST(menu_info_pages_and_info_key)
     r.status["histogram"] = hist;
     r.key("info");
     MenuView v = r.view();
-    CHECK(v.title == "Information: Signal");
+    CHECK(v.title == "Information: Overview");
     CHECK(v.lines[0].value.find("3840x2160") != std::string::npos);
     CHECK(v.lines[0].info && v.graph.bins.empty());
     CHECK(r.key("right").is_null()); // the next page; nothing changes
+    CHECK(r.view().title == "Information: Signal");
+    r.key("right");
     v = r.view();
     CHECK(v.title == "Information: Brightness");
     CHECK(v.graph.bins.size() == 128 && v.graph.bins[127] == 1.0f);
@@ -349,14 +352,41 @@ TEST(menu_info_pages_and_info_key)
     CHECK(r.m.open() && !r.view().pages.empty());
     r.key("info");
     CHECK(r.m.open() && r.view().pages.empty());
+    CHECK(r.view().title == "Information: Overview");
     r.key("info");           // the same key closes it
     CHECK(!r.m.open());
     r.status = json::object(); // nothing known yet
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         r.key("info");
         r.key("right");
         CHECK(!r.view().title.empty());
         r.key("info");
+    }
+}
+
+// With everything there is to tell, the information pages still fit, and the
+// overview has the main lines.
+TEST(menu_info_pages_fit_when_full)
+{
+    Rig r;
+    r.status = {{"source", {{"width", 3840}, {"height", 2160}, {"fps", 59.94}, {"hdr", true}, {"signal", "none"}}},
+                {"capture", {{"card", "DeckLink 8K Pro"}, {"format", "10-bit RGB"}, {"temp_c", 55}, {"missed", 2}}},
+                {"output", {{"width", 3840}, {"height", 2160}, {"refresh", 119.88}, {"gpu", "RTX"}, {"display", "JVC"}}},
+                {"tone", {{"frame_peak_nits", 950.0}, {"target_peak_nits", 800.0}}},
+                {"aspect", {{"ratio", 2.39}, {"top", 277}, {"bottom", 277}}},
+                {"counters", {{"synthesized", 10}, {"dropped", 1}}},
+                {"delay", {{"total_ms", 40.0}, {"worst_ms", 44.0}}},
+                {"timings_ms", {{"gpu", {{"per_refresh", 3.0}, {"budget", 8.3}}}}},
+                {"ai_upscaling", {{"setting", "auto"}, {"state", "idle"}}},
+                {"clock", {{"mode", "capture"}, {"drift_ppm", -12.0}}}, {"histogram", json(std::vector<int>(128, 1))}};
+    r.key("info");
+    for (int i = 0; i < 4; i++) {
+        const MenuView v = r.view();
+        CHECK(int(v.lines.size()) + (v.graph.bins.empty() ? 0 : 6) <= Menu::kMaxRows);
+        if (i == 0)
+            for (const char *want : {"Source", "Output", "AI upscaling", "Frame peak", "Shape", "Frames", "Clock"})
+                CHECK(std::any_of(v.lines.begin(), v.lines.end(), [&](auto &l) { return l.label == want; }));
+        r.key("right");
     }
 }
 

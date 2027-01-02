@@ -1119,7 +1119,7 @@ the names of the web UI, and each setting says in one line what it does.
 | Compare | What the right half shows, layout, line position |
 | Profiles | The profiles made in the web UI; **In use** marks those that match the settings of now |
 | Test patterns | The patterns of the Patterns page. The menu closes to show one; then ← → go through them and Back returns to the input before. A film ends, and has to be started again |
-| Information | **Signal:** source, HDR metadata, shape, output, tracks. **Brightness:** the frame's peak and average, what is fitted into the display, and a histogram. **Performance:** delay, made / late / dropped frames, graphics card time, clock. Updates twice a second |
+| Information | Four pages, ← → between them. **Overview:** the main lines of the others together. **Signal:** source, capture card, HDR metadata, shape and bars, display, tracks. **Brightness:** the frame's peak and average, what is fitted into the display, and a histogram. **Performance:** delay, frames made / late / dropped, errors, graphics card time, capture card temperature, clock drift. Updates twice a second |
 
 ![Profiles page](img/ui/osd-profiles.png)
 ![Information page](img/ui/osd-info.png)
