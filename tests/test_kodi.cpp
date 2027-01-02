@@ -64,6 +64,8 @@ TEST(remote_keys_for_kestrel)
     CHECK(kestrel_action_for_key(KEY_PLAYPAUSE) == "pause");
     CHECK(kestrel_action_for_key(KEY_STOP) == "stop");
     CHECK(kestrel_action_for_key(KEY_FASTFORWARD) == "seek:+10");
+    CHECK(kestrel_action_for_key(KEY_GREEN) == "key:save");
+    CHECK(kestrel_action_for_key(KEY_F1) == "key:undo");    // as the red button
     CHECK(kestrel_action_for_key(KEY_A).empty());
     CHECK(kestrel_key_repeats(KEY_LEFT) && !kestrel_key_repeats(KEY_ENTER));
 }

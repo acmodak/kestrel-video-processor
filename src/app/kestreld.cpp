@@ -81,6 +81,7 @@ static void usage()
                  "  -o, --output SPEC      display[:N] | window | y4m:PATH | null | null-paced\n"
                  "  -n, --frames N         stop after N output frames\n"
                  "  -s, --set JSON         settings patch, e.g. '{\"interp\":{\"enabled\":true}}'\n"
+                 "      --profiles DIR     profiles shown in the on-screen menu (default /var/lib/kestrel/profiles)\n"
                  "      --socket PATH      control socket (default /run/kestrel/kestreld.sock, '' = off)\n"
                  "      --gpu NAME         Vulkan device name to use\n"
                  "      --no-software      refuse software Vulkan drivers\n"
@@ -126,6 +127,7 @@ int main(int argc, char **argv)
         else if (a == "-o" || a == "--output") output = next();
         else if (a == "-n" || a == "--frames") frames = std::stoi(next());
         else if (a == "-s" || a == "--set") patch = next();
+        else if (a == "--profiles") eo.profiles_dir = next();
         else if (a == "--socket") socket_path = next();
         else if (a == "--gpu") eo.gpu_name = next();
         else if (a == "--no-software") eo.allow_software_gpu = false;
