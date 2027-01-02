@@ -50,6 +50,7 @@ namespace kestrel {
 
 struct EngineOptions {
     std::string config_path;
+    std::string profiles_dir = "/var/lib/kestrel/profiles"; // the web UI's, for the on-screen menu
     bool allow_software_gpu = true;
     std::string gpu_name;
     // Offline captures: tap `stage` to `path` once `frames` frames have been shown.
@@ -400,6 +401,10 @@ private:
     void leave_generator();
     Menu menu_;                    // on-screen menu (present lane only)
     OsdRenderer osd_;
+    std::string before_patterns_;  // the input to go back to (settings_m_)
+    std::vector<std::pair<std::string, nlohmann::json>> profiles_; // read when the menu opens
+    nlohmann::json profiles_json_ = nlohmann::json::array();
+    uint64_t profiles_settings_ = ~0ull;
     uint64_t osd_drawn_rev_ = 0, osd_drawn_settings_ = 0;
     double osd_drawn_at_ = 0, osd_last_key_ = 0;
     bool osd_shown_ = false;
@@ -424,6 +429,13 @@ private:
     void route_remote_key(const RemoteKey &k);
     void update_osd();
     RectF osd_area() const;
+    nlohmann::json menu_profiles();                 // names, and which one is in use
+    void add_saved_state_locked(nlohmann::json &st) const; // for the menu's marks (settings_m_ held)
+    void menu_action(const std::string &a);
+    void revert_locked();
+    void leave_patterns_locked();
+    void show_pattern(const std::string &name);
+    void message(const std::string &text, double seconds = 2.5);
     bool save_tex(const std::string &path, pl_tex tex, int w, int h);
     // The pixels of `tex` as they are (float RGBA).
     bool read_tex(pl_tex tex, int w, int h, std::vector<float> *rgba);

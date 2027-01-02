@@ -18,8 +18,6 @@ public:
     // The panel goes inside `area` (output pixels: the visible screen).
     // pixel_aspect > 1 for an anamorphic lens (drawn squeezed).
     SubImage render(const MenuView &v, const RectF &area, float pixel_aspect);
-    // Lines that fit at full size; more are drawn closer together.
-    static constexpr int kMaxRows = 15;
     // The ASS script for a view (exposed for tests).
     static std::string script(const MenuView &v, int play_w, int play_h);
 

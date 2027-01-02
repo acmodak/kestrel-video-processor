@@ -97,8 +97,11 @@ What Kestrel does with the menus:
    - **Audio:** set the output device away from the HDMI device Kestrel uses
      (`audio.device`), or Kodi and Kestrel will fight over it; turn GUI sounds
      off.
-   - **Services → Control:** if you enable Kodi's web server, use port 8081
-     (Kestrel's web UI has 8080).
+   - **Services → Control:** Kodi's web server is for apps and drivers that
+     need it. Kestrel's web UI has port 8080, so `kestrel-kodi.service` moves
+     Kodi's from 8080 to 8081 before it starts; another port chosen in Kodi
+     stays. The web server itself stays off until you turn it on. (Kodi on a
+     desktop: set 8081 yourself.)
 
 ### Films on a NAS
 
@@ -120,10 +123,14 @@ pause, Back to stop, Menu for Kestrel's own menu). Kodi needs no set-up: it
 gets ordinary key presses from Kestrel's keyboard (US layout).
 
 - **What works as a remote:** anything the kernel sees as an input device
-  with arrow keys and a select key: a USB IR receiver such as FLIRC (program
+  with arrow keys and a select key: a radio (RF, 2.4 GHz) remote with its
+  USB receiver, which needs no line of sight; a USB IR receiver such as FLIRC (program
   it as a keyboard: arrows, Enter, Backspace, C, I, Space, X), an MCE remote
   with its USB receiver, a keyboard. Plugged-in devices are found within 2
-  seconds and grabbed, so the console does not also see the keys.
+  seconds and grabbed, so the console does not also see the keys. Radio
+  remotes often send Play, Back, Menu or the colour buttons as a second
+  device: Kestrel reads those too, but not the mouse, and leaves power and
+  sleep to the system. The log names each one it reads (`remote: reading …`).
 - **Setting:** Input → Remote → **Remote control** (`input.remote`): `auto`
   (with the direct display output), `on`, `off`. The `kestrel` user needs
   group `input`; the package adds it (`sudo usermod -aG input kestrel` after a

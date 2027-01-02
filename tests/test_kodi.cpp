@@ -6,6 +6,9 @@
 #include "io/source.hpp"
 #include "test.hpp"
 
+#include <initializer_list>
+#include <set>
+
 using namespace kestrel;
 
 TEST(kodi_settings)
@@ -64,6 +67,8 @@ TEST(remote_keys_for_kestrel)
     CHECK(kestrel_action_for_key(KEY_PLAYPAUSE) == "pause");
     CHECK(kestrel_action_for_key(KEY_STOP) == "stop");
     CHECK(kestrel_action_for_key(KEY_FASTFORWARD) == "seek:+10");
+    CHECK(kestrel_action_for_key(KEY_GREEN) == "key:save");
+    CHECK(kestrel_action_for_key(KEY_F1) == "key:undo");    // as the red button
     CHECK(kestrel_action_for_key(KEY_A).empty());
     CHECK(kestrel_key_repeats(KEY_LEFT) && !kestrel_key_repeats(KEY_ENTER));
 }
@@ -115,4 +120,19 @@ TEST(kodi_host_settings)
     auto sc = settings_schema();
     CHECK(sc["input.kodi_host"]["type"] == "choice");
     CHECK(sc["input.kodi_socket"]["type"] == "string");
+}
+
+// A radio remote's receiver: arrows on one device, other buttons on another.
+TEST(remote_in_several_parts)
+{
+    CHECK(receiver_of("usb-0000:00:14.0-3/input1") == "usb-0000:00:14.0-3");
+    CHECK(receiver_of("usb-0000:00:14.0-3/input2:1") == receiver_of("usb-0000:00:14.0-3/input0"));
+    CHECK(receiver_of("").empty() && receiver_of("ALSA").empty());
+    auto with = [](std::initializer_list<int> keys) {
+        return [k = std::set<int>(keys)](int c) { return k.count(c) > 0; };
+    };
+    CHECK(!looks_like_remote(with({KEY_PLAYPAUSE, KEY_BACK, KEY_RED})));
+    CHECK(belongs_to_remote(with({KEY_PLAYPAUSE, KEY_BACK, KEY_RED})));
+    CHECK(!belongs_to_remote(with({BTN_LEFT, KEY_BACK})));          // the mouse
+    CHECK(!belongs_to_remote(with({KEY_POWER, KEY_SLEEP, KEY_WAKEUP}))); // the system's
 }

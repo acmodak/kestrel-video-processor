@@ -91,7 +91,7 @@ connecting, Kestrel sends `OK Kestrel ready`.
 | `HELLO` | Check the connection | `OK Kestrel 0.1.0` |
 | `AUTH <password>` | Sign in, once per connection (only when a password is set) | `OK` or `ERROR wrong password` |
 | `STATUS` | Current state | `OK hdr=hdr aspect=wide playback=playing input=file game=off ratio=2.39 width=3840 height=2160 fps=23.976` (`-` when not known) |
-| `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back`; `osd` opens Kestrel's menu even over Kodi's menus | `OK` |
+| `KEY <name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back`; `osd` opens Kestrel's menu even over Kodi's menus; `profiles`, `patterns` open that page of it (not over Kodi's menus); `save`, `undo` work in it | `OK` |
 | `PLAY`, `PAUSE` | Playback | `OK` |
 | `PROFILE <name>` | Load a profile | `OK` |
 | `INPUT <name>` | Choose a virtual input by name or id, e.g. `INPUT Apple TV` (docs/capture.md) | `OK`, or `ERROR` with the names there are |

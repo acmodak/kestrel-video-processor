@@ -5,6 +5,9 @@
 #include "osd/osd_render.hpp"
 #include "test.hpp"
 
+#include <algorithm>
+#include <cstdio>
+
 using namespace kestrel;
 using json = nlohmann::json;
 
@@ -16,8 +19,21 @@ struct Rig {
     void open(const std::string &label)
     {
         key("menu");
-        go(label);
+        page(label);
         key("ok");
+    }
+    // Choose a page in the list on the left.
+    void page(const std::string &label)
+    {
+        auto at = [&] {
+            for (const auto &l : view().pages)
+                if (l.selected)
+                    return l.label;
+            return std::string();
+        };
+        for (size_t i = 0; i < 20 && at() != label; i++)
+            key("down");
+        CHECK(at() == label);
     }
     void go(const std::string &label)
     {
@@ -56,10 +72,13 @@ TEST(menu_keys_pass_through_when_closed)
     CHECK(!r.m.open());
     CHECK(r.m.key("menu", r.settings, r.schema, r.status, &patch));
     CHECK(r.m.open());
-    CHECK(r.view().title == "Kestrel");
-    CHECK(r.view().lines[0].selected && r.view().lines[0].label == "Brightness");
+    CHECK(r.view().title == "Watch");
+    CHECK(r.view().pages[0].selected && r.view().lines[0].label == "Brightness");
+    CHECK(!r.view().lines[0].selected); // the list has the keys
     r.key("menu");
     CHECK(!r.m.open());
+    for (const char *k : {"save", "undo", "ok"}) // only in the menu
+        CHECK(!r.m.key(k, r.settings, r.schema, r.status, &patch));
 }
 
 TEST(menu_changes_numbers_with_steps_and_limits)
@@ -78,8 +97,9 @@ TEST(menu_changes_numbers_with_steps_and_limits)
     r.key("ok");
     CHECK(r.settings["tonemap"]["enabled"] == false);
     CHECK(r.view().lines[0].value == "Off");
-    r.key("back");          // to the main page, Tone mapping still selected
-    CHECK(r.view().title == "Kestrel" && r.selected().label == "Tone mapping");
+    r.key("back");          // to the list, Tone mapping still selected
+    CHECK(r.view().title == "Tone mapping" && r.view().pages.size() > 5);
+    CHECK(r.selected().label.empty());
     r.key("back");
     CHECK(!r.m.open());
 }
@@ -154,17 +174,114 @@ TEST(menu_saves)
 {
     Rig r;
     r.status["unsaved"] = true;
-    r.key("menu");
-    r.go("Save");
-    CHECK(r.selected().value == "Changes not saved");
-    CHECK(!r.m.take_save());
+    r.open("Watch");
+    r.go("Save changes");
+    CHECK(r.selected().value == "Not saved" && r.view().unsaved);
+    CHECK(r.m.take_action().empty());
     CHECK(r.key("ok").is_null() && r.m.open());
-    CHECK(r.m.take_save() && !r.m.take_save()); // once
+    CHECK(r.m.take_action() == "save" && r.m.take_action().empty()); // once
+    r.go("Undo all changes");
+    r.key("ok");
+    CHECK(r.m.take_action() == "revert");
+    r.key("save"); // the green button, on any line
+    CHECK(r.m.take_action() == "save");
     r.status["unsaved"] = false;
+    r.go("Save changes");
     CHECK(r.selected().value == "All saved");
 }
 
-// Every page with every line showing fits the screen, hint included.
+// A changed line is marked, says what was saved and goes back to it.
+TEST(menu_marks_and_undoes_changes)
+{
+    Rig r;
+    auto sync = [&] { r.status["kept"] = r.settings; };
+    r.status["saved"] = r.settings;
+    sync();
+    r.open("Tone mapping");
+    r.go("Curve");
+    r.key("ok");
+    r.go("Knee");
+    CHECK(!r.selected().changed && r.view().help2.empty() && !r.view().help.empty());
+    CHECK(r.key("undo").is_null());
+    r.key("right");
+    sync();
+    CHECK(r.selected().changed);
+    CHECK(r.view().help2.find("0.50") != std::string::npos);
+    CHECK(r.selected().level > 0 && r.selected().level < 1);
+    r.key("back");
+    CHECK(r.selected().label == "Curve" && r.selected().changed); // the page inside it
+    r.key("back");
+    for (const auto &l : r.view().pages)
+        CHECK(l.changed == (l.label == "Tone mapping"));
+    r.key("ok");
+    r.key("ok");
+    CHECK(r.selected().label == "Knee"); // where it was
+    CHECK_NEAR(r.key("undo")["tonemap"]["knee"].get<double>(), 0.5, 1e-6);
+    sync();
+    CHECK(!r.selected().changed);
+    // A shape lock goes back with its ratio.
+    Rig l;
+    l.settings["aspect"]["lock"] = "ratio";
+    l.settings["aspect"]["lock_ratio"] = 2.2;
+    l.status["saved"] = l.status["kept"] = l.settings;
+    l.open("Shape");
+    l.go("If the shape changes");
+    l.key("right");
+    l.status["kept"] = l.settings;
+    CHECK(l.selected().changed);
+    const json p = l.key("undo");
+    CHECK(p["aspect"]["lock"] == "ratio");
+    CHECK_NEAR(p["aspect"]["lock_ratio"].get<double>(), 2.2, 1e-6);
+}
+
+TEST(menu_profiles)
+{
+    Rig r;
+    r.key("profiles"); // straight there
+    CHECK(r.view().title == "Profiles" && r.view().lines.size() == 1);
+    CHECK(r.key("ok").is_null() && r.m.take_action().empty());
+    r.key("profiles"); // the same key closes it
+    CHECK(!r.m.open());
+    json list = json::array();
+    for (int i = 0; i < 30; i++)
+        list.push_back({{"name", "Profile " + std::to_string(i)}, {"active", i == 2}});
+    r.status["profiles"] = list;
+    r.key("profiles");
+    CHECK(int(r.view().lines.size()) == Menu::kMaxRows);
+    CHECK(!r.view().above && r.view().below);
+    r.go("Profile 2");
+    CHECK(r.selected().value == "In use");
+    r.key("up"); r.key("up"); r.key("up"); // round to the last
+    CHECK(r.selected().label == "Profile 29" && r.view().above && !r.view().below);
+    r.key("ok");
+    CHECK(r.m.take_action() == "profile:Profile 29" && r.m.open());
+    // One deleted meanwhile: still on a line.
+    r.status["profiles"] = json::array({{{"name", "Day"}, {"active", false}}});
+    r.key("down");
+    CHECK(r.selected().label == "Day");
+}
+
+TEST(menu_test_patterns)
+{
+    Rig r;
+    r.key("patterns");
+    CHECK(r.view().lines[0].label == "Signal");
+    r.go("Black clipping");
+    CHECK(!r.view().help.empty());
+    r.key("ok");
+    CHECK(r.m.take_action() == "pattern:black_clipping");
+    CHECK(!r.m.open()); // out of the way
+    r.settings["input"]["source"] = "patterns";
+    r.settings["input"]["pattern"] = "black_clipping";
+    r.key("patterns");
+    CHECK(r.selected().label == "Black clipping" && r.selected().value == "Showing");
+    r.go("Back to the picture");
+    r.key("ok");
+    CHECK(r.m.take_action() == "patterns:off");
+}
+
+// Every page with every line showing fits the screen, and every setting says
+// what it does, in one line.
 TEST(menu_pages_fit_the_screen)
 {
     Rig r;
@@ -173,42 +290,116 @@ TEST(menu_pages_fit_the_screen)
     r.settings["interp"]["adapt_seconds"] = 5.0;
     r.settings["scaling"]["upscale"] = true;
     r.settings["compare"]["layout"] = "split";
+    r.settings["input"]["source"] = "patterns";
     r.settings["input"]["virtual_inputs"] = {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}}};
     r.key("menu");
-    CHECK(int(r.view().lines.size()) <= OsdRenderer::kMaxRows);
-    for (const char *page : {"Tone mapping", "Shape", "Motion", "Geometry", "Display", "Subtitles and audio", "Compare"}) {
-        r.go(page);
+    const MenuView first = r.view();
+    CHECK(int(first.pages.size()) <= Menu::kMaxRows && first.pages.size() == 11);
+    auto check_lines = [&] {
+        CHECK(!r.view().above && !r.view().below);
+        const size_t n = r.view().lines.size();
+        for (size_t i = 0; i < n; i++) {
+            const MenuLine l = r.selected();
+            if (!l.link && l.label != "Close" && r.view().help.empty())
+                std::printf("no help: %s\n", l.label.c_str());
+            CHECK(l.link || l.label == "Close" || !r.view().help.empty());
+            CHECK(r.view().help.size() <= 72);
+            r.key("down");
+        }
+    };
+    for (const auto &pg : first.pages) {
+        if (pg.label == "Information" || pg.label == "Profiles")
+            continue;
+        r.page(pg.label);
         r.key("ok");
-        CHECK(r.view().title == page);
-        CHECK(int(r.view().lines.size()) <= OsdRenderer::kMaxRows);
+        CHECK(r.view().title == pg.label && r.view().pages.empty());
+        check_lines();
+        if (pg.label == "Tone mapping") {
+            r.go("Curve");
+            r.key("ok");
+            check_lines();
+            r.key("back");
+        }
         r.key("back");
     }
 }
 
-TEST(menu_info_page_and_info_key)
+TEST(menu_info_pages_and_info_key)
 {
     Rig r;
-    r.status["source"] = {{"width", 3840}, {"height", 2160}, {"fps", 23.976}, {"hdr", true}};
-    r.status["tone"] = {{"frame_peak_nits", 950.0}, {"target_peak_nits", 800.0}};
-    json patch;
-    CHECK(r.m.key("info", r.settings, r.schema, r.status, &patch));
+    r.status["source"] = {{"width", 3840}, {"height", 2160}, {"fps", 23.976}, {"hdr", true},
+                          {"max_cll", 1000.0}, {"max_fall", 400.0}, {"mastering_nits", 4000.0}};
+    r.status["tone"] = {{"frame_peak_nits", 950.0}, {"target_peak_nits", 800.0}, {"frame_average_nits", 20.0}};
+    json hist = json::array();
+    for (int i = 0; i < 128; i++)
+        hist.push_back(i == 0 ? 90000 : i);
+    r.status["histogram"] = hist;
+    r.key("info");
     MenuView v = r.view();
-    CHECK(v.title == "Information");
+    CHECK(v.title == "Information: Overview");
     CHECK(v.lines[0].value.find("3840x2160") != std::string::npos);
-    CHECK(v.lines[0].info);
-    r.key("right");          // read-only: nothing changes
-    r.key("back");           // back to the main page
-    CHECK(r.m.open() && r.view().title == "Kestrel");
+    CHECK(v.lines[0].info && v.graph.bins.empty());
+    CHECK(r.key("right").is_null()); // the next page; nothing changes
+    CHECK(r.view().title == "Information: Signal");
+    r.key("right");
+    v = r.view();
+    CHECK(v.title == "Information: Brightness");
+    CHECK(v.graph.bins.size() == 128 && v.graph.bins[127] == 1.0f);
+    CHECK(v.graph.frame_peak > 0.7f && v.graph.frame_peak < 0.76f); // 950 nits in PQ
+    r.key("right");
+    CHECK(r.view().title == "Information: Performance");
+    r.key("back");           // to the list of pages
+    CHECK(r.m.open() && !r.view().pages.empty());
+    r.key("info");
+    CHECK(r.m.open() && r.view().pages.empty());
+    CHECK(r.view().title == "Information: Overview");
+    r.key("info");           // the same key closes it
+    CHECK(!r.m.open());
+    r.status = json::object(); // nothing known yet
+    for (int i = 0; i < 4; i++) {
+        r.key("info");
+        r.key("right");
+        CHECK(!r.view().title.empty());
+        r.key("info");
+    }
+}
+
+// With everything there is to tell, the information pages still fit, and the
+// overview has the main lines.
+TEST(menu_info_pages_fit_when_full)
+{
+    Rig r;
+    r.status = {{"source", {{"width", 3840}, {"height", 2160}, {"fps", 59.94}, {"hdr", true}, {"signal", "none"}}},
+                {"capture", {{"card", "DeckLink 8K Pro"}, {"format", "10-bit RGB"}, {"temp_c", 55}, {"missed", 2}}},
+                {"output", {{"width", 3840}, {"height", 2160}, {"refresh", 119.88}, {"gpu", "RTX"}, {"display", "JVC"}}},
+                {"tone", {{"frame_peak_nits", 950.0}, {"target_peak_nits", 800.0}}},
+                {"aspect", {{"ratio", 2.39}, {"top", 277}, {"bottom", 277}}},
+                {"counters", {{"synthesized", 10}, {"dropped", 1}}},
+                {"delay", {{"total_ms", 40.0}, {"worst_ms", 44.0}}},
+                {"timings_ms", {{"gpu", {{"per_refresh", 3.0}, {"budget", 8.3}}}}},
+                {"ai_upscaling", {{"setting", "auto"}, {"state", "idle"}}},
+                {"clock", {{"mode", "capture"}, {"drift_ppm", -12.0}}}, {"histogram", json(std::vector<int>(128, 1))}};
+    r.key("info");
+    for (int i = 0; i < 4; i++) {
+        const MenuView v = r.view();
+        CHECK(int(v.lines.size()) + (v.graph.bins.empty() ? 0 : 6) <= Menu::kMaxRows);
+        if (i == 0)
+            for (const char *want : {"Source", "Output", "AI upscaling", "Frame peak", "Shape", "Frames", "Clock"})
+                CHECK(std::any_of(v.lines.begin(), v.lines.end(), [&](auto &l) { return l.label == want; }));
+        r.key("right");
+    }
 }
 
 TEST(menu_closes_from_the_close_item)
 {
     Rig r;
-    r.key("menu");
+    r.open("Watch");
     r.key("up");             // wraps to Close
     CHECK(r.view().lines.back().selected);
     r.key("ok");
     CHECK(!r.m.open());
+    r.key("menu");           // on the page it was on, in the list
+    CHECK(r.view().title == "Watch" && !r.view().pages.empty());
 }
 
 TEST(osd_script_escapes_text)
@@ -235,7 +426,7 @@ TEST(osd_renders_inside_the_area)
     SubImage img = o.render(r.view(), area, 1.0f);
     CHECK(!img.empty());
     CHECK(img.y >= 280 && img.y + img.h <= 1880);
-    CHECK(img.x >= 0 && img.x + img.w < 3840 / 2); // a panel on the left
+    CHECK(img.x >= 0 && img.x + img.w < 3840 / 2); // on the left, also with the list
     SubImage sq = o.render(r.view(), area, 1.33f);   // anamorphic: squeezed
     CHECK(sq.w < img.w);
 }
@@ -244,7 +435,7 @@ TEST(osd_renders_inside_the_area)
 TEST(menu_steps_through_virtual_inputs)
 {
     Rig r;
-    r.key("menu");
+    r.open("Watch");
     CHECK(r.view().lines[0].label != "Input"); // none set up: no line for it
     r.settings["input"]["virtual_inputs"] = {{"in01", {{"name", "Apple TV"}, {"port", "decklink:0"}}},
                                              {"in02", {{"name", "Console"}, {"port", "decklink:0"}}}};

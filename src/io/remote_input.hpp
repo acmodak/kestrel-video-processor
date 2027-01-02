@@ -37,6 +37,8 @@ private:
     struct Device {
         int fd = -1;
         std::string path, name;
+        std::string receiver; // the USB receiver it is part of, "" if unknown
+        bool remote = false;  // has the arrows; otherwise another part of one that has
     };
     void run();
     void scan();

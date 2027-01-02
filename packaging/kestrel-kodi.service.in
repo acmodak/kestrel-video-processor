@@ -42,6 +42,8 @@ ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/addons" && rm -rf "$$HOME/.kodi/
 # Kodi writes these files itself while it runs, so before it starts. "-": Kodi
 # starts anyway.
 ExecStartPre=-/bin/sh -c 'cd @KESTREL_DATA_DIR@/ui && PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 -m kestrel_ui.kodi_sources --userdata "$$HOME/.kodi/userdata"'
+# Kodi's web server on 8081: Kestrel's web UI has 8080. A port chosen in Kodi stays.
+ExecStartPre=-/bin/sh -c 'cd @KESTREL_DATA_DIR@/ui && PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 -m kestrel_ui.kodi_web_port --userdata "$$HOME/.kodi/userdata"'
 # Kestrel makes the socket at start-up (direct display output, Kodi runs in =
 # kestrel); wait for it rather than fail and restart.
 ExecStartPre=/bin/sh -c 'for i in $$(seq 300); do [ -S "$$WAYLAND_DISPLAY" ] && exit 0; sleep 1; done; echo "no $$WAYLAND_DISPLAY: is kestreld running, with Kodi runs in = kestrel?"; exit 1'

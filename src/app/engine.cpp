@@ -12,7 +12,11 @@
 #include "io/png_writer.hpp"
 #endif
 
+#include "io/setup_patterns.hpp"
+
 #include <algorithm>
+#include <fstream>
+#include <filesystem>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -112,6 +116,26 @@ bool Engine::save_locked(const std::string &scope, std::string *err)
     return true;
 }
 
+void Engine::revert_locked()
+{
+    // Back to the saved settings. Live-only choices (an alignment or
+    // calibration pattern on screen, the film's tracks) stay as they are,
+    // and with virtual inputs so does the input being watched.
+    Settings back = keep_watching(saved_, doc_);
+    back.geometry.pattern = pending_.geometry.pattern;
+    back.geometry.pattern_focus = pending_.geometry.pattern_focus;
+    back.calibration.generator = pending_.calibration.generator;
+    back.audio.track = pending_.audio.track;
+    back.subtitles.track = pending_.subtitles.track;
+    back.compare = pending_.compare; // a comparison stays up (B as held)
+    if (!back.aspect.lock_keep && !pending_.aspect.lock_keep) { // and this film's aspect lock
+        back.aspect.lock = pending_.aspect.lock;
+        back.aspect.lock_ratio = pending_.aspect.lock_ratio;
+    }
+    back.sanitize();
+    set_doc_locked(back);
+}
+
 void Engine::set_doc_locked(Settings doc)
 {
     if (doc.input.selected != doc_.input.selected) {
@@ -125,6 +149,8 @@ void Engine::set_doc_locked(Settings doc)
         if (r > 0)
             doc.aspect.lock_ratio = std::clamp(std::round(r * 1000.0f) / 1000.0f, 1.0f, 3.0f);
     }
+    if (doc.input.source == "patterns" && doc_.input.source != "patterns")
+        before_patterns_ = doc_.input.source;
     doc_ = std::move(doc);
     pending_ = effective_settings(doc_);
     settings_version_++;
@@ -2480,14 +2506,17 @@ void Engine::do_action(const std::string &a)
                 std::lock_guard<std::mutex> lk(status_m_);
                 st = {{"tracks", tracks_json_}};
             }
+            {
+                std::lock_guard<std::mutex> lk(settings_m_);
+                add_saved_state_locked(st);
+            }
+            if (!menu_.open())
+                profiles_settings_ = ~0ull; // read them again
+            st["profiles"] = menu_profiles();
             if (menu_.key(k, cur, settings_schema(), st, &patch)) {
                 osd_last_key_ = now();
-                if (menu_.take_save()) {
-                    std::string err;
-                    std::lock_guard<std::mutex> lk(settings_m_);
-                    if (!save_locked("input", &err))
-                        KLOGW("engine", "Save from the menu failed: %s", err.c_str());
-                }
+                if (const std::string act = menu_.take_action(); !act.empty())
+                    menu_action(act);
                 if (!patch.is_null()) {
                     std::lock_guard<std::mutex> lk(settings_m_);
                     const Settings before = pending_;
@@ -2496,6 +2525,18 @@ void Engine::do_action(const std::string &a)
                 }
                 return;
             }
+        }
+        if (source_ && open_input_.source == "patterns" && (k == "left" || k == "right")) {
+            const auto &names = setup_pattern_names();
+            const int n = int(names.size());
+            std::string cur; // the one chosen last: it may not be on the screen yet
+            {
+                std::lock_guard<std::mutex> lk(settings_m_);
+                cur = pending_.input.pattern;
+            }
+            const int i = int(std::find(names.begin(), names.end(), cur) - names.begin()) % n;
+            show_pattern(names[size_t((i + (k == "left" ? n - 1 : 1)) % n)]);
+            return;
         }
         static const std::map<std::string, std::string> playback = {
             {"left", "seek:-10"}, {"right", "seek:+10"}, {"up", "seek:+60"}, {"down", "seek:-60"},
@@ -2539,9 +2580,133 @@ void Engine::do_action(const std::string &a)
                 s.geometry.pattern = "off";
                 s.geometry.pattern_focus = -1;
             });
+        } else if (pending_.input.source == "patterns") {
+            leave_patterns_locked();
         } else {
             set_source_locked(home_source());
         }
+    }
+}
+
+void Engine::message(const std::string &text, double seconds)
+{
+    toast_ = text;
+    toast_until_ = now() + seconds;
+}
+
+// From test patterns to the input before them. A film does not go on by itself
+// (kestrel-play has ended with it): home instead.
+void Engine::leave_patterns_locked()
+{
+    const std::string &b = before_patterns_;
+    set_source_locked(b.empty() || b == "file" || b == "patterns" ? home_source() : b);
+}
+
+void Engine::show_pattern(const std::string &name)
+{
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        set_doc_locked(edit_settings(doc_, {{"input", {{"source", "patterns"}, {"pattern", name}}}}));
+    }
+    message("← → other patterns · Back: end", 4.0);
+}
+
+// The saved settings as they would apply now, and what saving would keep.
+void Engine::add_saved_state_locked(json &st) const
+{
+    // What is being watched is not a change to a setting here.
+    Settings was = keep_watching(saved_, doc_);
+    was.input.source = doc_.input.source;
+    was.input.path = doc_.input.path;
+    st["unsaved"] = json(persistable(doc_)) != json(was);
+    st["saved"] = persistable(effective_settings(was));
+    st["kept"] = persistable(pending_);
+}
+
+// The profiles the web UI keeps, read when the menu opens; "active" when
+// loading one would change nothing.
+json Engine::menu_profiles()
+{
+    const uint64_t v = settings_version_.load();
+    if (profiles_settings_ == v)
+        return profiles_json_;
+    if (profiles_settings_ == ~0ull) {
+        profiles_.clear();
+        std::error_code ec;
+        for (const auto &f : std::filesystem::directory_iterator(opt_.profiles_dir, ec)) {
+            if (f.path().extension() != ".json")
+                continue;
+            std::ifstream in(f.path());
+            json j = json::parse(in, nullptr, false);
+            if (j.is_object())
+                profiles_.push_back({f.path().stem().string(), std::move(j)});
+            else
+                KLOGW("engine", "profile %s is not readable", f.path().c_str());
+        }
+        std::sort(profiles_.begin(), profiles_.end(), [](auto &a, auto &b) { return a.first < b.first; });
+    }
+    Settings cur;
+    {
+        std::lock_guard<std::mutex> lk(settings_m_);
+        cur = pending_;
+    }
+    const json now_j = cur;
+    profiles_json_ = json::array();
+    for (const auto &[name, patch] : profiles_) {
+        bool same = false;
+        try {
+            same = json(merge_settings(cur, patch)) == now_j;
+        } catch (const std::exception &) {
+        }
+        profiles_json_.push_back({{"name", name}, {"active", same}});
+    }
+    profiles_settings_ = v;
+    return profiles_json_;
+}
+
+// What the on-screen menu asked for (Menu::take_action).
+void Engine::menu_action(const std::string &a)
+{
+    if (a.rfind("pattern:", 0) == 0) {
+        show_pattern(a.substr(8));
+        return;
+    }
+    std::lock_guard<std::mutex> lk(settings_m_);
+    if (a == "save") {
+        // The box must not start with this film or test pattern after a restart.
+        Settings keep = doc_;
+        if (keep.input.source == "file" || keep.input.source == "patterns") {
+            keep.input.source = saved_.input.source;
+            keep.input.path = saved_.input.path;
+        }
+        std::string err = "no config path";
+        if (!opt_.config_path.empty() && save_settings(opt_.config_path, keep, &err)) {
+            saved_ = persistable(keep);
+        } else {
+            KLOGW("engine", "Save from the menu failed: %s", err.c_str());
+            menu_.close();
+            message("Could not save: see the log", 4.0);
+        }
+    } else if (a == "revert") {
+        // The film goes on: only the settings go back.
+        const std::string source = doc_.input.source, path = doc_.input.path;
+        revert_locked();
+        set_doc_locked(edit_settings(doc_, {{"input", {{"source", source}, {"path", path}}}}));
+    } else if (a == "patterns:off") {
+        leave_patterns_locked();
+    } else if (a.rfind("profile:", 0) == 0) {
+        const std::string name = a.substr(8);
+        for (const auto &[n, patch] : profiles_)
+            if (n == name) {
+                try {
+                    const Settings before = pending_;
+                    set_doc_locked(edit_settings(doc_, patch));
+                    note_compare_change(before);
+                    KLOGI("engine", "profile %s loaded from the on-screen menu", name.c_str());
+                } catch (const std::exception &e) {
+                    KLOGW("engine", "profile %s: %s", name.c_str(), e.what());
+                }
+            }
     }
 }
 
@@ -2579,14 +2744,13 @@ void Engine::update_osd()
         t - osd_drawn_at_ < 0.5)
         return;
     json cur;
-    bool unsaved;
+    json st = status_json();
     {
         std::lock_guard<std::mutex> lk(settings_m_);
         cur = pending_;
-        unsaved = unsaved_locked();
+        add_saved_state_locked(st);
     }
-    json st = status_json();
-    st["unsaved"] = unsaved;
+    st["profiles"] = menu_profiles();
     MenuView v = menu_.view(cur, settings_schema(), st);
     pipeline_->set_osd(osd_.render(v, osd_area(), std::max(settings_.aspect.anamorphic_factor, 1.0f)));
     osd_shown_ = true;
@@ -3419,23 +3583,8 @@ json Engine::handle(const json &req)
         return {{"ok", true}, {"settings", saved_}};
     }
     if (cmd == "revert") {
-        // Back to the saved settings. Live-only choices (an alignment or
-        // calibration pattern on screen, the film's tracks) stay as they are,
-        // and with virtual inputs so does the input being watched.
         std::lock_guard<std::mutex> lk(settings_m_);
-        Settings back = keep_watching(saved_, doc_);
-        back.geometry.pattern = pending_.geometry.pattern;
-        back.geometry.pattern_focus = pending_.geometry.pattern_focus;
-        back.calibration.generator = pending_.calibration.generator;
-        back.audio.track = pending_.audio.track;
-        back.subtitles.track = pending_.subtitles.track;
-        back.compare = pending_.compare; // a comparison stays up (B as held)
-        if (!back.aspect.lock_keep && !pending_.aspect.lock_keep) { // and this film's aspect lock
-            back.aspect.lock = pending_.aspect.lock;
-            back.aspect.lock_ratio = pending_.aspect.lock_ratio;
-        }
-        back.sanitize();
-        set_doc_locked(back);
+        revert_locked();
         return {{"ok", true}, {"settings", pending_}, {"unsaved", unsaved_locked()}};
     }
     if (cmd == "scopes") {
@@ -3516,9 +3665,11 @@ json Engine::handle(const json &req)
     }
     if (cmd == "key") {
         // Remote keys from outside (web page, CEC bridge, home automation):
-        // menu, info, up, down, left, right, ok, back; osd opens Kestrel's menu
+        // menu, info, up, down, left, right, ok, back; profiles, patterns (that
+        // page of the menu); save, undo (in the menu); osd opens Kestrel's menu
         // even over Kodi's menus (which otherwise get every key).
-        static const std::vector<std::string> ok = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"};
+        static const std::vector<std::string> ok = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd",
+                                                    "profiles", "patterns", "save", "undo"};
         std::string k = req.value("name", "");
         if (std::find(ok.begin(), ok.end(), k) == ok.end())
             return {{"ok", false}, {"error", "unknown key"}};

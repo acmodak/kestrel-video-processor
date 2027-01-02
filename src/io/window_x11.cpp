@@ -309,6 +309,10 @@ private:
         case XK_Escape: case XK_BackSpace: case XF86XK_Back: return "key:back";
         case XK_m: case XK_Menu: case XF86XK_MenuKB: return "key:menu";
         case XK_i: case XF86XK_Option: return "key:info";
+        case XK_F1: return "key:undo"; // in the menu
+        case XK_F2: return "key:save";
+        case XK_F3: return "key:profiles";
+        case XK_F4: return "key:patterns";
         case XF86XK_AudioForward: return "seek:+10";
         case XF86XK_AudioRewind: return "seek:-10";
         case XK_Page_Up: case XF86XK_AudioNext: return "seek:+60";

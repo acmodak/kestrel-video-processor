@@ -1125,22 +1125,37 @@ It is drawn on top of everything, inside the visible screen (above a mask and
 never warped by geometry correction), at about 100 nits, and closes by itself
 after 30 seconds without a key.
 
+The pages are listed on the left. Opening one folds the list away, so less of
+the picture is covered while you adjust it. The menu opens again on the page
+used last.
+
 | Key | In the menu |
 |---|---|
-| ↑ ↓ | Choose a line |
-| OK | Open a page, switch something on or off |
-| ← → | Change the value (step by step; choices go round) |
-| Back | Up one page; on the first page, close |
+| ↑ ↓ | Choose a page or a line |
+| OK | Open a page, switch something on or off, use a profile or pattern |
+| ← → | Change the value (step by step; choices go round); on Information, the next page |
+| Back | Out of the page; from the list, close |
 | Menu | Close |
-| Info (or **I**) | Open the Information page straight away |
+| Green, or F2 | Save all changes |
+| Red, or F1 | Put the selected line back to its saved value |
+
+These open a page straight away, also during a film; again closes it:
+
+| Key | Page |
+|---|---|
+| Info, or **I** | Information |
+| Yellow, or F3 | Profiles |
+| Blue, or F4 | Test patterns |
 
 Changes apply at once, like in the web UI, and are kept after a restart only
-once you choose **Save**, here or there. Lines and pages have the names of the
-web UI.
+once you save. Until then a small square marks each changed line and its page,
+and the selected line says what was saved. Saving here never makes the film or
+test pattern on the screen the one the box starts with. Lines and pages have
+the names of the web UI, and each setting says in one line what it does.
 
 | Page | What is on it |
 |---|---|
-| (first page) | Input (once devices are named), Brightness, the pages below, **Save** (says whether anything is unsaved) |
+| Watch | Input (once devices are named), Brightness, If the shape changes, Smooth motion, Subtitles, **Save changes**, **Undo all changes** |
 | Tone mapping | On/off, Brightness (0.1 stop steps), Shadow detail, Contrast, Saturation, Highlight desaturation; Curve: its shape, Scene brightness, Knee, Steepness, Contrast recovery |
 | Shape | Projector zooms to fit, Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Keep for the next film, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
 | Motion | Smooth motion, Smoothness, Smooth only motion faster than, All or nothing, Even rhythm, Even film, Game mode, Method |
@@ -1148,9 +1163,11 @@ web UI.
 | Display | Display peak (5 nits), 3D LUT, Enlarge in Kestrel, AI upscaling |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
 | Compare | What the right half shows, layout, line position |
-| Information | Source and output format, frame peak and fitted peak, shape, interpolated / late / dropped frames, clock and game mode. Updates twice a second. |
+| Profiles | The profiles made in the web UI; **In use** marks those that match the settings of now |
+| Test patterns | The patterns of the Patterns page. The menu closes to show one; then ← → go through them and Back returns to the input before. A film ends, and has to be started again |
+| Information | Four pages, ← → between them. **Overview:** the main lines of the others together. **Signal:** source, capture card, HDR metadata, shape and bars, display, tracks. **Brightness:** the frame's peak and average, what is fitted into the display, and a histogram. **Performance:** delay, frames made / late / dropped, errors, graphics card time, capture card temperature, clock drift. Updates twice a second |
 
-![Shape page](img/ui/osd-shape.png)
+![Profiles page](img/ui/osd-profiles.png)
 ![Information page](img/ui/osd-info.png)
 
 The full settings (geometry points, projector, calibration and so on) stay in
@@ -1174,6 +1191,8 @@ the arrows, OK and Back work the menu instead.
 |---|---|
 | M, Menu | Open / close the on-screen menu |
 | I, Info | Information page |
+| F3, Yellow | Profiles |
+| F4, Blue | Test patterns |
 | Space, P, Play/Pause, OK / Enter | Pause / play |
 | → / Forward | Forward 10 s |
 | ← / Rewind | Back 10 s |
@@ -1254,7 +1273,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, fan_percent, slowed}, `cpu_info` {name, temp_c, limit_c (the CPU's own limit), power_w}, `fans` [{name, rpm}] (motherboard headers), `capture_fan` {rpm, percent}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |
-| `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed); `osd` opens Kestrel's menu even over Kodi's menus |
+| `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed); `profiles`, `patterns` (that page of the menu); `save`, `undo` (in the menu); `osd` opens Kestrel's menu even over Kodi's menus |
 
 `GET /api/status` also reports `tracks` (the film's audio and subtitle tracks
 with `id`, `lang`, `codec`, `forced`, `sdh`, `external`, `channels`, and the

@@ -28,7 +28,8 @@ const slog = logs.get("settings");
 const WAVEFORMS = new Set(["max", "luma", "rgb", "parade"]);
 const SCALES = new Set(["source", "display"]);
 const DEBUG_CMDS = new Set(["bypass", "trace", "tap", "freeze", "step"]);
-const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back", "osd"]);
+const KEYS = new Set(["menu", "info", "up", "down", "left", "right", "ok", "back", "osd",
+  "profiles", "patterns", "save", "undo"]);
 const SEEK_LIMIT = 7 * 24 * 3600; // seconds; anything longer is a mistake
 const NOT_YET = new Set(["base", "backups", "profiles", "luts", "room", "remote-debug", "load", "system", "shares"]);
 const JSON_LIMIT = 1 << 20;

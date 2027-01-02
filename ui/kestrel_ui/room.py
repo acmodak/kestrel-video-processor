@@ -46,7 +46,8 @@ EVENTS = {
 ACTIONS = ("tcp", "udp", "http")
 DEFAULT_PORT = 44077
 ASPECT_HOLD_S = 2.0  # default for "aspect_hold": seconds a film shape must last
-KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd"}
+KEYS = {"menu", "info", "up", "down", "left", "right", "ok", "back", "osd",
+        "profiles", "patterns", "save", "undo"}
 
 
 def aspect_band(ratio):
