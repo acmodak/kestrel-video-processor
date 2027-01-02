@@ -14,6 +14,7 @@
 #include "io/audio.hpp"
 #ifdef KESTREL_WITH_BLURAY
 #include "io/bluray.hpp"
+#include "io/disc_video.hpp"
 #endif
 #include "io/disc_path.hpp"
 #include "io/dolby_vision.hpp"
@@ -230,6 +231,10 @@ public:
         if (!open_disc())
             return false;
         if (!disc_) {
+#ifdef KESTREL_WITH_BLURAY
+            if (video_ && (fmt_ = avformat_alloc_context()))
+                fmt_->pb = video_->io();
+#endif
             if (int err = avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr); err < 0) {
                 char why[AV_ERROR_MAX_STRING_SIZE] = {};
                 av_strerror(err, why, sizeof why);
@@ -486,6 +491,10 @@ private:
         disc_ = open_bluray(*d, &why, &not_bluray);
         if (disc_) {
             fmt_ = disc_->streams();
+            return true;
+        }
+        if (not_bluray && d->playlist < 0 && (video_ = open_disc_video(d->root))) {
+            KLOGI("ffmpeg", "%s holds a video file: playing %s", path_.c_str(), video_->name().c_str());
             return true;
         }
         KLOGE("bluray", "cannot play %s: %s", path_.c_str(), why.c_str());
@@ -1096,6 +1105,7 @@ private:
     AVFormatContext *fmt_ = nullptr;
 #ifdef KESTREL_WITH_BLURAY
     std::unique_ptr<BlurayFilm> disc_;
+    std::unique_ptr<DiscVideo> video_; // the file inside an image, read by fmt_
 #else
     static constexpr bool disc_ = false;
 #endif

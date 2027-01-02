@@ -276,6 +276,20 @@ TEST(bluray_refuses_an_encrypted_disc)
     fs::remove_all(dir);
 }
 
+// tests/data/video.iso: a UDF image with film/clip.mkv (48 frames at 24 fps,
+// grey), a smaller other.mkv and a text file.
+TEST(image_with_a_video_file_in_it)
+{
+    const std::string iso = kData + "/video.iso";
+    const uint64_t before = last_log_seq();
+    double length = 0;
+    CHECK(disc_times(iso, -1, nullptr, &length).size() == 48);
+    CHECK_NEAR(length, 2.0, 0.05);
+    CHECK(log_has(before, "film/clip.mkv"));
+    const auto t = disc_times(iso, 1.0);
+    CHECK(t.size() == 24 && std::abs(t.front() - 1.0) < 0.002);
+}
+
 TEST(bluray_seeks_within_and_across_clips)
 {
     const std::string disc = kData + "/disc";
