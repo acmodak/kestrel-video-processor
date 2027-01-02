@@ -6,6 +6,7 @@
 import { usePoll, useStore } from "../store";
 import { CaptureCard, CaptureCardIdle, captureLevel } from "./CaptureCard";
 import { BoardFan, CpuCard, CpuInfo, cpuLevel } from "./CpuCard";
+import { GpuCard, GpuInfo } from "./GpuCard";
 import { DelayCard } from "./Delay";
 
 export interface LoadSample {
@@ -13,10 +14,7 @@ export interface LoadSample {
   cpus?: number;
   memory?: { used_mb: number; total_mb: number };
   engine?: { cpu: number; rss_mb: number; threads?: { name: string; cpu: number }[] };
-  gpu?: {
-    name?: string; busy?: number; decoder?: number; mem_used_mb?: number; mem_total_mb?: number;
-    temp_c?: number; clock_mhz?: number; clock_max_mhz?: number; power_w?: number; fan_percent?: number; slowed?: string[];
-  };
+  gpu?: GpuInfo;
   cpu_info?: CpuInfo;
   fans?: BoardFan[];
   capture_fan?: { rpm: number; percent?: number };
@@ -96,20 +94,12 @@ export function LoadStrip() {
         ) : null}
         {l?.memory && <Bar name="Memory" share={l.memory.used_mb / l.memory.total_mb}
           text={`${(l.memory.used_mb / 1024).toFixed(1)} / ${(l.memory.total_mb / 1024).toFixed(1)} GB`} />}
-        {g && (
-          <p className="note">
-            {[g.name, g.temp_c !== undefined && `${g.temp_c.toFixed(0)} °C`,
-              g.clock_mhz !== undefined && `${g.clock_mhz.toFixed(0)}${g.clock_max_mhz ? " of " + g.clock_max_mhz.toFixed(0) : ""} MHz`,
-              g.power_w !== undefined && `${g.power_w.toFixed(0)} W`,
-              g.fan_percent !== undefined && `fan ${g.fan_percent.toFixed(0)} %`].filter(Boolean).join(" · ")}
-            {g.slowed?.length ? <b className="bad"> · slowed down: {g.slowed.join(", ")}</b> : null}
-          </p>
-        )}
         {l?.engine?.threads?.length ? (
           <p className="note">Busiest threads: {l.engine.threads.map((t) => `${t.name} ${t.cpu.toFixed(0)} %`).join(", ")}</p>
         ) : null}
         {!l?.cpu && <p className="note">Measuring…</p>}
         <CpuCard c={l?.cpu_info} fans={l?.fans} />
+        <GpuCard g={g} />
         {status?.capture ? <CaptureCard c={status.capture} fan={l?.capture_fan} />
           : status?.idle_card ? <CaptureCardIdle c={status.idle_card} fan={l?.capture_fan} /> : null}
       </div>
