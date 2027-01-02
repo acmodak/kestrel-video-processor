@@ -5,6 +5,7 @@
 // and the present thread's render step on the CPU (one refresh).
 import { usePoll, useStore } from "../store";
 import { CaptureCard, CaptureCardIdle, captureLevel } from "./CaptureCard";
+import { BoardFan, CpuCard, CpuInfo, cpuLevel } from "./CpuCard";
 import { DelayCard } from "./Delay";
 
 export interface LoadSample {
@@ -14,8 +15,10 @@ export interface LoadSample {
   engine?: { cpu: number; rss_mb: number; threads?: { name: string; cpu: number }[] };
   gpu?: {
     name?: string; busy?: number; decoder?: number; mem_used_mb?: number; mem_total_mb?: number;
-    temp_c?: number; clock_mhz?: number; clock_max_mhz?: number; power_w?: number; slowed?: string[];
+    temp_c?: number; clock_mhz?: number; clock_max_mhz?: number; power_w?: number; fan_percent?: number; slowed?: string[];
   };
+  cpu_info?: CpuInfo;
+  fans?: BoardFan[];
   capture_fan?: { rpm: number; percent?: number };
 }
 
@@ -97,7 +100,8 @@ export function LoadStrip() {
           <p className="note">
             {[g.name, g.temp_c !== undefined && `${g.temp_c.toFixed(0)} °C`,
               g.clock_mhz !== undefined && `${g.clock_mhz.toFixed(0)}${g.clock_max_mhz ? " of " + g.clock_max_mhz.toFixed(0) : ""} MHz`,
-              g.power_w !== undefined && `${g.power_w.toFixed(0)} W`].filter(Boolean).join(" · ")}
+              g.power_w !== undefined && `${g.power_w.toFixed(0)} W`,
+              g.fan_percent !== undefined && `fan ${g.fan_percent.toFixed(0)} %`].filter(Boolean).join(" · ")}
             {g.slowed?.length ? <b className="bad"> · slowed down: {g.slowed.join(", ")}</b> : null}
           </p>
         )}
@@ -105,6 +109,7 @@ export function LoadStrip() {
           <p className="note">Busiest threads: {l.engine.threads.map((t) => `${t.name} ${t.cpu.toFixed(0)} %`).join(", ")}</p>
         ) : null}
         {!l?.cpu && <p className="note">Measuring…</p>}
+        <CpuCard c={l?.cpu_info} fans={l?.fans} />
         {status?.capture ? <CaptureCard c={status.capture} fan={l?.capture_fan} />
           : status?.idle_card ? <CaptureCardIdle c={status.idle_card} fan={l?.capture_fan} /> : null}
       </div>
@@ -120,12 +125,12 @@ export function LoadPill() {
   const shares = deadlines(status).map((d) => d.used / d.budget);
   if (l.gpu?.busy !== undefined) shares.push(l.gpu.busy / 100);
   if (l.gpu?.slowed?.length) shares.push(1.01);
-  const cap = captureLevel(status, l.capture_fan);
-  if (cap !== "ok") shares.push(cap === "bad" ? 1.01 : 0.9);
+  for (const part of [captureLevel(status, l.capture_fan), cpuLevel(l.cpu_info, l.fans)])
+    if (part !== "ok") shares.push(part === "bad" ? 1.01 : 0.9);
   const lv = level(Math.max(0, ...shares));
-  const bits = [`CPU ${l.cpu.toFixed(0)}%`];
-  if (l.gpu?.busy !== undefined) bits.push(`GPU ${l.gpu.busy.toFixed(0)}%`);
-  if (l.gpu?.temp_c !== undefined) bits.push(`${l.gpu.temp_c.toFixed(0)} °C`);
+  const deg = (t?: number) => (t === undefined ? "" : ` ${t.toFixed(0)} °C`);
+  const bits = [`CPU ${l.cpu.toFixed(0)}%${deg(l.cpu_info?.temp_c)}`];
+  if (l.gpu?.busy !== undefined) bits.push(`GPU ${l.gpu.busy.toFixed(0)}%${deg(l.gpu.temp_c)}`);
   if (status?.delay?.from === "card") bits.push(`delay ${Math.round(status.delay.total_ms)} ms`);
   return (
     <a className={"load-pill " + lv} href="#status" title="How busy the box is (Status page for details)">

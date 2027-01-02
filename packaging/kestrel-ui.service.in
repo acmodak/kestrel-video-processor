@@ -11,6 +11,9 @@ Group=kestrel
 StateDirectory=kestrel
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory=@KESTREL_DATA_DIR@/ui
+# CPU power on the Status page: only root may read the energy counter, so open
+# the whole-CPU one to the kestrel group (as root: "+"; no counter is fine: "-").
+ExecStartPre=-+/bin/sh -c 'for d in /sys/class/powercap/intel-rapl:?; do grep -qs ^package $$d/name && chgrp kestrel $$d/energy_uj && chmod 0440 $$d/energy_uj; done; true'
 ExecStart=/usr/bin/python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock --port 8080 --profiles /var/lib/kestrel/profiles
 # Kestrel limits its own logging (50 lines a second per module); this is the
 # journal's backstop for this service, so it can never crowd out the others.

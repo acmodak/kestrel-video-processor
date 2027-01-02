@@ -11,8 +11,8 @@ export interface Capture extends IdleCard {
 }
 interface Fan { rpm: number; percent?: number }
 
-type Level = "ok" | "warn" | "bad";
-const worst = (...l: Level[]): Level => (l.includes("bad") ? "bad" : l.includes("warn") ? "warn" : "ok");
+export type Level = "ok" | "warn" | "bad";
+export const worst = (...l: Level[]): Level => (l.includes("bad") ? "bad" : l.includes("warn") ? "warn" : "ok");
 
 const HOT = 75, TOO_HOT = 80; // °C
 const tempLevel = (t: number | null): Level => (t === null ? "ok" : t >= TOO_HOT ? "bad" : t >= HOT ? "warn" : "ok");
@@ -24,7 +24,7 @@ const isAway = (c: Capture) => c.lost && !!c.last_loss && c.last_loss.ago_s === 
 const lossLevel = (c: Capture): Level => (isAway(c) ? "bad" : c.last_loss && c.last_loss.ago_s < 60 ? "warn" : "ok");
 
 /** Slower than any fan runs on purpose: stopped, or its plug is off. */
-const fanStopped = (rpm: number) => rpm < 300;
+export const fanStopped = (rpm: number) => rpm < 300;
 
 /** The worst of it, for the header. */
 export function captureLevel(status: Record<string, any> | null, fan?: Fan): Level {
@@ -36,7 +36,7 @@ export function captureLevel(status: Record<string, any> | null, fan?: Fan): Lev
 
 const seconds = (s: number) => (s < 10 ? s.toFixed(1) : s.toFixed(0)) + " s";
 
-function Line({ name, text, lv, help }: { name: string; text: string; lv?: Level; help?: string }) {
+export function Line({ name, text, lv, help }: { name: string; text: string; lv?: Level; help?: string }) {
   return (
     <div className="cap-row" title={help}>
       <span className="load-name">{name}</span>
