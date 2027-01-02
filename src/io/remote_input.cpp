@@ -81,8 +81,16 @@ void RemoteInput::scan()
         unsigned long keys[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
         char name[128] = "?";
         ioctl(fd, EVIOCGNAME(sizeof name), name);
+        char phys[128] = "";
+        ioctl(fd, EVIOCGPHYS(sizeof phys - 1), phys);
+        const std::string receiver = receiver_of(phys);
+        const auto has = [&](int c) { return test_bit(keys, c); };
         const bool keys_ok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) >= 0;
-        if (!keys_ok || !looks_like_remote([&](int c) { return test_bit(keys, c); })) {
+        const bool remote = keys_ok && looks_like_remote(has);
+        const bool part = keys_ok && !remote && !receiver.empty() && belongs_to_remote(has) &&
+                          std::any_of(devs_.begin(), devs_.end(),
+                                      [&](const Device &x) { return x.remote && x.receiver == receiver; });
+        if (!remote && !part) {
             ::close(fd);
             refused_.push_back(path); // not a remote; not looked at again until it is unplugged
             continue;
@@ -90,7 +98,9 @@ void RemoteInput::scan()
         // Grabbed: the console (and anything else) no longer sees its keys.
         const bool grabbed = ioctl(fd, EVIOCGRAB, 1) == 0;
         KLOGI("remote", "reading %s (%s)%s", name, path.c_str(), grabbed ? "" : ", not grabbed");
-        devs_.push_back({fd, path, name});
+        devs_.push_back({fd, path, name, receiver, remote});
+        if (remote)
+            refused_.clear(); // its other parts may have been looked at before it
     }
     closedir(d);
 }

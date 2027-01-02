@@ -120,10 +120,14 @@ pause, Back to stop, Menu for Kestrel's own menu). Kodi needs no set-up: it
 gets ordinary key presses from Kestrel's keyboard (US layout).
 
 - **What works as a remote:** anything the kernel sees as an input device
-  with arrow keys and a select key: a USB IR receiver such as FLIRC (program
+  with arrow keys and a select key: a radio (RF, 2.4 GHz) remote with its
+  USB receiver, which needs no line of sight; a USB IR receiver such as FLIRC (program
   it as a keyboard: arrows, Enter, Backspace, C, I, Space, X), an MCE remote
   with its USB receiver, a keyboard. Plugged-in devices are found within 2
-  seconds and grabbed, so the console does not also see the keys.
+  seconds and grabbed, so the console does not also see the keys. Radio
+  remotes often send Play, Back, Menu or the colour buttons as a second
+  device: Kestrel reads those too, but not the mouse, and leaves power and
+  sleep to the system. The log names each one it reads (`remote: reading …`).
 - **Setting:** Input → Remote → **Remote control** (`input.remote`): `auto`
   (with the direct display output), `on`, `off`. The `kestrel` user needs
   group `input`; the package adds it (`sudo usermod -aG input kestrel` after a

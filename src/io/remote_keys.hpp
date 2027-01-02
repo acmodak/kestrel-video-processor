@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Remote control keys (Linux input event codes, as USB IR receivers, MCE
-// remotes and keyboards send them): what Kestrel does with each, and which key
+// Remote control keys (Linux input event codes, as USB radio and IR
+// receivers, MCE remotes and keyboards send them): what Kestrel does with each, and which key
 // Kodi is sent while its menus are shown. GPU-free, unit tested.
 #pragma once
 
@@ -84,6 +84,31 @@ template <class Has> bool looks_like_remote(Has has)
     const bool arrows = has(KEY_UP) && has(KEY_DOWN) && has(KEY_LEFT) && has(KEY_RIGHT);
     const bool select = has(KEY_ENTER) || has(KEY_OK) || has(KEY_SELECT) || has(KEY_KPENTER);
     return arrows && select;
+}
+
+// The USB receiver a device belongs to, from the kernel's name for its place:
+// "usb-0000:00:14.0-3/input1" is part of "usb-0000:00:14.0-3". "" if unknown.
+inline std::string receiver_of(const std::string &phys)
+{
+    const auto slash = phys.rfind("/input");
+    return slash == std::string::npos ? "" : phys.substr(0, slash);
+}
+
+// Radio remotes often show up as several devices: the arrows on a keyboard,
+// Play, Back, Menu or the colour buttons on another one. Whether such a second
+// device of a remote's receiver is worth reading: it has a button that Kestrel
+// or Kodi uses, and it is not the mouse. Power and sleep alone stay with the
+// system.
+template <class Has> bool belongs_to_remote(Has has)
+{
+    if (has(BTN_LEFT))
+        return false;
+    for (int c : {KEY_ENTER, KEY_OK, KEY_SELECT, KEY_BACK, KEY_EXIT, KEY_MENU, KEY_CONTEXT_MENU, KEY_INFO, KEY_RED,
+                  KEY_GREEN, KEY_YELLOW, KEY_BLUE, KEY_ZOOM, KEY_PLAYPAUSE, KEY_PLAY, KEY_PAUSE, KEY_STOPCD,
+                  KEY_STOP, KEY_FASTFORWARD, KEY_REWIND, KEY_NEXTSONG, KEY_PREVIOUSSONG})
+        if (has(c))
+            return true;
+    return false;
 }
 
 } // namespace kestrel
