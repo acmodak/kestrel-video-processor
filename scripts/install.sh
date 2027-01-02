@@ -228,6 +228,12 @@ if [[ $SERVICE -eq 1 ]]; then
     if command -v apt-get >/dev/null && ! dpkg-query -W -f='${Status}' polkitd 2>/dev/null | grep -q 'ok installed'; then
         apt-get install -y -qq polkitd || warn "polkitd not installed: the System page cannot restart or reboot"
     fi
+    # Network shares (Set-up > Network shares): mounting NFS and SMB, and
+    # looking for SMB shares. Kestrel runs without them.
+    if command -v apt-get >/dev/null; then
+        apt-get install -y -qq nfs-common cifs-utils smbclient ||
+            warn "nfs-common, cifs-utils or smbclient not installed: the Network shares page cannot mount everything"
+    fi
     if [[ "$PREFIX" != /usr ]]; then
         install -d -m 755 /etc/polkit-1/rules.d
         install -m644 "$ROOT/packaging/polkit/60-kestrel.rules" /etc/polkit-1/rules.d/60-kestrel.rules

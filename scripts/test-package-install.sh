@@ -25,7 +25,7 @@ dpkg -s kestrel kestrel-tensorrt kestrel-ncnn | grep -E '^(Package|Version|Statu
 
 echo "== files and user"
 for f in /usr/bin/kestreld /usr/bin/kestrel-play /usr/bin/kestrel-update /usr/bin/kestrel-rife-engine \
-         /usr/lib/systemd/system/kestrel-rife-engine.service \
+         /usr/lib/systemd/system/kestrel-rife-engine.service /usr/lib/systemd/system/kestrel-shares.service \
          /usr/lib/kestrel/libkestrel-rife-trt-10-12.so /usr/lib/kestrel/libkestrel-rife-trt-11-13.so \
          /usr/lib/kestrel/libkestrel-rife-ncnn.so /usr/share/doc/kestrel-ncnn/copyright \
          /usr/share/kestrel/tools/export_rife_ncnn.py \

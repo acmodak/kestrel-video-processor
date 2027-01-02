@@ -200,7 +200,9 @@ input[type=range] { flex: 1; min-width: 90px; accent-color: var(--rust); height:
 .item { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--raise); border-radius: 8px; flex-wrap: wrap; }
 .item > span { flex: 1; min-width: 200px; }
 .item small { display: block; color: var(--ink3); font-size: 14px; }
-.item small.problem { color: var(--warn); }
+.item small { overflow-wrap: anywhere; }
+@media (max-width: 560px) { .item.share > span { flex-basis: 100%; } }
+.item small.problem, .note.problem { color: var(--warn); }
 .own { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 12px; }
 .own button { font: inherit; font-size: 14px; color: var(--ink2); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
 .own button:hover { color: var(--ink); border-color: var(--ink3); }
