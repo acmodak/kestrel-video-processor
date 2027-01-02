@@ -7,10 +7,12 @@
 // runs on a console-only system), and the Nvidia proprietary driver (which
 // supports VK_KHR_display on Linux).
 #include "core/log.hpp"
+#include "io/display_planes.hpp"
 #include "io/sink.hpp"
 
 #include <libplacebo/swapchain.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -66,14 +68,83 @@ static std::string display_node_holders()
     return out;
 }
 
+PlaneClaims &plane_claims()
+{
+    static PlaneClaims c;
+    return c;
+}
+
+std::vector<ConnectedDisplay> displays_of(VkPhysicalDevice device)
+{
+    uint32_t n = 0;
+    if (vkGetPhysicalDeviceDisplayPropertiesKHR(device, &n, nullptr) != VK_SUCCESS || n == 0)
+        return {};
+    std::vector<VkDisplayPropertiesKHR> props(n);
+    vkGetPhysicalDeviceDisplayPropertiesKHR(device, &n, props.data());
+    props.resize(n);
+    std::vector<ConnectedDisplay> out;
+    for (auto &p : props)
+        out.push_back({device, p.display, p.displayName ? p.displayName : "(unnamed)"});
+    return out;
+}
+
+std::vector<VkDisplayModePropertiesKHR> modes_of(VkPhysicalDevice device, VkDisplayKHR display)
+{
+    uint32_t n = 0;
+    vkGetDisplayModePropertiesKHR(device, display, &n, nullptr);
+    std::vector<VkDisplayModePropertiesKHR> modes(n);
+    vkGetDisplayModePropertiesKHR(device, display, &n, modes.data());
+    modes.resize(n);
+    return modes;
+}
+
+VkSurfaceKHR make_display_surface(VkInstance inst, VkPhysicalDevice device, VkDisplayKHR display,
+                                  const VkDisplayModePropertiesKHR &mode, DisplayMode *got)
+{
+    // The planes that can show this display and show no other.
+    uint32_t np = 0;
+    vkGetPhysicalDeviceDisplayPlanePropertiesKHR(device, &np, nullptr);
+    std::vector<VkDisplayPlanePropertiesKHR> planes(np);
+    vkGetPhysicalDeviceDisplayPlanePropertiesKHR(device, &np, planes.data());
+    std::vector<uint32_t> usable;
+    for (uint32_t i = 0; i < np; i++) {
+        if (planes[i].currentDisplay != VK_NULL_HANDLE && planes[i].currentDisplay != display)
+            continue;
+        uint32_t nd = 0;
+        vkGetDisplayPlaneSupportedDisplaysKHR(device, i, &nd, nullptr);
+        std::vector<VkDisplayKHR> ds(nd);
+        vkGetDisplayPlaneSupportedDisplaysKHR(device, i, &nd, ds.data());
+        if (std::find(ds.begin(), ds.end(), display) != ds.end())
+            usable.push_back(i);
+    }
+    const int plane = plane_claims().claim(uint64_t(display), usable);
+    if (plane < 0)
+        return VK_NULL_HANDLE;
+    VkDisplaySurfaceCreateInfoKHR ci{};
+    ci.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
+    ci.displayMode = mode.displayMode;
+    ci.planeIndex = uint32_t(plane);
+    ci.planeStackIndex = planes[size_t(plane)].currentStackIndex;
+    ci.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    ci.alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
+    ci.globalAlpha = 1.0f;
+    ci.imageExtent = mode.parameters.visibleRegion;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (vkCreateDisplayPlaneSurfaceKHR(inst, &ci, nullptr, &surface) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    *got = {int(ci.imageExtent.width), int(ci.imageExtent.height), mode.parameters.refreshRate / 1000.0};
+    return surface;
+}
+
 class DisplaySink final : public OutputSink {
 public:
-    DisplaySink(GpuContext &ctx, int index) : ctx_(ctx), index_(index) {}
+    DisplaySink(GpuContext &ctx, int index, std::string wanted) : ctx_(ctx), index_(index), wanted_(std::move(wanted)) {}
     ~DisplaySink() override
     {
         drop_held();
         pl_swapchain_destroy(&sw_);
         destroy_surface();
+        plane_claims().release(uint64_t(display_));
     }
 
     const char *name() const override { return "display"; }
@@ -97,31 +168,28 @@ public:
         vkEnumeratePhysicalDevices(inst, &ndev, nullptr);
         std::vector<VkPhysicalDevice> devs(ndev);
         vkEnumeratePhysicalDevices(inst, &ndev, devs.data());
-        int seen = 0;
-        for (VkPhysicalDevice d : devs) {
-            uint32_t n = 0;
-            if (vkGetPhysicalDeviceDisplayPropertiesKHR(d, &n, nullptr) != VK_SUCCESS || n == 0)
-                continue;
-            std::vector<VkDisplayPropertiesKHR> props(n);
-            vkGetPhysicalDeviceDisplayPropertiesKHR(d, &n, props.data());
-            for (auto &p : props) {
-                if (seen++ != index_)
-                    continue;
-                phys_ = d;
-                display_ = p.display;
-                KLOGI("display", "display %d: %s", index_, p.displayName ? p.displayName : "(unnamed)");
-            }
-            if (phys_)
-                break;
+        std::vector<ConnectedDisplay> all;
+        for (VkPhysicalDevice d : devs)
+            for (auto &c : displays_of(d))
+                all.push_back(c);
+        std::vector<std::string> names;
+        for (size_t i = 0; i < all.size(); i++) {
+            names.push_back(all[i].name);
+            KLOGI("display", "display output %zu: %s", i, all[i].name.c_str());
         }
-        if (!phys_) {
+        bool found = true;
+        const int at = choose_display(names, wanted_, index_, &found);
+        if (at < 0) {
             KLOGE("display", "no display %d found (is a desktop session holding it?)", index_);
             return false;
         }
-        uint32_t nm = 0;
-        vkGetDisplayModePropertiesKHR(phys_, display_, &nm, nullptr);
-        vk_modes_.resize(nm);
-        vkGetDisplayModePropertiesKHR(phys_, display_, &nm, vk_modes_.data());
+        if (!found)
+            KLOGW("display", "%s is not connected: the picture goes to %s", wanted_.c_str(), all[size_t(at)].name.c_str());
+        phys_ = all[size_t(at)].device;
+        display_ = all[size_t(at)].display;
+        name_ = all[size_t(at)].name;
+        KLOGI("display", "display %d: %s", at, name_.c_str());
+        vk_modes_ = modes_of(phys_, display_);
         for (auto &m : vk_modes_)
             KLOGD("display", "mode %ux%u @ %.3f Hz", m.parameters.visibleRegion.width,
                   m.parameters.visibleRegion.height, m.parameters.refreshRate / 1000.0);
@@ -130,6 +198,8 @@ public:
 
     VkSurfaceKHR surface() const { return surface_; }
     VkPhysicalDevice physical_device() const { return phys_; }
+    VkDisplayKHR handle() const { return display_; }
+    const std::string &display() const { return name_; }
 
     // Step 2 (after the device exists).
     bool finish() { return create_swapchain(); }
@@ -280,42 +350,12 @@ private:
             KLOGE("display", "the display offers no modes");
             return false;
         }
-        // A plane that can show this display.
-        uint32_t np = 0;
-        vkGetPhysicalDeviceDisplayPlanePropertiesKHR(phys_, &np, nullptr);
-        std::vector<VkDisplayPlanePropertiesKHR> planes(np);
-        vkGetPhysicalDeviceDisplayPlanePropertiesKHR(phys_, &np, planes.data());
-        uint32_t plane = UINT32_MAX;
-        for (uint32_t i = 0; i < np && plane == UINT32_MAX; i++) {
-            if (planes[i].currentDisplay != VK_NULL_HANDLE && planes[i].currentDisplay != display_)
-                continue;
-            uint32_t nd = 0;
-            vkGetDisplayPlaneSupportedDisplaysKHR(phys_, i, &nd, nullptr);
-            std::vector<VkDisplayKHR> ds(nd);
-            vkGetDisplayPlaneSupportedDisplaysKHR(phys_, i, &nd, ds.data());
-            for (VkDisplayKHR d : ds)
-                if (d == display_)
-                    plane = i;
-        }
-        if (plane == UINT32_MAX) {
+        surface_ = make_display_surface(ctx_.vk_instance(), phys_, display_, *mode, &cur_);
+        if (!surface_) {
             KLOGE("display", "no display plane available");
             return false;
         }
-        VkDisplaySurfaceCreateInfoKHR ci{};
-        ci.sType = VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR;
-        ci.displayMode = mode->displayMode;
-        ci.planeIndex = plane;
-        ci.planeStackIndex = planes[plane].currentStackIndex;
-        ci.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-        ci.alphaMode = VK_DISPLAY_PLANE_ALPHA_OPAQUE_BIT_KHR;
-        ci.globalAlpha = 1.0f;
-        ci.imageExtent = mode->parameters.visibleRegion;
-        if (vkCreateDisplayPlaneSurfaceKHR(ctx_.vk_instance(), &ci, nullptr, &surface_) != VK_SUCCESS) {
-            KLOGE("display", "vkCreateDisplayPlaneSurfaceKHR failed");
-            return false;
-        }
         mode_handle_ = mode->displayMode;
-        cur_ = {int(ci.imageExtent.width), int(ci.imageExtent.height), mode->parameters.refreshRate / 1000.0};
         KLOGI("display", "output %dx%d @ %.3f Hz", cur_.width, cur_.height, cur_.refresh);
         return true;
     }
@@ -345,6 +385,7 @@ private:
 
     GpuContext &ctx_;
     int index_;
+    std::string wanted_, name_;
     VkPhysicalDevice phys_ = VK_NULL_HANDLE;
     VkDisplayKHR display_ = VK_NULL_HANDLE;
     VkDisplayModeKHR mode_handle_ = VK_NULL_HANDLE;
@@ -366,9 +407,9 @@ std::vector<const char *> display_instance_extensions()
     return {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME};
 }
 
-std::unique_ptr<OutputSink> prepare_display(GpuContext &ctx, int index, DisplayMode want)
+std::unique_ptr<OutputSink> prepare_display(GpuContext &ctx, int index, const std::string &name, DisplayMode want)
 {
-    auto d = std::make_unique<DisplaySink>(ctx, index);
+    auto d = std::make_unique<DisplaySink>(ctx, index, name);
     if (!d->prepare(want))
         return nullptr;
     return d;
@@ -376,6 +417,8 @@ std::unique_ptr<OutputSink> prepare_display(GpuContext &ctx, int index, DisplayM
 
 VkSurfaceKHR display_surface(OutputSink *d) { return static_cast<DisplaySink *>(d)->surface(); }
 VkPhysicalDevice display_device(OutputSink *d) { return static_cast<DisplaySink *>(d)->physical_device(); }
+VkDisplayKHR display_handle(OutputSink *d) { return static_cast<DisplaySink *>(d)->handle(); }
+const std::string &display_name(OutputSink *d) { return static_cast<DisplaySink *>(d)->display(); }
 bool finish_display(OutputSink *d) { return d && static_cast<DisplaySink *>(d)->finish(); }
 
 } // namespace kestrel

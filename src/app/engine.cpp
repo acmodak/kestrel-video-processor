@@ -8,6 +8,7 @@
 #include "io/remote_keys.hpp"
 #ifdef KESTREL_WITH_WAYLAND
 #include "io/kodi_host.hpp"
+#include "io/display_planes.hpp"
 #include "io/png_writer.hpp"
 #endif
 
@@ -173,6 +174,7 @@ Engine::~Engine()
     }
     recs_.clear();
     source_.reset();
+    sound_ports_.reset();
     sink_.reset();
     synth_.reset();
     analyzer_.reset();
@@ -284,7 +286,7 @@ bool Engine::init()
     if (out.sink == "display") {
         if (!ctx_->create_instance(display_instance_extensions()))
             return false;
-        auto d = prepare_display(*ctx_, out.display_index, want);
+        auto d = prepare_display(*ctx_, out.display_index, out.display_name, want);
         if (!d)
             return false;
         if (!ctx_->create_device(display_surface(d.get()), opt_.allow_software_gpu, opt_.gpu_name,
@@ -293,6 +295,9 @@ bool Engine::init()
         if (!finish_display(d.get()))
             return false;
         sink_ = std::move(d);
+        display_name_ = display_name(sink_.get());
+        sound_ports_ = std::make_unique<SoundPorts>(ctx_.get(), display_handle(sink_.get()));
+        sound_ports_->set_light(settings_.audio.light_ports);
     } else if (out.sink == "window") {
 #ifdef KESTREL_WITH_X11
         if (!ctx_->create_instance(window_instance_extensions()))
@@ -603,6 +608,8 @@ void Engine::apply_settings_if_changed()
     }
     update_remote();
     update_kodi_host();
+    if (sound_ports_)
+        sound_ports_->set_light(settings_.audio.light_ports);
     // Game mode: no look-ahead and no interpolation, so the picture leaves as
     // soon as it arrives. Auto: capture input above 30 fps (consoles, PCs).
     {
@@ -662,8 +669,8 @@ void Engine::apply_settings_if_changed()
     // Track changes on the open film.
     if (source_ && open_input_.source == "file" && !reopen_) {
         const auto &a = settings_.audio, &b = applied_audio_;
-        if (a.track != b.track || a.languages != b.languages) {
-            reopen_ = true; // a new audio decoder: reopen and continue where we were
+        if (a.track != b.track || a.languages != b.languages || a.device != b.device || a.passthrough != b.passthrough) {
+            reopen_ = true; // a new audio decoder or output: reopen and continue where we were
             resume_at_ = position_.load();
         }
         const auto &s = settings_.subtitles, &o = applied_subs_;
@@ -3068,6 +3075,15 @@ static json delay_json(const DelayMeter &m, DelayFrom from)
 
 json Engine::status_json()
 {
+    // null: no direct display output. `lit`: displays lit black for sound.
+    json sound_ports = nullptr;
+    if (sound_ports_) {
+        const auto s = sound_ports_->state();
+        json ports = json::array();
+        for (auto &p : s.ports)
+            ports.push_back({{"device", p.device}, {"screen", p.screen}});
+        sound_ports = {{"ports", ports}, {"lit", s.lit}};
+    }
     std::lock_guard<std::mutex> lk(status_m_);
     const auto m = sink_ ? sink_->mode() : DisplayMode{};
     auto cs = clock_.status();
@@ -3094,7 +3110,8 @@ json Engine::status_json()
                                  {"temp_c", idle_card_->temp_c >= 0 ? json(idle_card_->temp_c) : json(nullptr)},
                                  {"pcie_gen", idle_card_->pcie_gen}, {"pcie_lanes", idle_card_->pcie_lanes}}},
         {"output", {{"sink", sink_ ? sink_->name() : ""}, {"width", m.width}, {"height", m.height},
-                    {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}}},
+                    {"refresh", m.refresh}, {"gpu", ctx_ ? ctx_->device_name() : ""}, {"display", display_name_}}},
+        {"sound_ports", sound_ports},
         {"clock", {{"mode", clock_name(cs.mode)}, {"drift_ppm", cs.drift_ppm}, {"latency", cs.latency}}},
         {"counters", {{"ingested", counters_.ingested}, {"presented", counters_.presented},
                       {"synthesized", counters_.synthesized}, {"blended", counters_.blended}, {"flow_late", counters_.flow_late},

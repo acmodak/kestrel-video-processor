@@ -51,7 +51,8 @@ std::unique_ptr<OutputSink> make_null_sink(GpuContext &ctx, DisplayMode m, bool 
 
 // Direct display output (VK_KHR_display, no window system). Two steps because
 // the Vulkan device must be created for the display's surface.
-std::unique_ptr<OutputSink> prepare_display(GpuContext &ctx, int display_index, DisplayMode want);
+std::unique_ptr<OutputSink> prepare_display(GpuContext &ctx, int display_index, const std::string &display_name,
+                                            DisplayMode want);
 VkSurfaceKHR display_surface(OutputSink *display);
 VkPhysicalDevice display_device(OutputSink *display);
 bool finish_display(OutputSink *display);

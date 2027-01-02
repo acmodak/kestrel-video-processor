@@ -265,6 +265,9 @@ struct SubtitleSettings {
 
 struct AudioSettings {
     std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
+    // Light the graphics card's other connected HDMI / DisplayPort outputs with
+    // a black picture: without one, a port to a receiver carries no sound.
+    bool light_ports = false;
     bool passthrough = true;             // send DD / DD+ / DTS / TrueHD / DTS-HD as bitstream
     float delay_ms = 0;                  // lip sync: positive delays the sound
     std::string languages;               // preferred audio languages, e.g. "en, ja" ("" = the file's default)
@@ -293,6 +296,9 @@ struct OutputSettings {
     std::string sink = "display";        // display | y4m | null
     std::string path;                    // y4m output path
     int display_index = 0;
+    // The display for the picture, by (part of) its name as the log lists them.
+    // Empty, or not connected: number display_index.
+    std::string display_name;
     int max_frames = 0;                  // stop after this many output frames (0: never)
     // Finished frames the display queue holds: each frame is rendered this many
     // refreshes ahead, so a slow frame is absorbed instead of shown late. Each

@@ -32,6 +32,7 @@
 #include "interp/flow.hpp"
 #include "io/remote_input.hpp"
 #include "io/sink.hpp"
+#include "io/sound_ports.hpp"
 #include "io/source.hpp"
 
 #include <atomic>
@@ -216,6 +217,8 @@ private:
     std::unique_ptr<Analyzer> analyzer_;
     std::unique_ptr<Synthesizer> synth_;
     std::unique_ptr<OutputSink> sink_;
+    std::unique_ptr<SoundPorts> sound_ports_; // direct display output only
+    std::string display_name_;                // the display the picture is on
     std::unique_ptr<VideoSource> source_;
     CpuLatencyHold cpu_latency_;   // held while a source plays on a display
     SourceInfo src_info_;

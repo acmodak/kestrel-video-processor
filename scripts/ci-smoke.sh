@@ -1617,6 +1617,53 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+say "Direct display output: picture by name, other port lit for sound (pretend displays)"
+if command -v gcc >/dev/null && gcc -shared -fPIC -o "$WORK/fake.so" "$ROOT/tests/fake_displays.c" -ldl -lpthread; then
+    both() { printf 'RECEIVER (HDMI-1)\nSCREEN 4K (HDMI-0)\n' >"$WORK/displays"; }
+    both
+    FAKE_DISPLAYS="$WORK/displays" LD_PRELOAD="$WORK/fake.so" "$K" -c /dev/null --socket "$WORK/fd.sock" -i "file:$CLIP" \
+        -o display -s '{"display":{"width":640,"height":360},"input":{"loop":true},"output":{"display_name":"screen 4k"},"audio":{"light_ports":true}}' \
+        >"$WORK/fd.log" 2>&1 &
+    FDPID=$!
+    # Waits up to 15 s until the lit ports are as given (a JSON list).
+    lit() {
+        python3 - "$ROOT/ui" "$WORK/fd.sock" "$1" "${2:-}" <<'PY'
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+from kestrel_ui.engine_client import EngineClient, EngineError
+e = EngineClient(sys.argv[2], timeout=5)
+want, end, s = json.loads(sys.argv[3]), time.time() + 15, None
+while time.time() < end:
+    try:
+        if sys.argv[4]:
+            e.call("set_settings", patch=json.loads(sys.argv[4]))
+            sys.argv[4] = ""
+        s = e.call("status")["status"]
+        if s["sound_ports"]["lit"] == want and s["output"]["display"] == "SCREEN 4K (HDMI-0)":
+            sys.exit(0)
+    except EngineError:
+        pass
+    time.sleep(0.3)
+print(s and (s["output"], s["sound_ports"]))
+sys.exit(1)
+PY
+    }
+    ALL='["RECEIVER (HDMI-1)"]'
+    lit "$ALL" && pass "picture on the named screen, the other port lit" || fail "displays: wrong ports"
+    echo 'SCREEN 4K (HDMI-0)' >"$WORK/displays"; lit '[]' && pass "unplugged: let go" || fail "displays: unplugging"
+    both; lit "$ALL" && pass "plugged in again: lit again" || fail "displays: plugging in again"
+    for m in 1920,1080,true 640,360,false 1920,1080,true; do
+        IFS=, read -r w h up <<<"$m"
+        lit "$ALL" "{\"display\":{\"width\":$w,\"height\":$h},\"scaling\":{\"upscale\":$up}}" || fail "displays: mode switch"
+        sleep 0.5
+    done
+    lit '[]' '{"audio":{"light_ports":false}}' && pass "switched off" || fail "displays: switching off"
+    kill "$FDPID" 2>/dev/null; wait "$FDPID" && pass "no plane used twice, clean exit" || { fail "displays: kestreld crashed"; tail -5 "$WORK/fd.log"; }
+else
+    echo "no C compiler: skipped"
+fi
+
+# ---------------------------------------------------------------------------
 say "Bitstream audio round trip (IEC 61937)"
 for pair in ac3:ac3 dca:dts eac3:eac3; do
     enc=${pair%%:*}; ext=${pair##*:}

@@ -119,6 +119,9 @@
  "audio.languages": {
   "type": "string"
  },
+ "audio.light_ports": {
+  "type": "bool"
+ },
  "audio.passthrough": {
   "type": "bool"
  },
@@ -640,6 +643,9 @@
   "max": 1.0,
   "min": -1.0,
   "type": "float"
+ },
+ "output.display_name": {
+  "type": "string"
  },
  "output.max_frames": {
   "max": 1073741824,
