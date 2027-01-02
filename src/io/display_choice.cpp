@@ -27,12 +27,50 @@ int choose_display(const std::vector<std::string> &names, const std::string &wan
     return index >= 0 && index < int(names.size()) ? index : -1;
 }
 
+std::string socket_of(const std::string &name)
+{
+    const size_t a = name.rfind('(');
+    return a != std::string::npos && name.back() == ')' ? name.substr(a + 1, name.size() - a - 2) : "";
+}
+
+std::string sound_device(const std::vector<SoundPort> &ports, const std::string &screen, const std::string &device)
+{
+    const SoundPort *one = nullptr;
+    if (!screen.empty())
+        for (auto &p : ports)
+            if (p.screen == screen) {
+                if (one || p.device == device)
+                    return device;
+                one = &p;
+            }
+    return one ? one->device : device;
+}
+
 std::string hdmi_device(const std::string &card, const std::string &pcm_id)
 {
     if (card.empty() || pcm_id.size() < 6 || pcm_id.compare(0, 5, "HDMI ") != 0 ||
         !std::all_of(pcm_id.begin() + 5, pcm_id.end(), [](unsigned char c) { return std::isdigit(c); }))
         return "";
     return "hdmi:CARD=" + card + ",DEV=" + pcm_id.substr(5);
+}
+
+bool parse_hdmi_device(const std::string &device, std::string *card, unsigned *number)
+{
+    if (device.rfind("hdmi:", 0) != 0)
+        return false;
+    card->clear();
+    *number = 0;
+    for (size_t at = 5; at < device.size();) {
+        const size_t end = std::min(device.find(',', at), device.size());
+        const std::string arg = device.substr(at, end - at);
+        if (arg.rfind("CARD=", 0) == 0)
+            *card = arg.substr(5);
+        else if (arg.rfind("DEV=", 0) == 0 && arg.size() > 4 && arg.size() < 7 &&
+                 std::all_of(arg.begin() + 4, arg.end(), [](unsigned char c) { return std::isdigit(c); }))
+            *number = unsigned(std::stoi(arg.substr(4)));
+        at = end + 1;
+    }
+    return !card->empty();
 }
 
 int PlaneClaims::claim(uint64_t display, const std::vector<uint32_t> &usable)

@@ -354,7 +354,7 @@
     // A screen and a receiver, each on its own cable.
     const lit = !!settings.audio.light_ports;
     st.output.display = "Projector (HDMI-0)";
-    st.sound_ports = { lit: lit ? ["AV receiver (HDMI-1)"] : [], ports: [
+    st.sound_ports = { screens: ["Projector (HDMI-0)", "AV receiver (HDMI-1)"], lit: lit ? ["AV receiver (HDMI-1)"] : [], ports: [
       { device: "hdmi:CARD=NVidia,DEV=0", screen: "Projector" },
       { device: "hdmi:CARD=NVidia,DEV=1", screen: lit ? "AV receiver" : "" }] };
     return st;

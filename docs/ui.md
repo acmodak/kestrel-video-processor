@@ -721,8 +721,8 @@ receiver (see `docs/capture.md`).
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Turn on the port to the receiver | on / off | off | For a receiver on its own cable from the graphics card. HDMI carries sound only together with a picture, so Kestrel sends a black 1080p one to every connected port that does not show the film. It also keeps the film on the screen it is on now, by name (`output.display_name`). Direct display output only. |
-| Send it to | connected screens and receivers | | Sets the audio device by what is connected. |
+| Turn on the port to the receiver | on / off | off | For a receiver on its own cable from the graphics card. HDMI carries sound only together with a picture, so Kestrel sends a still 1080p one, a small Kestrel panel on black, to every connected port that does not show the film. It also keeps the film on the screen it is on now, by name (`output.display_name`). Direct display output only. |
+| Send it to | connected screens and receivers | | Where the sound goes, by the name of what is connected (`audio.screen`): the number of its port can change. |
 | Audio device | ALSA name | default | The HDMI output, e.g. `hdmi:CARD=NVidia,DEV=0`. `aplay -L` on the box lists the names. |
 | Bitstream | on / off | on | Send Dolby Digital, DD+, TrueHD (Atmos), DTS and DTS-HD MA untouched for the receiver to decode. Off: decode to PCM on the box. |
 | Lip sync | −500 to 500 ms | 0 | Positive delays the sound. Use it to match the display's and receiver's own delays. |
