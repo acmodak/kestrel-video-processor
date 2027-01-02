@@ -97,8 +97,11 @@ What Kestrel does with the menus:
    - **Audio:** set the output device away from the HDMI device Kestrel uses
      (`audio.device`), or Kodi and Kestrel will fight over it; turn GUI sounds
      off.
-   - **Services → Control:** if you enable Kodi's web server, use port 8081
-     (Kestrel's web UI has 8080).
+   - **Services → Control:** Kodi's web server is for apps and drivers that
+     need it. Kestrel's web UI has port 8080, so `kestrel-kodi.service` moves
+     Kodi's from 8080 to 8081 before it starts; another port chosen in Kodi
+     stays. The web server itself stays off until you turn it on. (Kodi on a
+     desktop: set 8081 yourself.)
 
 ### Films on a NAS
 
