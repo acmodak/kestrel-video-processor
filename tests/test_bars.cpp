@@ -90,6 +90,43 @@ TEST(bars_dark_sides_are_not_bars)
     CHECK_NEAR(f.current().aspect(16.0f / 9.0f), 2.34, 0.02);
 }
 
+// Lit rows y0..y1 on black, in every `step`th column.
+static FrameStats rows_on_black(int y0, int y1, int step = 1)
+{
+    AnalysisImage im;
+    im.width = 192;
+    im.height = 108;
+    im.rgba.assign(size_t(im.width) * im.height * 4, 0.0f);
+    for (int y = y0; y < y1; y++)
+        for (int x = 0; x < im.width; x += step)
+            for (int c = 0; c < 3; c++)
+                im.rgba[(size_t(y) * im.width + x) * 4 + c] = pq_from_nits(80);
+    return measure_frame(im);
+}
+
+TEST(bars_uneven_dark_parts_do_not_move_the_picture)
+{
+    // A caption low or high on black as the first frame of a file.
+    for (int y : {20, 76}) {
+        BarDetector d;
+        const ActiveArea &a = d.update(rows_on_black(y, y + 4, 4));
+        CHECK_NEAR(a.top, a.bottom, 1e-6);
+        // The film after it is taken as it is, at once.
+        CHECK_NEAR(d.update(letterbox(0)).top, 0.0, 1e-6);
+    }
+    // A scope film whose lower half is black for a while keeps its shape.
+    BarDetector f;
+    f.update(letterbox(14));
+    for (int i = 0; i < 20; i++)
+        f.update(rows_on_black(14, 60));
+    CHECK_NEAR(f.current().top, 14.0 / 108, 1e-6);
+    CHECK_NEAR(f.current().bottom, 14.0 / 108, 1e-6);
+    // Bars that differ by a line or two are still bars.
+    ActiveArea a = BarDetector().detect(rows_on_black(14, 108 - 16));
+    CHECK_NEAR(a.top, 14.0 / 108, 1e-6);
+    CHECK_NEAR(a.bottom, 16.0 / 108, 1e-6);
+}
+
 TEST(bars_hysteresis_grow_now_shrink_later)
 {
     BarDetectorParams p;

@@ -41,6 +41,12 @@ ActiveArea BarDetector::detect(const FrameStats &st) const
     int bot = 0;
     while (bot < h / 2 && (is_black(h - 1 - bot) || is_text(h - 1 - bot)))
         bot++;
+    // Letterbox bars are about the same height. When one dark part is clearly
+    // taller, the rest of it belongs to the picture (a caption on black, a scene
+    // with a black floor): cropping it would move the picture up or down.
+    const int edge = std::max(2, h / 50);
+    if (std::abs(top - bot) > edge)
+        top = bot = std::min(top, bot);
 
     // Subtitle band: text rows within the bars.
     int s0 = -1, s1 = -1;
@@ -60,7 +66,6 @@ ActiveArea BarDetector::detect(const FrameStats &st) const
     // and below. Anything else is a shot against black: cropping its dark sides
     // would make the picture jump and read too narrow. (A picture with bars all
     // round is then taken as letterboxed only: nothing is lost.)
-    const int edge = std::max(2, h / 50);
     if ((top >= edge && bot >= edge) || std::abs(left - right) > 2)
         left = right = 0;
 
