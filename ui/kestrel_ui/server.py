@@ -67,6 +67,14 @@
     POST /api/system/restart/<unit>   kestreld | kestrel-ui | kestrel-kodi (also starts it)
     POST /api/system/restart-all      engine, Kodi if it is on, then the web UI
     POST /api/system/reboot           the whole box (a second after answering)
+    GET  /api/shares            network shares (never their passwords), whether each is mounted or
+                                why not, other network mounts, state of Kodi's sources; see shares.py
+    POST /api/shares            add one and mount it: {"kind": "nfs"|"smb"|"folder", "name", "host",
+                                "path", "user", "password", "domain", "write", "category", "folder_names"}
+    POST /api/shares/item/<id>  change one (without "password": the old one is kept)
+    DELETE /api/shares/item/<id>  unmount it and take it out of Kodi
+    POST /api/shares/browse     {"kind", "host", "user", "password"}: what the NAS offers
+    POST /api/shares/retry      try again to mount what is not mounted
 
 Standard library only, so it runs on a minimal system.
 """
@@ -93,6 +101,7 @@ from .png import encode_rgb
 from .profiles import Profiles
 from .load import Load
 from .remote_debug import RemoteDebug
+from . import shares as sh
 from .system import System
 
 WEB_DIR = os.path.join(os.path.dirname(__file__), "web")  # built from web/ (React); see docs/build.md
@@ -157,8 +166,9 @@ def _shared(r):
 
 class Api:
     def __init__(self, engine, profiles, luts=None, store=None, room=None, automation=None, auth=None,
-                 daily=None, remote_debug=None, load=None, system=None):
+                 daily=None, remote_debug=None, load=None, system=None, shares=None):
         self.engine = engine
+        self.shares = shares  # shares.Shares (or None)
         self.system = system  # system.System (or None)
         self.load = load  # load.Load (or None)
         self.remote_debug = remote_debug  # remote_debug.RemoteDebug (or None)
@@ -400,6 +410,24 @@ class Api:
                     return 200, self.system.restart_all()
                 if len(parts) == 2 and parts[1] == "reboot" and method == "POST":
                     return 200, self.system.reboot()
+            except PermissionError as e:
+                return 403, {"error": str(e)}
+        if head == "shares" and self.shares:
+            try:
+                if len(parts) == 1 and method == "GET":
+                    return 200, self.shares.info()
+                if len(parts) == 1 and method == "POST":
+                    return 200, {"id": self.shares.put(body)}
+                if len(parts) == 2 and method == "POST" and parts[1] == "browse":
+                    return 200, self.shares.browse(body)
+                if len(parts) == 2 and method == "POST" and parts[1] == "retry":
+                    self.shares.apply()
+                    return 200, {"retrying": True}
+                if len(parts) == 3 and method == "POST" and parts[1] == "item":
+                    return 200, {"id": self.shares.put(body, parts[2])}
+                if len(parts) == 3 and method == "DELETE" and parts[1] == "item":
+                    self.shares.delete(parts[2])
+                    return 200, {"deleted": parts[2]}
             except PermissionError as e:
                 return 403, {"error": str(e)}
         if head == "load" and len(parts) == 1 and method == "GET":
@@ -657,8 +685,14 @@ def serve(socket_path, bind, port, profiles_dir, luts_dir="/var/lib/kestrel/luts
     threading.Thread(target=daily.run, daemon=True).start()
     load = Load()
     load.start()
+    system = System()
+    shares = sh.Shares(state_dir, system)
+    # Kodi's sources: again its own engine connection.
+    watcher = EngineClient(socket_path)
+    threading.Thread(target=sh.Kodi(shares, system, lambda: watcher.call("status")["status"]["playback"]).watch,
+                     daemon=True).start()
     api = Api(EngineClient(socket_path), profiles, Luts(luts_dir), bk.Store(state_dir, profiles, room=room),
-              room, automation, auth, daily, RemoteDebug(state_dir), load, System())
+              room, automation, auth, daily, RemoteDebug(state_dir), load, system, shares)
     threading.Thread(target=_daily_backups, args=(api,), daemon=True).start()
     httpd = ThreadingHTTPServer((bind, port), make_handler(api))
     log.info("web UI on http://%s:%d/ (engine: %s)", bind, port, socket_path)

@@ -17,6 +17,7 @@ import { Projector } from "./Projector";
 import { Room } from "./Room";
 import { Security } from "./Security";
 import { Shape, ShapeFollowers, ShapePreview } from "./Shape";
+import { Shares } from "./Shares";
 import { FrameFacts, Status } from "./Status";
 import { Subtitles } from "./Subtitles";
 import { System } from "./System";
@@ -49,6 +50,7 @@ export const PAGES: Page[] = [
   { id: "room", title: "Room", section: "Set-up", render: () => <Room /> },
   { id: "audio", title: "Audio", section: "Set-up", render: () => <Audio /> },
   { id: "subs", title: "Subtitles", section: "Set-up", render: () => <Subtitles /> },
+  { id: "shares", title: "Network shares", section: "Set-up", render: () => <Shares /> },
   { id: "patterns", title: "Patterns", section: "Set-up", render: () => <Patterns />, graphs: "waveform" },
   { id: "cal", title: "Calibration", section: "Set-up", render: () => <Calibration />, graphs: "waveform" },
 

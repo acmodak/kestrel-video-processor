@@ -11,7 +11,7 @@
 [Unit]
 Description=Kodi for Kestrel (its menus are shown through Kestrel)
 # Kestrel provides the socket Kodi connects to, and has the display first.
-After=network-online.target kestreld.service
+After=network-online.target kestreld.service kestrel-shares.service
 Wants=network-online.target
 
 [Service]
@@ -38,6 +38,10 @@ ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/userdata" && { [ -e "$$HOME/.kod
 # The "Kestrel" add-on (opens Kestrel's menu over Kodi's), kept up to date
 # with the package. Kodi lists a new add-on as disabled: enable it once.
 ExecStartPre=/bin/sh -c 'mkdir -p "$$HOME/.kodi/addons" && rm -rf "$$HOME/.kodi/addons/script.kestrel.osd" && cp -r @KESTREL_DATA_DIR@/kodi/script.kestrel.osd "$$HOME/.kodi/addons/"'
+# Network shares from the web UI: into Kodi's sources, with their category.
+# Kodi writes these files itself while it runs, so before it starts. "-": Kodi
+# starts anyway.
+ExecStartPre=-/bin/sh -c 'cd @KESTREL_DATA_DIR@/ui && PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 -m kestrel_ui.kodi_sources --userdata "$$HOME/.kodi/userdata"'
 # Kestrel makes the socket at start-up (direct display output, Kodi runs in =
 # kestrel); wait for it rather than fail and restart.
 ExecStartPre=/bin/sh -c 'for i in $$(seq 300); do [ -S "$$WAYLAND_DISPLAY" ] && exit 0; sleep 1; done; echo "no $$WAYLAND_DISPLAY: is kestreld running, with Kodi runs in = kestrel?"; exit 1'

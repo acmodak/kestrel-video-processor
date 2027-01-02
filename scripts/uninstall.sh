@@ -25,7 +25,8 @@
 #   --dry-run           print what would be done, change nothing
 #   --root DIR          act on a system image under DIR (tests); no systemctl
 #
-# Never touched: the NVIDIA driver, DeckLink driver, mounts, fstab, deps/ (the
+# Network shares mounted from the web UI are unmounted (the list stays with the
+# settings). Never touched: the NVIDIA driver, DeckLink driver, fstab, deps/ (the
 # ncnn build), the kestrel user (it may own files elsewhere: 'userdel kestrel'),
 # the desktop install.sh stopped ('systemctl enable --now display-manager').
 # Installed from the .deb packages instead? Use apt remove / apt purge.
@@ -122,7 +123,7 @@ else
     PREFIX=${PREFIX:-/usr/local}
     if [[ "$PREFIX" == /usr ]]; then warn "Kestrel found in /usr with no install list: removing the known files there"; fi
     FILES=("$PREFIX/bin/kestreld" "$PREFIX/bin/kestrel-play" "$PREFIX/bin/kestrel-rife-engine"
-           "$PREFIX"/lib/systemd/system/{kestreld,kestrel-ui,kestrel-kodi,kestrel-rife-engine}.service
+           "$PREFIX"/lib/systemd/system/{kestreld,kestrel-ui,kestrel-kodi,kestrel-rife-engine,kestrel-shares}.service
            "$PREFIX/lib/udev/rules.d/60-kestrel.rules" "$PREFIX/share/polkit-1/rules.d/60-kestrel.rules")
 fi
 PREFIX=${PREFIX:-/usr/local}
@@ -157,6 +158,11 @@ say "Stopping Kestrel"
 for u in kestrel-kodi kestrel-ui kestreld; do
     sysctl_ disable --now "$u" 2>/dev/null
 done
+if [[ $SYSTEMD -eq 1 && -f "$PREFIX/share/kestrel/ui/kestrel_ui/mount_shares.py" ]]; then
+    do_ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PREFIX/share/kestrel/ui" \
+        python3 -m kestrel_ui.mount_shares --clear || warn "network shares are still mounted under /mnt/kestrel"
+    sysctl_ stop kestrel-shares
+fi
 
 # ---- back up (purge) -----------------------------------------------------------
 if [[ $PURGE -eq 1 && $BACKUP -eq 1 ]]; then
@@ -171,6 +177,8 @@ if [[ $PURGE -eq 1 && $BACKUP -eq 1 ]]; then
     if [[ ${#PARTS[@]} -gt 0 ]]; then
         say "Backing up settings to $OUT"
         do_ mkdir -p "$HOME_DIR"
+        # Passwords (network shares, projector) are in there.
+        do_ install -m 600 /dev/null "$OUT"
         do_ tar czf "$OUT" -C "${R:-/}" "${PARTS[@]}"
         if [[ $DRY -eq 0 && -n "${SUDO_USER:-}" && -z "$R" ]]; then chown "$SUDO_USER": "$OUT"; fi
         echo "restore: sudo tar xzf $OUT -C /"

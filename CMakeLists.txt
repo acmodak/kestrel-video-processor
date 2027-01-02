@@ -356,7 +356,7 @@ if(KESTREL_WITH_TENSORRT AND NOT KESTREL_TENSORRT_STUBS)
   set(KESTREL_TENSORRT_RUNTIME_DIR "${TENSORRT_DIR}")
 endif()
 foreach(f kestreld.service kestrel-ui.service kestrel-kodi.service kestrel-rife-engine.service
-        kestrel-play kestrel-rife-engine kodi/playercorefactory.xml)
+        kestrel-shares.service kestrel-play kestrel-rife-engine kodi/playercorefactory.xml)
   configure_file(packaging/${f}.in ${CMAKE_BINARY_DIR}/packaging/${f} @ONLY)
 endforeach()
 
@@ -367,6 +367,7 @@ install(PROGRAMS ${CMAKE_BINARY_DIR}/packaging/kestrel-play ${CMAKE_BINARY_DIR}/
 install(PROGRAMS packaging/kestrel-update DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/packaging/kestreld.service ${CMAKE_BINARY_DIR}/packaging/kestrel-ui.service
         ${CMAKE_BINARY_DIR}/packaging/kestrel-kodi.service ${CMAKE_BINARY_DIR}/packaging/kestrel-rife-engine.service
+        ${CMAKE_BINARY_DIR}/packaging/kestrel-shares.service
         DESTINATION lib/systemd/system)
 # Lets the kestrel group hold a CPU latency limit (core/realtime.hpp).
 install(FILES packaging/udev/60-kestrel.rules DESTINATION lib/udev/rules.d)

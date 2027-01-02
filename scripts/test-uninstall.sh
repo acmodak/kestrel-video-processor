@@ -29,7 +29,7 @@ make_image() {
         sed "s|^$T/img||" "$BUILD/install_manifest.txt" >"$T/list"
     else
         for f in bin/kestreld bin/kestrel-play bin/kestrel-rife-engine lib/systemd/system/kestreld.service \
-                 lib/systemd/system/kestrel-rife-engine.service \
+                 lib/systemd/system/kestrel-rife-engine.service lib/systemd/system/kestrel-shares.service \
                  lib/systemd/system/kestrel-ui.service lib/systemd/system/kestrel-kodi.service \
                  lib/udev/rules.d/60-kestrel.rules lib/kestrel/libkestrel-rife-ncnn.so \
                  share/kestrel/kestrel.json share/kestrel/ui/kestrel_ui/web/index.html \
@@ -82,6 +82,7 @@ absent /usr/local/bin/kestreld
 absent /usr/local/bin/kestrel-play
 absent /usr/local/bin/kestrel-rife-engine
 absent /usr/local/lib/systemd/system/kestrel-rife-engine.service
+absent /usr/local/lib/systemd/system/kestrel-shares.service
 absent /usr/local/lib/systemd/system/kestreld.service
 absent /usr/local/share/kestrel
 absent /usr/local/lib/kestrel

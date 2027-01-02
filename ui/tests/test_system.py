@@ -163,5 +163,14 @@ class SystemApiTest(unittest.TestCase):
         self.assertIn("polkitd", out["error"])
 
 
+class RuleTest(unittest.TestCase):
+    def test_closed_rules_folder(self):
+        """Ubuntu 26.04: rules.d cannot be looked into; that is not "missing"."""
+        from unittest import mock
+        with mock.patch("os.stat", side_effect=PermissionError):
+            self.assertTrue(System(run=Fake(), rules=["/etc/polkit-1/rules.d/60-kestrel.rules"]).status()["allowed"])
+        self.assertFalse(System(run=Fake(), rules=["/nonexistent/x"]).status()["allowed"])
+
+
 if __name__ == "__main__":
     unittest.main()

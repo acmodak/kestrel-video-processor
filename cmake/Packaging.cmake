@@ -41,8 +41,9 @@ set(CPACK_DEBIAN_PACKAGE_CONTROL_STRICT_PERMISSION ON)
 set(CPACK_DEBIAN_KESTREL_PACKAGE_NAME kestrel)
 set(CPACK_DEBIAN_KESTREL_PACKAGE_SHLIBDEPS ON)   # library dependencies worked out from kestreld
 set(CPACK_DEBIAN_KESTREL_PACKAGE_DEPENDS "python3, fonts-dejavu-core, passwd")
-# python3-pil: smaller previews in the web UI (JPEG); polkitd: restart/reboot buttons (System page)
-set(CPACK_DEBIAN_KESTREL_PACKAGE_RECOMMENDS "python3-pil, polkitd")
+# python3-pil: smaller previews in the web UI (JPEG); polkitd: restart/reboot buttons (System page);
+# nfs-common, cifs-utils, smbclient: network shares (Network shares page)
+set(CPACK_DEBIAN_KESTREL_PACKAGE_RECOMMENDS "python3-pil, polkitd, nfs-common, cifs-utils, smbclient")
 set(CPACK_DEBIAN_KESTREL_PACKAGE_SUGGESTS "kestrel-tensorrt, kestrel-ncnn, kodi")
 set(CPACK_DEBIAN_KESTREL_DESCRIPTION "Real-time HDR video processor for projectors
 Kestrel plays films (launched from Kodi) and processes HDMI capture

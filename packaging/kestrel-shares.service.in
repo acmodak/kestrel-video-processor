@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Mounts the NFS and SMB shares set up in the web UI (Network shares) under
+# /mnt/kestrel. Pulled in by kestreld.service, so it needs no enabling; the web
+# UI restarts it when the list changes. Does nothing without shares. It only
+# writes systemd mount units; systemd does the mounting.
+[Unit]
+Description=Mount Kestrel's network shares
+After=network-online.target
+Wants=network-online.target
+# The web UI may restart it often while shares are being set up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Unit files, mounts: root. The list is checked again (ui/kestrel_ui/shares.py).
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=@KESTREL_DATA_DIR@/ui
+RuntimeDirectory=kestrel-shares
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -m kestrel_ui.mount_shares
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+TimeoutStartSec=300
+# Stopped half-way by the next change of the list: not a failure.
+SuccessExitStatus=SIGTERM

@@ -120,7 +120,7 @@ stage (updated four times a second). Clicking a stage opens its settings.
 
 **Watch** comes first. Then the pages, grouped: **Picture** (input, tone
 mapping, shape, motion, geometry, display: the signal's path, in the order and
-with the names of the chain), **Set-up** (projector, room, audio, subtitles,
+with the names of the chain), **Set-up** (projector, room, audio, subtitles, network shares,
 patterns, calibration) and **System** (status, profiles & backups, security,
 services, logs, debug). Each page has its own address (`…/#geometry`), so it
 can be bookmarked. The page's colours (light, dark, or as the device) are set
@@ -782,6 +782,48 @@ proportions.
 On the remote: **S** (or a Subtitle key) cycles through the subtitle tracks
 and Off; **A** cycles the audio tracks.
 
+## Network shares
+
+Folders on a NAS or another computer, mounted on the box and given to Kodi.
+
+**Add a share** asks for the type (NFS, or SMB, which Samba and Windows use)
+and the NAS's address. **Find its shares** lists what the NAS offers; you can
+also type it. Then give it a name and say what is in it:
+
+| Category | In Kodi |
+|---|---|
+| Films, TV shows | A video source with the category set; Kodi looks up titles and posters (TMDB) |
+| Music videos | The same, but only videos with an `.nfo` file next to them enter the library |
+| Other videos | A video source shown as folders, not looked up: concerts, recordings |
+| Music | A music source, scanned into the music library |
+| Pictures | A picture source |
+| Not in Kodi | Only mounted |
+
+Shares are mounted in `/mnt/kestrel/<name>`, read-only unless **Allow changes**
+is on. A NAS that is off when the box starts is mounted when something on it is
+first opened. When a share cannot be mounted, the page says why.
+
+**Already mounted on the box** lists network folders mounted some other way,
+for example from `/etc/fstab`. **Add to Kodi** gives them to Kodi as they are.
+
+**Kodi** (the one inside Kestrel, `docs/kodi.md`) takes over its sources only
+when it starts, so Kestrel restarts it by itself about ten seconds after the
+last change, or after the film that is playing. Then Kodi scans the new folders
+into its library. Sources you made in Kodi are left alone. Removing a share
+takes its source out of Kodi; films already in the library stay there until you
+use Kodi's "Clean library".
+
+SMB passwords are kept in `/var/lib/kestrel/shares.json`, readable only by the
+`kestrel` user, and are never sent back to the browser. They are not part of
+backups. The web UI speaks plain HTTP: set a password (System > Security) and
+use a NAS account that can only read.
+
+The web UI itself cannot mount anything. It asks systemd to run
+`kestrel-shares.service`, which checks the list again and makes a mount of each
+entry, always without programs, devices or set-user-id files. Its log:
+`journalctl -u kestrel-shares`. It needs `nfs-common`, `cifs-utils` and
+`smbclient`, which `scripts/install.sh` installs and the package recommends.
+
 ## Calibration
 
 ![Calibration tab](img/ui/tab-cal.png)
@@ -992,8 +1034,8 @@ click; the page reconnects by itself after a web UI restart or a reboot.
 The web UI runs as the `kestrel` user, so it asks systemd, and polkit decides.
 Kestrel's polkit rule (`60-kestrel.rules`, installed by the package and by
 `scripts/install.sh`, which also installs `polkitd`) lets that user start or
-restart only these three services and reboot; not stop them, not power off,
-not touch any other service. Without polkitd or the rule the page says so and
+restart only these three services (and the one that mounts the network shares)
+and reboot; not stop them, not power off, not touch any other service. Without polkitd or the rule the page says so and
 the buttons answer 403.
 
 ## Logs
@@ -1120,6 +1162,12 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/system/restart/<unit>` | `kestreld`, `kestrel-ui` or `kestrel-kodi`: restart (or start). 403 when polkit doesn't allow it |
 | `POST /api/system/restart-all` | Engine, Kodi if switched on, then the web UI |
 | `POST /api/system/reboot` | Reboot the box (a second after answering) |
+| `GET /api/shares` | Network shares (`mounted`, `error`, `in_kodi`; never passwords), `others` mounted elsewhere, `kodi` state |
+| `POST /api/shares` | Add and mount: `{"kind": "nfs", "name": "Films", "host": "192.168.1.20", "path": "/mnt/pool/films", "category": "movies"}`; `smb` also takes `user`, `password`, `domain` |
+| `POST /api/shares/item/<id>` | Change one; without `password` the saved one stays |
+| `DELETE /api/shares/item/<id>` | Unmount it and take it out of Kodi |
+| `POST /api/shares/browse` | `{"kind", "host", "user", "password"}`: what the NAS offers |
+| `POST /api/shares/retry` | Try again what is not mounted |
 | `GET /api/layers` | `{"unsaved": bool, "base": bool, "base_differs": [setting paths]}` |
 | `POST /api/base` | Keep the current settings as the base |
 | `POST /api/base/restore` | Make the base settings active (Save keeps them) |
