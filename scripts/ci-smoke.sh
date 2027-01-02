@@ -1650,6 +1650,9 @@ PY
     }
     ALL='["RECEIVER (HDMI-1)"]'
     lit "$ALL" && pass "picture on the named screen, the other port lit" || fail "displays: wrong ports"
+    printf 'RECEIVER (HDMI-1)\nOTHER (HDMI-0)\nSCREEN 4K (HDMI-0)\n' >"$WORK/displays"; sleep 4
+    lit "$ALL" && grep -q "OTHER (HDMI-0) is in the socket" "$WORK/fd.log" && pass "a screen in the picture's socket is left alone" || fail "displays: lit the picture's socket"
+    both
     grep -q "lit for sound: Kestrel card" "$WORK/fd.log" && pass "the lit port shows Kestrel's card" || fail "displays: no card on the port"
     echo 'SCREEN 4K (HDMI-0)' >"$WORK/displays"; lit '[]' && pass "unplugged: let go" || fail "displays: unplugging"
     both; lit "$ALL" && pass "plugged in again: lit again" || fail "displays: plugging in again"

@@ -27,6 +27,25 @@ int choose_display(const std::vector<std::string> &names, const std::string &wan
     return index >= 0 && index < int(names.size()) ? index : -1;
 }
 
+std::string socket_of(const std::string &name)
+{
+    const size_t a = name.rfind('(');
+    return a != std::string::npos && name.back() == ')' ? name.substr(a + 1, name.size() - a - 2) : "";
+}
+
+std::string sound_device(const std::vector<SoundPort> &ports, const std::string &screen, const std::string &device)
+{
+    const SoundPort *one = nullptr;
+    if (!screen.empty())
+        for (auto &p : ports)
+            if (p.screen == screen) {
+                if (one || p.device == device)
+                    return device;
+                one = &p;
+            }
+    return one ? one->device : device;
+}
+
 std::string hdmi_device(const std::string &card, const std::string &pcm_id)
 {
     if (card.empty() || pcm_id.size() < 6 || pcm_id.compare(0, 5, "HDMI ") != 0 ||

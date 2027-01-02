@@ -14,11 +14,6 @@
 
 namespace kestrel {
 
-struct SoundPort {
-    std::string device; // ALSA name, for audio.device
-    std::string screen; // what is connected, as it names itself ("": nothing active)
-};
-
 #ifdef KESTREL_WITH_ALSA
 std::vector<SoundPort> list_sound_ports();
 #else
@@ -33,13 +28,14 @@ class SoundPorts {
 public:
     // `picture`: the display the picture is on (VK_NULL_HANDLE: no direct
     // display output, only list the ports).
-    SoundPorts(GpuContext *ctx, VkDisplayKHR picture);
+    SoundPorts(GpuContext *ctx, VkDisplayKHR picture, std::string picture_name);
     ~SoundPorts();
     void set_light(bool on);
 
     struct State {
         std::vector<SoundPort> ports;
         std::vector<std::string> lit; // names of the displays lit for sound
+        std::vector<std::string> screens; // every display connected to the card
     };
     State state() const;
 
@@ -50,6 +46,8 @@ private:
 
     GpuContext *ctx_;
     VkDisplayKHR picture_;
+    std::string picture_name_;
+    std::vector<std::string> screens_;
     std::vector<Lit> lit_; // the thread's own
     std::vector<VkDisplayKHR> refused_; // not tried again until unplugged or switched off and on
     mutable std::mutex m_;

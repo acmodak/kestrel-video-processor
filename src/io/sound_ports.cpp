@@ -84,8 +84,12 @@ pl_tex upload_picture(pl_gpu gpu, const std::vector<uint8_t> &px, int w, int h)
 
 } // namespace
 
-SoundPorts::SoundPorts(GpuContext *ctx, VkDisplayKHR picture) : ctx_(ctx), picture_(picture)
+SoundPorts::SoundPorts(GpuContext *ctx, VkDisplayKHR picture, std::string picture_name)
+    : ctx_(ctx), picture_(picture), picture_name_(std::move(picture_name))
 {
+    if (ctx_ && picture_)
+        for (auto &d : displays_of(ctx_->vk()->phys_device))
+            screens_.push_back(d.name);
     thread_ = std::thread([this] { loop(); });
     pthread_setname_np(thread_.native_handle(), "kestrel-ports");
 }
@@ -129,6 +133,7 @@ void SoundPorts::loop()
         s.ports = list_sound_ports();
         for (auto &l : lit_)
             s.lit.push_back(l.name);
+        s.screens = screens_;
         lk.lock();
         state_ = std::move(s);
         cv_.wait_for(lk, std::chrono::seconds(3), [&] { return stop_ || want_ != want; });
@@ -142,6 +147,11 @@ void SoundPorts::update_lit(bool want)
     std::vector<ConnectedDisplay> now;
     if (want)
         now = displays_of(ctx_->vk()->phys_device);
+    if (want) {
+        screens_.clear();
+        for (auto &d : now)
+            screens_.push_back(d.name);
+    }
     // Off, or unplugged: let go.
     for (auto it = lit_.begin(); it != lit_.end();) {
         if (std::any_of(now.begin(), now.end(), [&](auto &d) { return d.display == it->display; })) {
@@ -162,6 +172,14 @@ void SoundPorts::update_lit(bool want)
     for (auto &d : now) {
         if (d.display == picture_ || std::find(refused_.begin(), refused_.end(), d.display) != refused_.end() || std::any_of(lit_.begin(), lit_.end(), [&](auto &l) { return l.display == d.display; }))
             continue;
+        // Another screen in the socket of the picture's: the picture needs that
+        // output, which a restart gives it.
+        if (!socket_of(d.name).empty() && socket_of(d.name) == socket_of(picture_name_)) {
+            refused_.push_back(d.display);
+            KLOGW("audio", "%s is in the socket of the picture's screen (%s): restart Kestrel to use it", d.name.c_str(),
+                  picture_name_.c_str());
+            continue;
+        }
         Lit l;
         l.display = d.display;
         l.name = d.name;

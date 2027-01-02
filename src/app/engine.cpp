@@ -208,7 +208,12 @@ bool Engine::open_source()
                           settings_.output.sink == "null-paced";
     if (in.source == "file") {
 #ifdef KESTREL_WITH_FFMPEG
-        src = make_ffmpeg_source(in.path, in.loop, realtime ? &settings_.audio : nullptr, in.hwdec,
+        AudioSettings audio = settings_.audio;
+        if (realtime && !audio.screen.empty()) {
+            audio.device = sound_device(list_sound_ports(), audio.screen, audio.device);
+            KLOGI("audio", "sound to %s: %s", audio.screen.c_str(), audio.device.c_str());
+        }
+        src = make_ffmpeg_source(in.path, in.loop, realtime ? &audio : nullptr, in.hwdec,
                                      &settings_.subtitles);
 #else
         KLOGE("engine", "built without FFmpeg: no file playback");
@@ -296,7 +301,7 @@ bool Engine::init()
             return false;
         sink_ = std::move(d);
         display_name_ = display_name(sink_.get());
-        sound_ports_ = std::make_unique<SoundPorts>(ctx_.get(), display_handle(sink_.get()));
+        sound_ports_ = std::make_unique<SoundPorts>(ctx_.get(), display_handle(sink_.get()), display_name_);
         sound_ports_->set_light(settings_.audio.light_ports);
     } else if (out.sink == "window") {
 #ifdef KESTREL_WITH_X11
@@ -669,7 +674,7 @@ void Engine::apply_settings_if_changed()
     // Track changes on the open film.
     if (source_ && open_input_.source == "file" && !reopen_) {
         const auto &a = settings_.audio, &b = applied_audio_;
-        if (a.track != b.track || a.languages != b.languages || a.device != b.device || a.passthrough != b.passthrough) {
+        if (a.track != b.track || a.languages != b.languages || a.device != b.device || a.screen != b.screen || a.passthrough != b.passthrough) {
             reopen_ = true; // a new audio decoder or output: reopen and continue where we were
             resume_at_ = position_.load();
         }
@@ -3082,7 +3087,7 @@ json Engine::status_json()
         json ports = json::array();
         for (auto &p : s.ports)
             ports.push_back({{"device", p.device}, {"screen", p.screen}});
-        sound_ports = {{"ports", ports}, {"lit", s.lit}};
+        sound_ports = {{"ports", ports}, {"lit", s.lit}, {"screens", s.screens}};
     }
     std::lock_guard<std::mutex> lk(status_m_);
     const auto m = sink_ ? sink_->mode() : DisplayMode{};

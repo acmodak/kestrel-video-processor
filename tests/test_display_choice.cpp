@@ -30,6 +30,20 @@ TEST(display_planes_stay_with_their_display)
     CHECK(c.claim(10, {2}) == 2); // its plane no longer fits
 }
 
+TEST(sound_device_follows_the_screen)
+{
+    const std::vector<SoundPort> p = {{"d0", "LG TV"}, {"d1", ""}, {"d2", "LG HDR 4K"}, {"d3", "LG HDR 4K"}};
+    CHECK(sound_device(p, "LG TV", "d1") == "d0"); // its number changed
+    CHECK(sound_device(p, "LG TV", "d0") == "d0");
+    CHECK(sound_device(p, "", "d1") == "d1");
+    CHECK(sound_device(p, "TRINNOV", "d1") == "d1");
+    CHECK(sound_device(p, "LG HDR 4K", "d3") == "d3"); // two of them: the one picked
+    CHECK(sound_device(p, "LG HDR 4K", "d1") == "d1");
+
+    CHECK(socket_of("LG Electronics LG TV (HDMI-0)") == "HDMI-0");
+    CHECK(socket_of("Screen").empty() && socket_of("").empty());
+}
+
 TEST(hdmi_device_names)
 {
     CHECK(hdmi_device("NVidia", "HDMI 2") == "hdmi:CARD=NVidia,DEV=2");

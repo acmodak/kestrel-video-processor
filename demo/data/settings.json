@@ -28,6 +28,7 @@
   "languages": "",
   "light_ports": false,
   "passthrough": true,
+  "screen": "",
   "track": -1
  },
  "calibration": {

@@ -265,6 +265,9 @@ struct SubtitleSettings {
 
 struct AudioSettings {
     std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
+    // The screen or receiver the sound goes to, by the name it gives itself.
+    // Empty, or not there: `device`.
+    std::string screen;
     // Light the graphics card's other connected HDMI / DisplayPort outputs with
     // a still picture: without one, a port to a receiver carries no sound.
     bool light_ports = false;
