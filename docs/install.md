@@ -25,7 +25,7 @@ yet: see [ARM boards](#arm-boards-rk3588) below. To build from source on a PC
 ## Before you start: a minimal box
 
 For direct output the box needs no desktop: start from **Ubuntu Server 24.04
-(minimized)** with OpenSSH. Kestrel gives its own timing threads real-time
+or 26.04 (minimized)** with OpenSSH. Kestrel gives its own timing threads real-time
 priority and holds the CPU out of deep sleep while a picture is shown; it does
 not need a real-time kernel. Details, optional box settings, Secure Boot and how
 to measure: `docs/realtime.md`.

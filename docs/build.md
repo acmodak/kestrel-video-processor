@@ -64,8 +64,8 @@ cmake -S . -B build -G Ninja -DKESTREL_WITH_DECKLINK=ON \
       -DKESTREL_WITH_TENSORRT=ON
 ```
 
-DeckLink and TensorRT support have not been compiled against the real SDKs
-yet; expect small fixes on the first build.
+Both are in use on a real box: DeckLink with Blackmagic's Desktop Video 16.5,
+RIFE on TensorRT with an RTX 5070 and 5070 Ti.
 
 ## Web UI
 

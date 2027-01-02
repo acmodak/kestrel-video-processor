@@ -28,11 +28,11 @@ the driver has selected, so it can say "no signal" until you press **Use**.
 The card detects the incoming format by itself and switches between
 YCbCr 4:2:2 10-bit and RGB 4:4:4 12-bit; HDR10 metadata (PQ flag, mastering
 luminance and colours) is read per frame. SDR is taken as BT.709 at any size, 4K included,
-unless the source signals BT.2020; the Load page shows which.
+unless the source signals BT.2020; the Status page shows which.
 
 ### How the card is doing
 
-While a DeckLink card is the input, Debug → **Load** shows it next to the CPU
+While a DeckLink card is the input, System → **Status** shows it next to the CPU
 and GPU:
 
 | Line | What it tells |
@@ -48,7 +48,7 @@ With another input (Kodi, a film), only the card's temperature, fan and slot are
 shown, read every 5 seconds: the card gets hot whether it is used or not.
 
 The header's load line turns amber or red with these too. The signal's format
-is also in the signal chain at the top (Source). When a source is detected but
+is also in the signal chain at the top (Input). When a source is detected but
 gives no picture, the page says so and, where Kestrel can tell, why: 8K at 60 Hz
 needs about 5.3 GB/s, more than a slot with four PCI Express 3.0 lanes carries.
 The same figures are in `GET /api/status` under `capture` (`null` for other
@@ -66,7 +66,7 @@ A captured picture reaches the display later than its sound reaches the
 receiver. The **Input** page says by how much; set that as the audio delay on
 the receiver, then add the screen's own delay (Kestrel cannot see it) by ear.
 
-Debug → **Load** shows where the time goes. The parts follow each other and add
+System → **Status** shows where the time goes. The parts follow each other and add
 up to the total, averaged over 10 seconds:
 
 | Part | What it is |
@@ -149,7 +149,7 @@ In the settings they are `input.virtual_inputs` (id → `name`, `port`,
 ## No signal
 
 A capture input that sends nothing keeps the last picture for
-`input.signal_grace_s` seconds (default 2): a source switching between SDR
+`input.signal_grace_s` seconds (Input → Advanced → **No-signal wait**, default 2): a source switching between SDR
 and HDR or changing resolution usually drops the signal for a moment, and
 the picture should not flash black. After that the screen goes black, the
 status reports `source.signal = "none"` (the web UI's chain shows "No
@@ -204,8 +204,8 @@ needs no extra driver beyond the device's own.
    or players send 1080p:
    `v4l2-ctl -d /dev/video0 --set-edid type=hdmi-4k-600mhz`. Check the signal
    with `v4l2-ctl -d /dev/video0 --query-dv-timings`.
-3. In the web UI's Input page choose source `v4l2` and set **V4L2 device**
-   (Capture group), or start the engine with `-i v4l2:/dev/video0`.
+3. In the web UI's Input page choose source `v4l2` and set **Other
+   capture device** (Advanced → Capture), or start the engine with `-i v4l2:/dev/video0`.
 
 What Kestrel does with it:
 
@@ -219,7 +219,7 @@ What Kestrel does with it:
   themselves; with no signal Kestrel waits.
 - **Colour:** as the driver reports it (primaries, transfer, matrix, range).
   Some HDMI receivers do not pass on the HDR InfoFrame, and V4L2 has no way
-  to report HLG: if HDR shows washed out, set **Capture signal** to `hdr10`
+  to report HLG: if HDR shows washed out, set **Signal type** to `hdr10`
   (or `hlg`). Mastering levels and colours come from the driver when it
   has them, otherwise 1000 nits and BT.2020.
 - **Clock:** the driver's buffer timestamps feed the clock lock, as with
@@ -242,8 +242,12 @@ Limits to know:
 
 ## Status
 
-The DeckLink code builds and links against the DeckLink SDK 12 headers but has
-not yet run on a card. The V4L2 code is built and tested here (format choice,
-colour signalling, unpacking, GPU upload of every layout on a software GPU)
-but has not yet run on a device. On first use, please send the output of
-`journalctl -u kestreld` and a Debug-tab trace if anything is off.
+**DeckLink:** runs on a DeckLink 8K Pro, with HDMI sources up to 4K59.94 HDR and
+4K24. On that card 1080p at 120 Hz arrived with a damaged picture from the card
+itself, and 8K has not been tried.
+
+**V4L2:** built and tested without a device (format choice, colour signalling,
+unpacking, GPU upload of every layout on a software GPU).
+
+If anything is off, please send the output of `journalctl -u kestreld` and a
+trace from the Debug page.

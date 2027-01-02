@@ -15,8 +15,9 @@ what a real Nvidia GPU gives.
 [Watch](#watch) · [Tone mapping](#tone-mapping) · [Shape](#shape) ·
 [Geometry](#geometry) · [Projector](#projector) · [Room](#room) · [Motion](#motion) ·
 [Display](#display) · [Audio](#audio) · [Subtitles](#subtitles) ·
-[Calibration](#calibration) · [Input](#input) · [Patterns](#patterns) ·
-[Profiles & backups](#profiles--backups) · [Debug](#debug) ·
+[Network shares](#network-shares) · [Calibration](#calibration) · [Input](#input) ·
+[Patterns](#patterns) · [Profiles & backups](#profiles--backups) · [Security](#security) ·
+[Status](#status) · [Services](#services) · [Logs](#logs) · [Debug](#debug) ·
 [On-screen menu](#on-screen-menu) · [Remote and keyboard](#remote-and-keyboard) · [REST API](#rest-api) ·
 [Troubleshooting](#troubleshooting)
 
@@ -154,26 +155,26 @@ drawing of the result on Shape, the signal on Input, frame counts on Motion.
   | **Luma** | Luminance, the brightness the eye sees. Saturated colours sit lower than in Brightest. |
   | **RGB** | Red, green and blue drawn over each other. Where they meet they add up: red + green = yellow, green + blue = cyan, all three = white, so a white trace means neutral grey. |
   | **Parade** | Red, green and blue side by side, each across the full picture width. Easy to compare channel levels, e.g. a colour cast in greys. |
-  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed slate line is the peak the tone curve is fitted to; anything above it is compressed. |
-  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The rust line along the top is the display's peak: anything there is clipped. |
+  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed blue line is the peak the tone curve is fitted to; anything above it is compressed. |
+  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The orange line along the top is the display's peak: anything there is clipped. |
   | **Picture colours** | Brightest and Luma only: draw each part of the trace in the average colour of the pixels in it. |
   | **Trace** | Trace brightness, to bring out faint parts. |
 
-  Rust ticks along the top edge mark columns with pixels at the top of the
-  scale (clipped on the display, or at 10,000 nits); slate ticks along the
+  Orange ticks along the top edge mark columns with pixels at the top of the
+  scale (clipped on the display, or at 10,000 nits); blue ticks along the
   bottom mark pixels at black. On the display scale the trace follows the tone
   curve as the graph below draws it; the real output can differ slightly where
   colours are pulled into the display's gamut.
 - **Graph** (one at a time):
   - **Tone curve**: how source brightness (across, in nits, log scale) maps to
     display brightness (up). The dashed diagonal is "as mastered" (1:1); the
-    dashed slate line is the fitted peak; the dotted rust line is the display's
+    dashed blue line is the fitted peak; the dotted orange line is the display's
     peak. Where the curve bends away from the diagonal, highlights are being
     compressed to fit the display.
   - **Histogram**: how many pixels sit at each brightness in the source. Bars
-    in rust are brighter than the fitted peak.
-  - **Peak, 20 s**: grey is each frame's peak, rust the fitted peak, slate bars
-    scene cuts. A rust line that rises *before* the grey spikes is the
+    in orange are brighter than the fitted peak.
+  - **Peak, 20 s**: grey is each frame's peak, orange the fitted peak, blue bars
+    scene cuts. An orange line that rises *before* the grey spikes is the
     look-ahead doing its job.
 
 ---
@@ -198,18 +199,31 @@ on their own pages, with everything else about them.
 Fits HDR films (mastered for up to 4,000 or 10,000 nits) to what your display
 can really show. SDR sources are not tone mapped.
 
-Open: tone mapping on/off, Brightness, Shadow detail, Contrast, Saturation and
-Highlight desaturation. The groups below are under **Advanced**.
+These are open; the groups below them are under **Advanced**.
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
+| Tone mapping | on / off | on | Off: HDR is clipped at the display's peak instead of fitted. Only useful for comparison. |
+| Brightness | −2 to +2 stops | 0 | Treats the content as brighter (−) or dimmer (+) than measured. +0.5 brightens dark films on a dim projector; −0.5 gives more highlight detail. |
+| Shadow detail | −1 to 1 | 0 | Spreads the darkest steps apart (+) or deepens them (−). Black stays black, mid grey stays put. |
+| Contrast | −1 to 1 | 0 | Around mid grey: darks down and brights up, or the reverse. Black and white stay put. |
+| Saturation | −1 to 1 | 0 | Colour strength, from half to one and a half times. Hue is kept. |
+| Highlight desaturation | 0 to 1 | 0 | The brightest highlights fade toward white instead of staying saturated. |
+
+The last four act on the finished picture, SDR films included. At 0 they change
+nothing at all.
 
 ### Curve
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Tone mapping | on / off | on | Off: HDR is clipped at the display's peak instead of fitted. Only useful for comparison. |
-| Curve shape | spline, bt2390, bt2446a, st2094_40, reinhard, mobius, hable, clip | spline | The shape of the roll-off. **Spline** is the general-purpose choice. **BT.2390** is the broadcast reference and slightly softer. **ST 2094-40** follows HDR10+ style behaviour. The others are mainly for comparison. |
-| Brightness | −2 to +2 stops | 0 | Treats the content as brighter (−) or dimmer (+) than measured. +0.5 brightens dark films on a dim projector; −0.5 gives more highlight detail. |
-| Contrast recovery | 0 to 2 | 0.3 | Brings back fine detail that compression flattens in highlights (clouds, skies). Too high looks sharpened. Turn it off if you see flickering blocks in bright areas (see `docs/debugging.md`). |
-| Knee | 0.5 to 2 | 1 | Where compression starts for the spline and BT.2390 curves. Lower keeps more mid-tone brightness and compresses highlights harder. |
+| Curve shape | kestrel, spline, bt2390, bt2446a, st2094_40, reinhard, mobius, hable, clip | kestrel | The shape of the roll-off. **Kestrel** leaves the picture alone below the knee, rolls highlights off evenly and sets the brightness scene by scene. **Spline** is a good general-purpose curve, **BT.2390** the broadcast reference and slightly softer. The others are mainly for comparison (**ST 2094-40** runs without HDR10+ data, which Kestrel does not read). |
+| Scene brightness | 0 to 100 | 50 | Kestrel curve. Bright scenes are shown darker, to leave room for their highlights; dark scenes keep their full brightness. 0 is off. Lower it if bright scenes look dull. |
+| Knee | 0.2 to 0.9 | 0.5 | Kestrel curve. The share of the display's peak below which the picture is untouched. |
+| Steepness | 0 to 1 | 0.25 | Kestrel curve. 0 keeps detail right up to the brightest highlights; 1 makes the middle highlights brighter and presses the top flat. |
+| Knee (spline, bt2390) | 0.5 to 2 | 1 | Where compression starts for these two curves. Lower keeps more mid-tone brightness and compresses highlights harder. |
+| Contrast recovery | 0 to 2 | 0 (off) | Brings back fine detail that compression flattens in highlights (clouds, skies). It changes the graded contrast, and too high looks sharpened. Turn it off if you see flickering blocks in bright areas (see `docs/debugging.md`). |
+| Gamut compression | 0 to 1 | 0.8 | How strongly colours the display can't show are pulled inside its gamut. |
 
 ### Measuring
 
@@ -218,6 +232,7 @@ Highlight desaturation. The groups below are under **Advanced**.
 | Peak percentile | 90 to 100 | 99.99 | The brightest share of pixels ignored when measuring a frame, so a few specular glints don't dim the whole picture. 99.9 ignores more. Only the picture is measured: black bars, and subtitles in them, are left out while bar detection is on. |
 | Lowest peak | 50 to 1000 nits | 100 | Never fit a frame as if it were dimmer than this. Stops dark scenes being blown up. |
 | Highest peak | 400 to 10000 nits | 4000 | Treat anything brighter as this, so rare extreme highlights (a few masters reach 10,000 nits) don't pull the whole curve down. 10000 follows every highlight. |
+| Bright area limit | 0 to 5 | 1.5 | Kestrel curve. A large flat bright area, like a sky, counts at most this many times the average, so it doesn't darken the scene by itself. 0 is off. |
 
 ### Timing
 
@@ -226,15 +241,21 @@ Highlight desaturation. The groups below are under **Advanced**.
 | Frames to look ahead | 0 to 16 frames | 8 | Frames measured before they are shown, so the curve is ready for a bright moment instead of reacting to it: it makes room over these frames (8 ≈ a third of a second at 24 fps). Each frame adds one frame of delay; game mode uses none. |
 | Skip the look-ahead when not needed | on / off | on | Captured sources only. The look-ahead serves the HDR tone curve and Motion; an SDR picture with Motion off uses neither, so it is shown about 8 frames sooner (330 ms at 24 fps) and looks the same. The delay then changes between SDR and HDR sources, or when Motion is turned on or off: set the audio delay for each, or turn this off to keep one delay. |
 | Smoothing | 1 to 500 frames | 60 | How slowly the curve relaxes after a bright moment within a scene (60 ≈ 2.5 s at 24 fps). Higher is calmer but slower to recover in dark scenes. A cut resets it at once. |
+| Brightness speed | 0.05 to 4 stops/s | 0.5 | Kestrel curve. How fast the scene brightness may change within a scene; cuts change at once. |
 | Steady background | 0 to 1 stop | 0 (off) | Something dark or bright crossing the picture changes its average light, and the rest of the picture would get brighter or darker with it. Within a shot, changes smaller than this are ignored and larger ones followed only for what is beyond it. Real cuts change at once as before. 0.5 is a good value to try. |
+
+### Finding cuts
+
+| Control | Range | Default | What it does |
+|---|---|---|---|
 | Scene change from | 0 to 20 % PQ | 1 | Average-light jump where the curve starts blending towards the new scene. |
 | Hard cut at | 0 to 20 % PQ | 3 | Average-light jump treated as a new scene: the curve jumps instead of gliding. Must be at least "Scene change from" (the engine swaps them otherwise). |
 | Cut compared with | 1 to 240 frames | 12 | The jump is measured against the average light of about this many recent frames (12 ≈ half a second at 24 fps), so slow changes of light are not taken for cuts. |
 | Scene memory | 0 to 120 s | 20 | Brightness belongs to a scene, not to a shot. When a cut returns to a shot seen within this time (the other side of a conversation, say), the shots since then are fitted to the brightest of them, so the same face keeps the same brightness as the camera cuts back and forth. Shots that need more than 1 stop less light than the one coming back (daylight outside, seen from a dark room) are left out. 0 fits every shot on its own. |
 
 **Tips.** Set Display → Display peak to your display's *measured* white first;
-everything here depends on it. Watch Peak over time while changing Smoothing:
-the teal line should follow scenes without visibly pumping.
+everything here depends on it. Watch the **Peak, 20 s** graph while changing Smoothing:
+the orange line should follow scenes without visibly pumping.
 
 ### Compare (side by side)
 
@@ -660,15 +681,21 @@ Motion interpolation makes in-between frames so 24 fps films move smoothly at
 | Method | repeat, blend, flow | flow | **flow**: motion-compensated (the real thing). **blend**: cross-fade between frames, for comparison. **repeat**: show each frame several times, as without interpolation. |
 | Screen rate to aim for | Standard rates: 24, 25, 30, 48, 50, 59.94, 60, 72, 90, 100, 119.88, 120, 144, 240 Hz | 120 | The display rate to aim for. Kestrel picks, from the modes the display really offers, the standard rate nearest to it that is at least twice the source rate: a whole multiple (24 → 120, 25 → 100) or a half step (23.976 → 59.94) is preferred when about as close, but any standard rate works, since Motion makes every frame at its own moment (23.976 → 60.000 on a 4K link that stops at 60 Hz). Rates a hair off a multiple (24.000 on 119.88) are never picked. 1:1 only when nothing else is offered: there is nothing to make there. "Whole multiples of the source only" (0): no other rates. |
 | Smoothness | 0 to 1 | 1 | 1: full motion. Lower values keep the in-between frames nearer the real ones, keeping some of the film's cadence. |
+| Smooth only fast motion | 0 to 30 s | 0 (off) | Smooth what crosses the screen in this many seconds or less; slower motion keeps the film's look. 8 is a good first try. |
+| All or nothing | on / off | off | Shown with the setting above. Each stretch is either fully smooth or plain film, never in between. |
 | Even rhythm | On / off | On | Shown when Smoothness is below 1. On a screen rate that is not a whole multiple of the film's (24 → 60), keeps the film's own beat instead of a 3:2 stutter. No effect at whole multiples. |
 | Even film | On / off | Off | On such rates, where the film plays unsmoothed: blends the refresh in which the picture changes, so every film frame lasts equally long. Fast motion shows a faint double image there. |
 | Game mode | auto, off, on | auto | For games: no tone-mapping look-ahead, no motion interpolation and the shortest queue, so the picture leaves as soon as it arrives. **auto:** on for capture input above 30 fps (consoles and PCs), off for films. |
-| Motion estimator | cpu, tensorrt, nvof | cpu | **cpu**: works on any machine, lowest quality. **tensorrt**: RIFE on the GPU, the quality target (needs a model, see `docs/build.md`). **nvof**: not built yet; falls back to cpu. |
-| Model / engine file | path | (empty) | ONNX model or TensorRT engine for the tensorrt estimator. |
+| Motion estimator | auto, cpu, tensorrt, ncnn, nvof | auto | **auto**: the first that works of tensorrt, ncnn and cpu. **tensorrt**: RIFE on RTX 20xx and newer, the quality target. **ncnn**: RIFE on any Vulkan GPU, such as GTX 10xx. **cpu**: works on any machine, lowest quality. **nvof**: not built yet. Both RIFE choices need their package and a model (`docs/install.md`, step 5). |
+| TensorRT engine | path | (empty) | The RIFE engine built for this graphics card. |
+| ncnn model | path | (empty) | The RIFE `.ncnn.param` file, with its `.bin` next to it. |
 | Estimation width | 128 to 3840 px | 480 | Motion is measured on a copy of the picture this wide. Wider is more accurate and slower. |
-| Occlusion mask | on / off | on | With RIFE (ncnn): each made pixel is taken from the frame where it is visible, using RIFE's own occlusion mask and its motion from the in-between picture, instead of a mix of both frames, which shows as a double image around anything being covered or uncovered (a person walking behind a car). Off: the older blend, for comparison. No effect with the CPU estimator or a model exported without the mask (the log says so). |
-| Confidence | 0 to 1 | 0.5 | Where the forward and backward motion disagree by more than this allows, those pixels fall back to the nearest real frame (fewer artefacts, a little less smoothness). CPU estimator only: RIFE's forward and backward motion are the same field, so the check can't see occlusions there; the occlusion mask does that job. |
+| Occlusion mask | on / off | on | With RIFE: each made pixel is taken from the frame where it is visible, using RIFE's own occlusion mask and its motion from the in-between picture, instead of a mix of both frames, which shows as a double image around anything being covered or uncovered (a person walking behind a car). Off: the older blend, for comparison. No effect with the CPU estimator or a model exported without the mask (the log says so). |
+| Confidence | 0 to 1 | 0.5 | Where the motion is less consistent than this, it is not trusted: with the CPU estimator those pixels show the nearest real frame, with RIFE they follow the motion around them. Stops tears on blurred fast motion. With RIFE, 0 is off. |
 | Scene cut | 0.5 to 50 % PQ | 6 | Never make in-between frames across a jump this large in average light. |
+| Keep still areas | 0 to 4 px | 0.5 | Where motion is below this many source pixels per frame, the real frame is shown, so titles, logos and grain stay as filmed. 0 is off. |
+| Give up on motion at | 5 to 100 % | 80 | When the motion fails its check over more of the picture than this (whip pans, flashes), real frames are shown; a shot that comes within 5 points of it plays as film until the next cut. 100 is off. |
+| Ignore light-only cuts | 0 to 1 | 0.6 | A jump in brightness is still interpolated when the two frames match at least this well (flashes, strobes, lights switched on). 1 is off. |
 
 If Late in the live strip climbs, motion estimation is too slow for the frame
 rate: lower Estimation width or the screen rate to aim for.
@@ -682,16 +709,18 @@ gamut and timing all depend on them.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
+| Screen | the connected screens | the one in use | Which screen shows the picture, by name (`output.display_name`). Press Save, then restart Kestrel under Services. Direct display output only. |
 | Signal sent | sdr_bt709, sdr_bt2020, hdr10 | sdr_bt2020 | **sdr_bt2020**: SDR gamma with the wide BT.2020 gamut, the usual choice for a projector calibrated to it. **sdr_bt709**: plain SDR for displays without wide gamut. **hdr10**: send HDR10 and let the display finish the tone mapping (Kestrel still fits the content to Display peak). |
 | Display peak | 20 to 10000 nits | 100 | The display's measured white. On a projector this is typically 50–200 nits depending on screen size and lamp. |
 | Display black | 0 to 5 nits | 0.005 | The display's measured black (0 for an OLED). SDR output: the curve keeps shadow detail above it. HDR10 output sends black as true black whatever is set here; only the Look controls use it. |
 | Gamma (SDR) | bt1886, 2.2, 2.4 | bt1886 | The display's calibrated gamma for SDR outputs. |
 | Display gamut | bt709, p3, bt2020 | bt2020 | The colours the display really covers. Colours outside it are mapped in gracefully instead of clipped. |
-| Largest picture size | 4K, 1080p, 4K DCI, 8K, 720p, or another size typed | 3840 × 2160 | Output resolution. |
+| Largest picture size | 4K, 1080p, 4K DCI, 8K, 720p, or another size typed | 3840 × 2160 | The output resolution. Smaller films switch the display to their own size unless **Enlarge in Kestrel** is on. |
 | Refresh | From the source, or a standard rate | From the source | From the source: the film's own rate with Motion off; with Motion on, chosen from Motion → Screen rate to aim for, since made frames need a faster display. Otherwise a fixed rate; without Motion, a rate that isn't a whole multiple of the film (24 on 60) gives 3:2 judder. |
 | Finished frames waiting for the screen | 2 to 8 | 3 | How many finished frames the display queue holds. Each frame is rendered that many refreshes before it is shown, so one slow frame (a scene change, the GPU busy with motion estimation) is absorbed instead of shown late. Each one adds a refresh of delay (3 at 120 Hz: 25 ms). Raise it if Status shows *late refreshes*; game mode uses 1 for a capture card below 90 Hz, else 2. With the sound as master the picture is timed for when it is shown, so lip sync does not change with this setting. |
+| Enlarge in Kestrel | on / off | off | On: every film is enlarged here to the size above. Off: the display is switched to the film's own size and enlarges it itself. |
 | Upscaler | ewa_lanczossharp, ewa_lanczos, lanczos, spline36, bicubic, mitchell, bilinear | ewa_lanczossharp | Filter for enlarging (1080p → 4K). The EWA filters are the sharpest without artefacts. |
-| AI upscaling | off, artcnn_c4f16, artcnn_c4f32, file | off | A small neural network (ArtCNN) enlarges the film to twice its size, once per film frame; the Upscaler does the rest (720p) and the colour planes. c4f32 is about four times the work of c4f16. Used only with **Upscale to display size** on, for films smaller than the output by more than 1.3 times, and not in game mode, for Kodi's menus, set-up patterns or RGB sources; films that already are 4K are left alone. **file**: the shader below. ArtCNN is made for animation: judge live-action films by eye with Compare → upscaler. |
+| AI upscaling | off, artcnn_c4f16, artcnn_c4f32, file | off | A small neural network (ArtCNN) enlarges the film to twice its size, once per film frame; the Upscaler does the rest (720p) and the colour planes. c4f32 is about four times the work of c4f16. Used only with **Enlarge in Kestrel** on, for films smaller than the output by more than 1.3 times, and not in game mode, for Kodi's menus, set-up patterns or RGB sources; films that already are 4K are left alone. **file**: the shader below. ArtCNN is made for animation: judge live-action films by eye with Compare → Without AI. |
 | AI shader file | path | (empty) | For AI upscaling = file: an mpv user shader (`.glsl`) on the box. It must hook `LUMA`. |
 | Downscaler | mitchell, hermite, lanczos, ewa_lanczos, bicubic, bilinear | mitchell | Filter for shrinking. |
 | Anti-ringing | 0 to 1 | 0.6 | Suppresses halos next to sharp edges caused by the sharper filters. |
@@ -876,7 +905,7 @@ Motion and Watch pages.
 
 | Control | Range | Default | What it does |
 |---|---|---|---|
-| Source | testpattern, file, decklink, v4l2, kodi, idle, patterns | testpattern | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **v4l2**: any Video4Linux2 capture device, such as the HDMI input of RK3588 boards (see `docs/capture.md`). **kodi**: Kodi's menus, from Kodi running headless (`docs/kodi.md`, "Kodi inside Kestrel"). **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
+| Source | testpattern, file, decklink, v4l2, kodi, idle, patterns | idle | **file**: play a file (normally started from Kodi with `kestrel-play`, see `docs/kodi.md`). **decklink**: the capture card. **v4l2**: any Video4Linux2 capture device, such as the HDMI input of RK3588 boards (see `docs/capture.md`). **kodi**: Kodi's menus, from Kodi running headless (`docs/kodi.md`, "Kodi inside Kestrel"). **testpattern**: a moving built-in pattern. **idle**: nothing; the output window hides so the desktop or Kodi is visible. **patterns**: the set-up patterns (see [Patterns](#patterns)). |
 | File | path | (empty) | The file to play, as a path on the box. |
 | Loop file | on / off | off | Start the file again at its end. |
 | After a film | auto, idle, kodi | auto | What the screen goes back to when a film stops (the remote's Back/Stop, or the end of a film started from Kodi): **auto** (Kodi's menus when Kodi is connected to Kestrel, else black), **idle** (black; a Kodi window on the desktop shows again) or **kodi** (Kodi's menus through Kestrel). |
@@ -887,6 +916,7 @@ Motion and Watch pages.
 | Hardware decoding | auto, cuda, vaapi, vulkan, v4l2request, no | auto | **auto** tries the Nvidia decoder, then VA-API, Vulkan and V4L2 request (ARM boards; needs an FFmpeg built with it, see `docs/build.md`), and falls back to the CPU. |
 | DeckLink input number | 0 to 15 | 0 | Which DeckLink input, when there is more than one. |
 | Other capture device | path | /dev/video0 | Which V4L2 device, for source v4l2. `v4l2-ctl --list-devices` lists them. |
+| No-signal wait | 0.2 to 10 s | 2 | How long a capture input may send nothing before the screen goes black. Shorter gaps keep the last picture. |
 | Signal type | auto, sdr, hdr10, hlg | auto | What a capture input carries. **auto:** as the device reports it. Some HDMI receivers do not report HDR; if HDR looks washed out, set **hdr10** (or **hlg**). |
 
 Changing the source or file switches straight away. Input settings belong to
@@ -986,6 +1016,7 @@ the web UI, the REST API and the automation server all ask for it.
 |---|---|
 | **Password** | Set one (at least 6 characters), change it (needs the current one) or remove it. Changing it signs out every other browser and connection; this browser stays in. |
 | **Sign out** | Ends the session in this browser. |
+| **Remote debugging** | What Claude's debugging tools on the box may do: **Off**, **Read-only** (default) or **Control**, which needs a password and ends by itself after 1 or 4 hours or at the next restart. The commands they sent are listed below it. See [debugging.md](debugging.md#letting-claude-look-at-the-box). |
 
 - Browsers stay signed in for 30 days (an HttpOnly cookie).
 - Scripts send the password with HTTP Basic authentication, any user name:
@@ -1006,9 +1037,22 @@ use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
 
 ![Status page](img/ui/tab-status.png)
 
-How busy the box is, against Kestrel's own deadlines, how long a picture takes
-from the source to the screen, and how the capture card is. The header's load
-line opens it. Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. **CPU and fans**: the CPU's temperature (amber 15 °C below its own limit, red 5 °C below) and power, and every motherboard fan that turns (amber when one stops); see "Fan names" below. **GPU**: the graphics card's temperature, power, fan and clock, red when it slows itself down. While a DeckLink card is the input, **Capture card** follows: see `docs/capture.md`, "How the card is doing". The header shows a short version (CPU and GPU, each with its temperature) on every page, coloured by the worst of these.
+How busy the box is, how long a picture takes from the source to the screen, and
+how the capture card is. The load line in the header opens it; that line shows CPU
+and GPU with their temperatures on every page, in the colour of the worst figure
+here. Amber from 80 %, red over 100 %, unless it says otherwise.
+
+| Section | What it shows |
+|---|---|
+| **GPU per refresh** | Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). |
+| **Motion per film frame** | Motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976). It runs outside the GPU timer, so it is shown on its own. |
+| **AI upscaling per film frame** | While it is working: its GPU time against the most it may take before it is switched off. |
+| **Render step (CPU)** | The present thread's time per picture against one refresh. |
+| **Picture delay** | From the source to the screen, whole and part by part, for films, Kodi and HDMI sources. See `docs/capture.md`, "Delay and lip sync". |
+| **The box** | CPU (all cores), the engine's own CPU (100 % = one core) and memory, its busiest threads, and how busy the GPU, its video decoder and its memory are (from `nvidia-smi`, or from sysfs on AMD). |
+| **CPU and fans** | The CPU's temperature (amber 15 °C below its own limit, red 5 °C below) and power, and every motherboard fan that turns (amber when one stops). |
+| **GPU** | The graphics card's temperature, power, fan and clock; red when heat or power slows it down. |
+| **Capture card** | The DeckLink card: frames arriving and missed, signal losses, temperature, fan, slot. See `docs/capture.md`, "How the card is doing". |
 
 **Fan names.** The motherboard numbers its fan headers but does not say what
 each one cools, so they show as "Fan 2" until named, one line each: the hwmon
@@ -1075,6 +1119,8 @@ For finding out where something goes wrong. More in `docs/debugging.md`.
 
 While a film plays, press **Menu** on the remote (or **M** on a keyboard) to
 open a menu on the picture itself, so the everyday adjustments need no phone.
+With Kodi inside Kestrel it also opens over Kodi's menus (`docs/kodi.md`,
+"Kestrel's menu from Kodi").
 It is drawn on top of everything, inside the visible screen (above a mask and
 never warped by geometry correction), at about 100 nits, and closes by itself
 after 30 seconds without a key.
@@ -1111,8 +1157,8 @@ the names of the web UI, and each setting says in one line what it does.
 |---|---|
 | Watch | Input (once devices are named), Brightness, If the shape changes, Smooth motion, Subtitles, **Save changes**, **Undo all changes** |
 | Tone mapping | On/off, Brightness (0.1 stop steps), Shadow detail, Contrast, Saturation, Highlight desaturation; Curve: its shape, Scene brightness, Knee, Steepness, Contrast recovery |
-| Shape | Projector zooms to fit, Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
-| Motion | Smooth motion, Smoothness, Smooth only motion faster than, Even rhythm, Even film, Game mode, Method |
+| Shape | Projector zooms to fit, Your screen (1.78, 1.85, 1.90, 2.00, 2.20, 2.35, 2.37, 2.39, 2.40), Other film shapes, If the shape changes, Keep for the next film, Vertical position, Detect black bars, Keep subtitles in view; the stretch controls while stretching |
+| Motion | Smooth motion, Smoothness, Smooth only motion faster than, All or nothing, Even rhythm, Even film, Game mode, Method |
 | Geometry | Correction on/off, alignment pattern |
 | Display | Display peak (5 nits), 3D LUT, Enlarge in Kestrel, AI upscaling |
 | Subtitles and audio | Subtitle track (round through Off), audio track, which subtitles to show, size, brightness, lip sync (10 ms steps) |
@@ -1127,18 +1173,18 @@ the names of the web UI, and each setting says in one line what it does.
 The full settings (geometry points, projector, calibration and so on) stay in
 the web UI.
 
-**Remotes.** Kestrel's window takes key presses: a keyboard, or a TV remote
-through HDMI-CEC with a CEC-to-keyboard bridge. The direct display output has
-no keyboard input of its own; use the web UI's **Remote** (on the Watch page),
-or send keys over the API (`POST /api/key/<name>`) from a CEC bridge or home
-automation.
-
-
+**Remotes.** With the direct display output Kestrel reads the remote itself: a USB
+infrared receiver, an MCE remote or a keyboard plugged into the box (Input →
+Advanced → Remote control; details in `docs/kodi.md`, "Remote control"). The
+window output takes key presses from the desktop, also from HDMI-CEC through a
+CEC-to-keyboard bridge. Without either, use the web UI's **Remote** (on the Watch
+page), or send keys over the API (`POST /api/key/<name>`) or the automation server.
 
 ## Remote and keyboard
 
-These work on Kestrel's own output window (keyboard, or a remote through HDMI
-CEC that sends key presses). With the [on-screen menu](#on-screen-menu) open,
+These work on a remote or keyboard that Kestrel reads itself (direct display
+output) and on Kestrel's output window. While Kodi's menus are shown inside
+Kestrel, the keys go to Kodi instead. With the [on-screen menu](#on-screen-menu) open,
 the arrows, OK and Back work the menu instead.
 
 | Key | Action |
@@ -1174,6 +1220,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `GET /api/scopes` | Tone curve, waveform and the preview image (a JPEG data URL, or PNG when Pillow isn't installed). Query: `preview=<width>` (64–1280, default 320), `waveform=max\|luma\|rgb\|parade`, `scale=source\|display`, `colour=1`. The waveform comes as base64 bytes: one trace (max, luma) or three (R, G, B) of `columns × levels` densities, bottom level first, plus per-column `clipped` and `black` counts and `top_nits` |
 | `GET /api/settings` | All current settings |
 | `POST /api/settings` | Change settings: body is a partial settings object, merged in. Returns the full settings as applied |
+| `GET /api/inputs` | Capture inputs on the box: `ports` (`id`, `kind`, `hw_name`, your `name`, `signal`, `format`, `active`) and the `kinds` this build supports |
 | `GET /api/schema` | Type, range or choices of every setting (the page builds its controls from this) |
 | `POST /api/save` | Keep the current settings after a restart. `{"scope": "all"}`: the changes made on the virtual input in use become the shared settings |
 | `POST /api/revert` | Back to the saved settings |
@@ -1294,15 +1341,18 @@ curl -s -X POST $B/projector -d '{"memory":2}'
 | Red dot, controls missing | The engine isn't running or the UI uses the wrong socket. `systemctl status kestreld`, and check `--socket`. |
 | A control shows "–" | The engine doesn't offer that setting (an older engine with a newer UI). Update both together with `scripts/install.sh`. |
 | Changes are gone after a restart | Press **Save** after adjusting. |
+| No sound on the receiver | Audio → Send it to must name it. On its own cable from the graphics card it also needs **Turn on the port to the receiver**. |
+| Picture comes up on the wrong screen | Display → Screen, Save, then restart Kestrel under Services. |
+| A share can't be mounted | The Network shares page says why; the full log is `journalctl -u kestrel-shares`. |
 | A grid stays over the film | An alignment pattern was left on: Geometry → Pattern **Off**, or press Back / Stop on the remote. |
 | Picture soft after geometry correction | Large corrections resample a lot. Correct optically first (lens shift, zoom, placement) and keep digital corrections small. |
 | Geometry looks fine in the UI preview but wrong on the screen | The preview shows the picture before geometry correction. Judge geometry on the screen with a pattern. |
 | Something misbehaves and you don't know why | System → Logs, **Show: Problems**. Set Log level to debug while you repeat it, then download the log for a bug report. |
-| Late or dropped counts rising | The GPU can't keep up: lower Motion → Estimation width or Screen rate to aim for, or check Debug → Timings for the slow stage. |
+| Late or dropped counts rising | The GPU can't keep up: see the Status page, then lower Motion → Estimation width or Screen rate to aim for, or check Debug → Timings for the slow stage. |
 | Flickering blocks in bright areas | Contrast recovery; set it to 0 to confirm (see `docs/debugging.md`). |
 | No subtitles | Subtitles → Show subtitles may be "auto" with audio in your language (only forced ones then); pick the track by hand to check. Text subtitles need the engine built with libass, and a font on the box (`fonts-dejavu-core` is enough). |
 | Subtitle file not found | It must sit in the film's folder and start with the film's file name: `Film.mkv` → `Film.en.srt`. |
 | Pattern generator stays "Connecting…" | Start the software's Resolve pattern generator first, check the IP address, and allow incoming TCP 20002 in that computer's firewall. |
 | Measured levels look shifted | Set the software to full-range (PC level) patches; Kestrel converts to the output's levels itself. |
-| Menu doesn't appear | It shows only while a film plays. With the direct display output, use the web UI's Remote (Watch page) or the API: that output has no keyboard. |
+| Menu doesn't appear | It shows while something plays, or over Kodi's menus when Kodi runs inside Kestrel. If the remote does nothing, check Input → Advanced → Remote control and that the `kestrel` user is in group `input`; the web UI's Remote (Watch page) always works. |
 | Lens doesn't move | Projector tab → press a test button and read the line under it. Network control must be on in the projector's menu; JVC accepts one controller at a time. In "film" mode the lens never moves back to a narrower memory during a film, by design. |
