@@ -56,8 +56,8 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
   const tr = wf.traces.map((t) => b64(t).map((v) => LIFT[v]));
   const col = wf.colour ? b64(wf.colour) : null;
   // Theme colours outside the plot; the plot itself is always dark.
-  const rust = cssVar("--rust"), slate = cssVar("--slate"), ink3 = cssVar("--ink3");
-  const pRust = cssVar("--plot-rust"), pSlate = cssVar("--plot-slate");
+  const limit = cssVar("--limit"), measure = cssVar("--measure"), ink3 = cssVar("--ink3");
+  const pLimit = cssVar("--plot-limit"), pMeasure = cssVar("--plot-measure");
   ctx.fillStyle = cssVar("--scope-bg");
   ctx.fillRect(P.l, P.t, W, H);
 
@@ -104,15 +104,15 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
   ctx.textAlign = "right";
   ctx.fillStyle = ink3;
   TICKS.filter((v) => v < top * 0.9).forEach((v) => {
-    hline(ctx, P.l, P.l + W, Y(v), "rgba(239,232,220,0.08)", [2, 4]);
+    hline(ctx, P.l, P.l + W, Y(v), "rgba(230,237,246,0.08)", [2, 4]);
     ctx.fillText(nits(v), P.l - 8, Y(v));
   });
   ctx.fillText(nits(top), P.l - 8, P.t);
   ctx.textAlign = "left";
   if (wf.scale === "display") {
     // The top of this scale is the display's peak: anything there is clipped.
-    hline(ctx, P.l, P.l + W, P.t, pRust);
-    ctx.fillStyle = rust;
+    hline(ctx, P.l, P.l + W, P.t, pLimit);
+    ctx.fillStyle = limit;
     ctx.fillText(`display peak ${nits(top)} nits`, P.l, P.t - 17);
     ctx.fillStyle = ink3;
     ctx.textAlign = "right";
@@ -121,8 +121,8 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
     ctx.fillStyle = ink3;
     ctx.fillText("source signal", P.l, P.t - 17);
     if (target) {
-      hline(ctx, P.l, P.l + W, Y(target), pSlate, [6, 4]);
-      ctx.fillStyle = slate;
+      hline(ctx, P.l, P.l + W, Y(target), pMeasure, [6, 4]);
+      ctx.fillStyle = measure;
       ctx.textAlign = "right";
       ctx.fillText(`fitted peak ${nits(target)}`, P.l + W, P.t - 17);
     }
@@ -133,7 +133,7 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
     ["R", "G", "B"].forEach((ch, k) => ctx.fillText(ch, P.l + 6 + (k * W) / 3, P.t + 12));
   }
 
-  // Edge ticks: pixels at the top of the scale (rust) and at black (slate).
+  // Edge ticks: pixels at the top of the scale (orange) and at black (blue).
   const per = Math.max(1, wf.pixels_per_column || 1);
   const ticks = (arr: number[], y: number, color: string) => {
     ctx.fillStyle = color;
@@ -146,8 +146,8 @@ export function drawWaveform(cv: HTMLCanvasElement, wf: Waveform, target: number
       });
     ctx.globalAlpha = 1;
   };
-  ticks(wf.clipped, P.t - 5, rust);
-  ticks(wf.black, P.t + H + 2, slate);
+  ticks(wf.clipped, P.t - 5, limit);
+  ticks(wf.black, P.t + H + 2, measure);
 }
 
 export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
@@ -158,14 +158,14 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   const xl = Math.log10(0.01), xh = Math.log10(10000), yl = Math.log10(0.01), yh = Math.log10(ymax);
   const X = (v: number) => P.l + ((Math.log10(Math.max(v, 0.01)) - xl) / (xh - xl)) * W;
   const Y = (v: number) => P.t + H - ((Math.log10(Math.max(v, 0.01)) - yl) / (yh - yl)) * H;
-  const ink3 = cssVar("--ink3"), rust = cssVar("--rust");
-  const pRust = cssVar("--plot-rust"), pSlate = cssVar("--plot-slate"), pMid = cssVar("--plot-mid");
+  const ink3 = cssVar("--ink3"), limit = cssVar("--limit");
+  const pLimit = cssVar("--plot-limit"), pMeasure = cssVar("--plot-measure"), pMid = cssVar("--plot-mid");
   ctx.fillStyle = cssVar("--scope-bg");
   ctx.fillRect(P.l, P.t, W, H);
   ctx.fillStyle = ink3;
   ctx.textAlign = "center";
   [0.1, 1, 10, 100, 1000, 10000].forEach((v) => {
-    ctx.strokeStyle = "rgba(239,232,220,0.08)";
+    ctx.strokeStyle = "rgba(230,237,246,0.08)";
     ctx.setLineDash([2, 4]);
     ctx.beginPath();
     ctx.moveTo(X(v), P.t);
@@ -176,7 +176,7 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   });
   ctx.textAlign = "right";
   [0.1, 1, 10, 100].filter((v) => v < c.display_peak_nits * 0.8).forEach((v) => {
-    hline(ctx, P.l, P.l + W, Y(v), "rgba(239,232,220,0.08)", [2, 4]);
+    hline(ctx, P.l, P.l + W, Y(v), "rgba(230,237,246,0.08)", [2, 4]);
     ctx.fillText(nits(v), P.l - 8, Y(v));
   });
   // As mastered (1:1), the display's peak, the fitted peak.
@@ -187,10 +187,10 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   ctx.lineTo(X(ymax), Y(ymax));
   ctx.stroke();
   ctx.setLineDash([]);
-  hline(ctx, P.l, P.l + W, Y(c.display_peak_nits), pRust, [1, 3]);
-  ctx.fillStyle = rust;
+  hline(ctx, P.l, P.l + W, Y(c.display_peak_nits), pLimit, [1, 3]);
+  ctx.fillStyle = limit;
   ctx.fillText(nits(c.display_peak_nits), P.l - 8, Y(c.display_peak_nits));
-  ctx.strokeStyle = pSlate;
+  ctx.strokeStyle = pMeasure;
   ctx.setLineDash([6, 4]);
   ctx.beginPath();
   ctx.moveTo(X(c.target_peak_nits), P.t);
@@ -198,7 +198,7 @@ export function drawCurve(cv: HTMLCanvasElement, c: Curve) {
   ctx.stroke();
   ctx.setLineDash([]);
   // The curve.
-  ctx.strokeStyle = pRust;
+  ctx.strokeStyle = pLimit;
   ctx.lineWidth = 3;
   ctx.beginPath();
   c.in_nits.forEach((x, i) => (i ? ctx.lineTo(X(x), Y(c.out_nits[i])) : ctx.moveTo(X(x), Y(c.out_nits[i]))));
@@ -215,11 +215,11 @@ export function drawHist(cv: HTMLCanvasElement, hist: number[], target: number) 
   if (!hist || !hist.length) return;
   const mx = Math.max(...hist.slice(1), 1);
   const bw = W / hist.length;
-  const rust = cssVar("--plot-rust"), body = cssVar("--plot-slate");
+  const limit = cssVar("--plot-limit"), body = cssVar("--plot-measure");
   hist.forEach((v, i) => {
     if (!v) return;
     const h = (Math.log1p(v) / Math.log1p(mx)) * H;
-    ctx.fillStyle = (i + 0.5) / hist.length > pq(target) ? rust : body;
+    ctx.fillStyle = (i + 0.5) / hist.length > pq(target) ? limit : body;
     ctx.fillRect(P.l + i * bw, P.t + H - h, Math.max(bw - 1, 1), h);
   });
   ctx.fillStyle = cssVar("--ink3");
@@ -247,10 +247,10 @@ export function drawHistory(cv: HTMLCanvasElement, history: HistoryPoint[]) {
   ctx.fillStyle = cssVar("--ink3");
   ctx.textAlign = "right";
   [10, 100, 1000, 10000].forEach((v) => {
-    hline(ctx, P.l, P.l + W, Y(v), "rgba(239,232,220,0.08)", [2, 4]);
+    hline(ctx, P.l, P.l + W, Y(v), "rgba(230,237,246,0.08)", [2, 4]);
     ctx.fillText(nits(v), P.l - 8, Y(v));
   });
-  ctx.fillStyle = cssVar("--plot-slate");
+  ctx.fillStyle = cssVar("--plot-measure");
   history.forEach((h) => h.cut && ctx.fillRect(X(h.t) - 1, P.t, 2, H));
   const line = (key: "peak" | "target", color: string, w: number) => {
     ctx.strokeStyle = color;
@@ -261,5 +261,5 @@ export function drawHistory(cv: HTMLCanvasElement, history: HistoryPoint[]) {
     ctx.lineWidth = 1;
   };
   line("peak", cssVar("--plot-mid"), 1.5);
-  line("target", cssVar("--plot-rust"), 3);
+  line("target", cssVar("--plot-limit"), 3);
 }

@@ -155,26 +155,26 @@ drawing of the result on Shape, the signal on Input, frame counts on Motion.
   | **Luma** | Luminance, the brightness the eye sees. Saturated colours sit lower than in Brightest. |
   | **RGB** | Red, green and blue drawn over each other. Where they meet they add up: red + green = yellow, green + blue = cyan, all three = white, so a white trace means neutral grey. |
   | **Parade** | Red, green and blue side by side, each across the full picture width. Easy to compare channel levels, e.g. a colour cast in greys. |
-  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed slate line is the peak the tone curve is fitted to; anything above it is compressed. |
-  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The rust line along the top is the display's peak: anything there is clipped. |
+  | **Source nits** | The scale runs 0 to 10,000 nits: the signal as mastered. The dashed blue line is the peak the tone curve is fitted to; anything above it is compressed. |
+  | **On the display** | The picture after the tone curve, from 0 to the display's peak (Display → Display peak). The orange line along the top is the display's peak: anything there is clipped. |
   | **Picture colours** | Brightest and Luma only: draw each part of the trace in the average colour of the pixels in it. |
   | **Trace** | Trace brightness, to bring out faint parts. |
 
-  Rust ticks along the top edge mark columns with pixels at the top of the
-  scale (clipped on the display, or at 10,000 nits); slate ticks along the
+  Orange ticks along the top edge mark columns with pixels at the top of the
+  scale (clipped on the display, or at 10,000 nits); blue ticks along the
   bottom mark pixels at black. On the display scale the trace follows the tone
   curve as the graph below draws it; the real output can differ slightly where
   colours are pulled into the display's gamut.
 - **Graph** (one at a time):
   - **Tone curve**: how source brightness (across, in nits, log scale) maps to
     display brightness (up). The dashed diagonal is "as mastered" (1:1); the
-    dashed slate line is the fitted peak; the dotted rust line is the display's
+    dashed blue line is the fitted peak; the dotted orange line is the display's
     peak. Where the curve bends away from the diagonal, highlights are being
     compressed to fit the display.
   - **Histogram**: how many pixels sit at each brightness in the source. Bars
-    in rust are brighter than the fitted peak.
-  - **Peak, 20 s**: grey is each frame's peak, rust the fitted peak, slate bars
-    scene cuts. A rust line that rises *before* the grey spikes is the
+    in orange are brighter than the fitted peak.
+  - **Peak, 20 s**: grey is each frame's peak, orange the fitted peak, blue bars
+    scene cuts. An orange line that rises *before* the grey spikes is the
     look-ahead doing its job.
 
 ---
@@ -255,7 +255,7 @@ nothing at all.
 
 **Tips.** Set Display → Display peak to your display's *measured* white first;
 everything here depends on it. Watch the **Peak, 20 s** graph while changing Smoothing:
-the rust line should follow scenes without visibly pumping.
+the orange line should follow scenes without visibly pumping.
 
 ### Compare (side by side)
 

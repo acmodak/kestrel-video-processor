@@ -14,8 +14,8 @@
 namespace kestrel {
 
 // Colours as ASS &HBBGGRR&, matching the web UI.
-static const char *kPanel = "&H1E1B19&", *kRow = "&H2A53A5&", *kInk = "&HDCE8EF&", *kInk2 = "&HA8B4BC&",
-                  *kAccent = "&H669BE8&";
+static const char *kPanel = "&H421E0C&", *kRow = "&HE46C23&", *kInk = "&HFCF0E9&", *kInk2 = "&HDCC2B4&",
+                  *kAccent = "&HFFA974&";
 
 static std::string clean(const std::string &s)
 {

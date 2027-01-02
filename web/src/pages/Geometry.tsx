@@ -193,12 +193,12 @@ export function Geometry() {
     handles().forEach((h, i) => {
       const [x, y] = toCanvas(c, forward(g, h.n[0], h.n[1], mag));
       const on = i === sel;
-      ctx.fillStyle = on ? cssVar("--plot-slate") : cssVar("--plot-rust");
+      ctx.fillStyle = on ? cssVar("--plot-measure") : cssVar("--plot-limit");
       ctx.beginPath();
       ctx.arc(x, y, on ? 8 : mode === "grid" ? 4.5 : 6.5, 0, Math.PI * 2);
       ctx.fill();
       if (on) {
-        ctx.strokeStyle = cssVar("--plot-slate");
+        ctx.strokeStyle = cssVar("--plot-measure");
         ctx.beginPath();
         ctx.arc(x, y, 15, 0, Math.PI * 2);
         ctx.stroke();
@@ -367,7 +367,7 @@ function Convergence({ g, send, patchNow, redraw, zone, setZone, map }: {
     for (let j = 0; j < R; j++)
       for (let i = 0; i < C; i++) {
         const [x, y] = toCanvas(c, [i / (C - 1), j / (R - 1)]), v = g.conv[j][i], s = j * C + i === z;
-        ctx.fillStyle = s ? cssVar("--plot-slate") : cssVar("--plot-mid");
+        ctx.fillStyle = s ? cssVar("--plot-measure") : cssVar("--plot-mid");
         ctx.beginPath();
         ctx.arc(x, y, s ? 7 : 4, 0, Math.PI * 2);
         ctx.fill();
