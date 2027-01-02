@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import time
+from urllib.parse import unquote
 
 from .engine_client import EngineClient, EngineError
 
@@ -53,6 +54,21 @@ class ResumeStore:
         os.replace(tmp, self.path)
 
 
+def disc_path(path):
+    """Kodi's address of a Blu-ray playlist as a path the engine knows:
+    bluray://<folder, escaped>/BDMV/PLAYLIST/00800.mpls, where a disc image is
+    udf://<image, escaped>/ in place of the folder. Other paths: unchanged."""
+    if not path.lower().startswith("bluray://"):
+        return path
+    root, _, inside = path[len("bluray://"):].partition("/")
+    root = unquote(root)
+    if root.lower().startswith("udf://"):
+        root = unquote(root[len("udf://"):].rstrip("/"))
+    root = root.rstrip("/")
+    # Without a playlist (bluray://.../ or .../menu) the engine picks the main film.
+    return f"{root}/{inside}" if inside.lower().endswith(".mpls") else root
+
+
 def home_input(engine):
     """What the screen goes back to after the film, for engines without the
     'home' command: 'idle' or 'kodi' ('auto' counts as idle there)."""
@@ -77,7 +93,7 @@ def go_home(engine, fallback):
 
 def play(engine, path, store, resume="auto", poll=0.25, timeout=15.0, out=sys.stderr):
     """Returns the final state: 'ended', 'stopped' or 'error'."""
-    path = os.path.abspath(path)
+    path = os.path.abspath(disc_path(path))
     home = home_input(engine)
     engine.call("set_settings", patch={"input": {"source": "file", "path": path, "loop": False}})
 

@@ -14,8 +14,15 @@ extern "C" {
 }
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <vector>
+
+#include <unistd.h>
 
 using namespace kestrel;
 
@@ -182,3 +189,97 @@ TEST(hwdec_cuda_plays_10bit_hevc)
     CHECK(hw.frames == sw.frames);
     CHECK(hw.eof);
 }
+
+#ifdef KESTREL_WITH_BLURAY
+namespace {
+
+// Times of every picture from `from` seconds on.
+std::vector<double> disc_times(const std::string &path, double from = -1, TrackList *tracks = nullptr,
+                               double *duration = nullptr)
+{
+    std::vector<double> t;
+    auto src = make_ffmpeg_source(path, false, nullptr, "no");
+    if (!src->open())
+        return t;
+    if (tracks)
+        *tracks = src->tracks();
+    if (duration)
+        *duration = src->duration();
+    if (from >= 0)
+        src->seek(from);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline) {
+        bool eof = false;
+        if (auto f = src->read(100, &eof))
+            t.push_back(f->pts);
+        else if (eof)
+            break;
+    }
+    return t;
+}
+
+// Frames `first`..119 of the test disc's film, none missing, doubled or late.
+bool whole_film(const std::vector<double> &t, int first)
+{
+    if (int(t.size()) != 120 - first)
+        return false;
+    for (size_t i = 0; i < t.size(); i++)
+        if (std::abs(t[i] - double(first + int(i)) / 24) > 0.002)
+            return false;
+    return true;
+}
+
+} // namespace
+
+// tools/make_test_disc.py says what is on it.
+TEST(bluray_film_runs_on_across_its_clips)
+{
+    const std::string disc = kData + "/disc";
+    double length = 0;
+    TrackList tr;
+    CHECK(whole_film(disc_times(disc, -1, &tr, &length), 0));
+    CHECK_NEAR(length, 5.0, 0.001);
+    CHECK(tr.audio.size() == 2);
+    CHECK(tr.audio.size() == 2 && tr.audio[0].lang == "eng" && tr.audio[1].lang != "eng" && !tr.audio[1].lang.empty());
+    CHECK(whole_film(disc_times(disc + "/BDMV/index.bdmv"), 0));
+    CHECK(whole_film(disc_times(disc + "/BDMV/PLAYLIST/00800.mpls"), 0));
+    CHECK(disc_times(disc + "/BDMV/PLAYLIST/00801.mpls").size() == 96);
+    CHECK(disc_times(disc + "/BDMV/PLAYLIST/00999.mpls").empty());
+}
+
+// Sound through ALSA's "null" device: opened, and the pictures still all come.
+TEST(bluray_sound)
+{
+    const Played r = play(kData + "/disc", "no", std::chrono::seconds(20), /*paused_audio=*/true);
+    CHECK(r.audio);
+    CHECK(r.frames > 0 && r.pts_ascending);
+}
+
+TEST(bluray_refuses_an_encrypted_disc)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("kestrel-enc-" + std::to_string(::getpid()));
+    fs::copy(kData + "/disc", dir, fs::copy_options::recursive);
+    for (const char *clip : {"00001", "00002"}) {
+        // All but the first 16 bytes of each 6144-byte unit scrambled.
+        std::fstream f(dir / "BDMV/STREAM" / (std::string(clip) + ".m2ts"), std::ios::in | std::ios::out | std::ios::binary);
+        std::string d((std::istreambuf_iterator<char>(f)), {});
+        for (size_t i = 0; i < d.size(); i++)
+            if (i % 6144 >= 16)
+                d[i] = char(d[i] ^ (0x5a + i * 7));
+        f.seekp(0);
+        f.write(d.data(), std::streamsize(d.size()));
+    }
+    const uint64_t before = last_log_seq();
+    CHECK(disc_times(dir.string()).empty());
+    CHECK(log_has(before, "encrypted"));
+    fs::remove_all(dir);
+}
+
+TEST(bluray_seeks_within_and_across_clips)
+{
+    const std::string disc = kData + "/disc";
+    for (int frame : {0, 12, 47, 48, 60, 107}) // the player stays half a second off the end
+        CHECK(whole_film(disc_times(disc, frame / 24.0), frame));
+}
+#endif

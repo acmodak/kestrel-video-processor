@@ -25,6 +25,19 @@ works: look-ahead tone mapping, aspect handling, NLS, interpolation, 3D LUTs.
 Films and episodes now play through Kestrel; internet streams (trailers,
 add-ons) stay in Kodi's own player.
 
+## Blu-ray folders and images
+
+Kestrel plays Blu-ray and UHD Blu-ray folders (the one with `BDMV` in it) and
+`.iso` images of them, like any film. It picks the main film itself and plays
+it as one piece, also when the disc keeps it in several files (films with two
+versions). The log lists the longer titles on the disc. For another one, play
+its playlist: `kestrel-play "/films/Alien/BDMV/PLAYLIST/00801.mpls"`, or
+`".../Alien.iso/BDMV/PLAYLIST/00801.mpls"`. When Kodi asks what to play from
+the disc, Kestrel plays what you choose there.
+
+Not supported: disc menus, encrypted discs, 3D (the 2D picture is shown), other
+camera angles, and DVDs.
+
 ## Screen sharing
 
 There are two ways for Kodi and Kestrel to share one screen.

@@ -12,6 +12,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(KESTREL_WITH_FFMPEG   "File player source (FFmpeg decode)"          ON)
+option(KESTREL_WITH_BLURAY   "Blu-ray folders and images (libbluray)"        ON)
 option(KESTREL_WITH_ALSA     "Audio output for the file player (ALSA)"     ON)
 option(KESTREL_WITH_X11      "Fullscreen X11 window output (with Kodi)"    ON)
 option(KESTREL_WITH_V4L2     "Video4Linux2 capture (HDMI input of RK3588 boards, USB/PCIe capture cards)" ON)
@@ -65,6 +66,7 @@ add_library(kestrel_core STATIC
   src/io/cube_lut.cpp
   src/io/setup_patterns.cpp
   src/io/v4l2_format.cpp
+  src/io/disc_path.cpp
   src/subs/tracks.cpp
   src/subs/subtitles.cpp
   src/control/projector.cpp
@@ -165,6 +167,12 @@ if(KESTREL_WITH_FFMPEG)
   list(APPEND KESTREL_APP_SOURCES src/io/png_writer.cpp src/io/ffmpeg_source.cpp src/io/pl_libav_impl.c src/io/spdif.cpp)
   list(APPEND KESTREL_APP_LIBS PkgConfig::LIBAV)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_FFMPEG=1)
+  if(KESTREL_WITH_BLURAY)
+    pkg_check_modules(BLURAY REQUIRED IMPORTED_TARGET libbluray>=1.3)
+    list(APPEND KESTREL_APP_SOURCES src/io/bluray.cpp)
+    list(APPEND KESTREL_APP_LIBS PkgConfig::BLURAY)
+    list(APPEND KESTREL_APP_DEFS KESTREL_WITH_BLURAY=1)
+  endif()
   if(KESTREL_WITH_ALSA)
     pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
     list(APPEND KESTREL_APP_SOURCES src/io/audio_alsa.cpp)
@@ -413,6 +421,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_capture_meter.cpp
     tests/test_delay_meter.cpp
     tests/test_kodi.cpp
+    tests/test_disc_path.cpp
     tests/test_ai_upscale.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)
@@ -438,6 +447,11 @@ if(KESTREL_BUILD_TESTS)
       target_sources(kestrel_hwdec_tests PRIVATE src/io/audio_alsa.cpp)
       target_link_libraries(kestrel_hwdec_tests PRIVATE PkgConfig::ALSA)
       target_compile_definitions(kestrel_hwdec_tests PRIVATE KESTREL_WITH_ALSA=1)
+    endif()
+    if(KESTREL_WITH_BLURAY)
+      target_sources(kestrel_hwdec_tests PRIVATE src/io/bluray.cpp)
+      target_link_libraries(kestrel_hwdec_tests PRIVATE PkgConfig::BLURAY)
+      target_compile_definitions(kestrel_hwdec_tests PRIVATE KESTREL_WITH_BLURAY=1)
     endif()
     add_test(NAME kestrel_hwdec_tests COMMAND kestrel_hwdec_tests)
     set_tests_properties(kestrel_hwdec_tests PROPERTIES TIMEOUT 120)

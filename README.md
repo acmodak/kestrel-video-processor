@@ -110,7 +110,7 @@ with motion switched off for the board's GPU; see
 ```sh
 sudo apt install build-essential cmake ninja-build pkg-config git meson \
      libshaderc-dev liblcms2-dev libvulkan-dev libavformat-dev libavcodec-dev libswresample-dev libasound2-dev \
-     nlohmann-json3-dev libass-dev fonts-dejavu-core
+     nlohmann-json3-dev libass-dev libbluray-dev fonts-dejavu-core
 scripts/build-placebo.sh deps/placebo   # once: Ubuntu's libplacebo is too old
 cmake -S . -B build -G Ninja && ninja -C build
 build/kestrel_tests

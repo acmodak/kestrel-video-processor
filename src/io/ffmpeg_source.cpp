@@ -12,6 +12,10 @@
 #include "core/log.hpp"
 #include "core/realtime.hpp"
 #include "io/audio.hpp"
+#ifdef KESTREL_WITH_BLURAY
+#include "io/bluray.hpp"
+#endif
+#include "io/disc_path.hpp"
 #include "io/dolby_vision.hpp"
 #include "io/source.hpp"
 #include "io/spdif.hpp"
@@ -216,20 +220,25 @@ public:
         av_buffer_pool_uninit(&sw_pool_);
         avcodec_free_context(&actx_);
         avcodec_free_context(&sctx_);
-        avformat_close_input(&fmt_);
+        if (!disc_) // a disc's streams belong to the disc
+            avformat_close_input(&fmt_);
         swr_free(&swr_);
     }
 
     bool open() override
     {
-        if (int err = avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr); err < 0) {
-            char why[AV_ERROR_MAX_STRING_SIZE] = {};
-            av_strerror(err, why, sizeof why);
-            KLOGE("ffmpeg", "cannot open %s: %s", path_.c_str(), why);
+        if (!open_disc())
             return false;
+        if (!disc_) {
+            if (int err = avformat_open_input(&fmt_, path_.c_str(), nullptr, nullptr); err < 0) {
+                char why[AV_ERROR_MAX_STRING_SIZE] = {};
+                av_strerror(err, why, sizeof why);
+                KLOGE("ffmpeg", "cannot open %s: %s", path_.c_str(), why);
+                return false;
+            }
+            if (avformat_find_stream_info(fmt_, nullptr) < 0)
+                return false;
         }
-        if (avformat_find_stream_info(fmt_, nullptr) < 0)
-            return false;
         vidx_ = av_find_best_stream(fmt_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (vidx_ < 0) {
             KLOGE("ffmpeg", "%s has no video", path_.c_str());
@@ -417,6 +426,10 @@ public:
     }
     double duration() const override
     {
+#ifdef KESTREL_WITH_BLURAY
+        if (disc_)
+            return disc_->duration();
+#endif
         return fmt_ && fmt_->duration != AV_NOPTS_VALUE ? double(fmt_->duration) / AV_TIME_BASE : 0.0;
     }
     bool can_seek() const override { return true; }
@@ -460,9 +473,52 @@ public:
     }
 
 private:
-    // Common zero for audio and video: the container's start time.
+    // A Blu-ray folder or image: its film becomes the source. False: it is one,
+    // but cannot be played. True with no disc_: an ordinary file.
+    bool open_disc()
+    {
+        const auto d = parse_disc_path(path_);
+        if (!d)
+            return true;
+#ifdef KESTREL_WITH_BLURAY
+        std::string why;
+        bool not_bluray = false;
+        disc_ = open_bluray(*d, &why, &not_bluray);
+        if (disc_) {
+            fmt_ = disc_->streams();
+            return true;
+        }
+        KLOGE("bluray", "cannot play %s: %s", path_.c_str(), why.c_str());
+#else
+        KLOGE("ffmpeg", "cannot play %s: this build has no Blu-ray support (libbluray)", path_.c_str());
+#endif
+        return false;
+    }
+
+    int read_packet(AVPacket *pkt)
+    {
+#ifdef KESTREL_WITH_BLURAY
+        if (disc_)
+            return disc_->read(pkt);
+#endif
+        return av_read_frame(fmt_, pkt);
+    }
+
+    bool seek_file(double seconds)
+    {
+#ifdef KESTREL_WITH_BLURAY
+        if (disc_)
+            return disc_->seek(seconds);
+#endif
+        return av_seek_frame(fmt_, -1, int64_t((seconds + start_seconds()) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD) >= 0;
+    }
+
+    // Common zero for audio and video: the container's start time (a disc's
+    // film starts at 0).
     double start_seconds() const
     {
+        if (disc_)
+            return 0.0;
         return fmt_->start_time != AV_NOPTS_VALUE ? double(fmt_->start_time) / AV_TIME_BASE : 0.0;
     }
 
@@ -555,6 +611,10 @@ private:
             const AVCodecParameters *cp = st->codecpar;
             TrackInfo t;
             t.id = int(i);
+#ifdef KESTREL_WITH_BLURAY
+            if (disc_ && !disc_->listed(st))
+                continue;
+#endif
             t.lang = normalize_lang(tag(st->metadata, "language"));
             if (t.lang == "und")
                 t.lang.clear();
@@ -597,6 +657,10 @@ private:
                     return t.id;
         if (!audio_.languages.empty())
             return choose_audio(tracks_.audio, audio_.languages);
+#ifdef KESTREL_WITH_BLURAY
+        if (disc_ && disc_->default_audio() >= 0)
+            return disc_->default_audio();
+#endif
         return av_find_best_stream(fmt_, AVMEDIA_TYPE_AUDIO, -1, vidx_, nullptr, 0);
     }
 
@@ -772,8 +836,7 @@ private:
                     seek_cv_.wait_for(lk, std::chrono::milliseconds(100), [&] { return seek_pending_ || abort_.load(); });
                 if (seek_pending_) {
                     seek_pending_ = false;
-                    int64_t ts = int64_t((seek_to_ + start_seconds()) * AV_TIME_BASE);
-                    if (av_seek_frame(fmt_, -1, ts, AVSEEK_FLAG_BACKWARD) < 0)
+                    if (!seek_file(seek_to_))
                         KLOGW("ffmpeg", "seek to %.1f s failed", seek_to_);
                     vpq_.clear();
                     apq_.clear();
@@ -790,7 +853,7 @@ private:
             }
             if (at_end)
                 continue;
-            int r = av_read_frame(fmt_, pkt);
+            int r = read_packet(pkt);
             if (r < 0) {
                 // End of file (or read error): let the decoders drain, then wait.
                 eof_gen_ = demux_gen_;
@@ -1031,6 +1094,11 @@ private:
     std::string path_;
     bool loop_, want_audio_;
     AVFormatContext *fmt_ = nullptr;
+#ifdef KESTREL_WITH_BLURAY
+    std::unique_ptr<BlurayFilm> disc_;
+#else
+    static constexpr bool disc_ = false;
+#endif
     AVCodecContext *vctx_ = nullptr, *actx_ = nullptr;
     SwrContext *swr_ = nullptr;
     int vidx_ = -1, aidx_ = -1, out_channels_ = 2;

@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from kestrel_ui.play import ResumeStore, play  # noqa: E402
+from kestrel_ui.play import ResumeStore, disc_path, play  # noqa: E402
 
 
 class SimEngine:
@@ -80,6 +80,18 @@ class PlayTest(unittest.TestCase):
         self.assertFalse(any(c == "seek" for c, _ in e.calls))
         self.assertEqual(e.calls[-1][0], "home")  # the engine goes back to its home input
         self.assertEqual(e.state, "idle")  # no Kodi connected: black, a Kodi window on the desktop shows again
+
+    def test_kodi_disc_addresses(self):
+        for given, want in {
+            "/mnt/f/Alien/BDMV/index.bdmv": "/mnt/f/Alien/BDMV/index.bdmv",
+            "/mnt/f/50%2f50.mkv": "/mnt/f/50%2f50.mkv",
+            "bluray://%2fmnt%2ff%2fAlien%20(1979)%2f/BDMV/PLAYLIST/00800.mpls":
+                "/mnt/f/Alien (1979)/BDMV/PLAYLIST/00800.mpls",
+            "bluray://udf%3a%2f%2f%252fmnt%252ff%252fAlien.iso%2f/BDMV/PLAYLIST/00800.mpls":
+                "/mnt/f/Alien.iso/BDMV/PLAYLIST/00800.mpls",
+            "bluray://%2fmnt%2ff%2fAlien%2f/menu": "/mnt/f/Alien",
+        }.items():
+            self.assertEqual(disc_path(given), want)
 
     def test_returns_to_kodi_when_kodi_is_home(self):
         e = SimEngine(duration=60, speed=600, home="kodi")
