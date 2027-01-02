@@ -128,9 +128,9 @@ export function Monitor({ graphs, first, beside }: { graphs?: Graphs; first?: Re
       <canvas ref={histRef} width={760} height={300} hidden={graph !== "hist"} />
       <canvas ref={histoRef} width={760} height={300} hidden={graph !== "history"} />
       <p className="cap">
-        {graph === "curve" && c && <>Source nits across, display nits up. Fitted to {nits(c.target_peak_nits)} nits (slate) for a {nits(c.display_peak_nits)}-nit display (rust); dashed: as mastered.</>}
-        {graph === "hist" && <>How many pixels sit at each source brightness; past the fitted peak in rust.</>}
-        {graph === "history" && <>Frame peak (grey) and the fitted peak (rust) over the last 20 seconds; bars are scene cuts.</>}
+        {graph === "curve" && c && <>Source nits across, display nits up. Fitted to {nits(c.target_peak_nits)} nits (blue) for a {nits(c.display_peak_nits)}-nit display (orange); dashed: as mastered.</>}
+        {graph === "hist" && <>How many pixels sit at each source brightness; past the fitted peak in orange.</>}
+        {graph === "history" && <>Frame peak (grey) and the fitted peak (orange) over the last 20 seconds; bars are scene cuts.</>}
       </p>
     </section>
   );
