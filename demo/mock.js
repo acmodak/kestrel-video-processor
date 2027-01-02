@@ -528,7 +528,10 @@
                          threads: [{ name: "kestrel-present", cpu: w(80, 95) }, { name: "kestrel flow", cpu: w(20, 30) },
                                    { name: "av:hevc:df1", cpu: w(10, 14) }] },
                gpu: { name: "NVIDIA GeForce GTX 1070", busy: w(70, 85), decoder: w(30, 40), mem_used_mb: w(5000, 5200),
-                      mem_total_mb: 8192, temp_c: w(63, 66), clock_mhz: w(1580, 1620), clock_max_mhz: 1911, power_w: w(110, 130) } };
+                      mem_total_mb: 8192, temp_c: w(63, 66), clock_mhz: w(1580, 1620), clock_max_mhz: 1911, power_w: w(110, 130),
+                      fan_percent: w(44, 47) },
+               cpu_info: { name: "Intel Core i7-7700", temp_c: w(54, 58), limit_c: 100, power_w: w(36, 44) },
+               fans: [{ name: "CPU fan", rpm: Math.round(w(1080, 1110)) }, { name: "Rear fan", rpm: Math.round(w(790, 810)) }] };
     }
     if (head === "remote-debug") {
       if (method === "POST") {

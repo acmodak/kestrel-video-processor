@@ -964,7 +964,19 @@ use a VPN (WireGuard, Tailscale) rather than opening a port on your router.
 
 How busy the box is, against Kestrel's own deadlines, how long a picture takes
 from the source to the screen, and how the capture card is. The header's load
-line opens it. Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. While a DeckLink card is the input, **Capture card** follows: see `docs/capture.md`, "How the card is doing". The header shows a short version (CPU, GPU, temperature) on every page, coloured by the worst of these.
+line opens it. Kestrel's three deadlines and how busy the box is. **GPU per refresh**: Kestrel's GPU work for one picture against one refresh (16.7 ms at 60 Hz). **Motion per film frame**: motion estimation (RIFE or the CPU estimator) for one pair against one film frame (41.7 ms at 23.976); it runs outside the GPU timer, so it is shown on its own. **Render step (CPU)**: the present thread's time per picture against one refresh. Then the box: CPU (all cores), the engine's CPU (100 % = one core) and memory, its busiest threads, and the GPU (busy, video decoder, memory, temperature, clock, power, and whether it is slowed down by heat or power) from `nvidia-smi`, or from sysfs on AMD. Amber from 80 %, red over 100 %. **CPU and fans**: the CPU's temperature (amber 15 °C below its own limit, red 5 °C below) and power, and every motherboard fan that turns (amber when one stops); see "Fan names" below. While a DeckLink card is the input, **Capture card** follows: see `docs/capture.md`, "How the card is doing". The header shows a short version (CPU and GPU, each with its temperature) on every page, coloured by the worst of these.
+
+**Fan names.** The motherboard numbers its fan headers but does not say what
+each one cools, so they show as "Fan 2" until named, one line each: the hwmon
+chip (or the start of its name, from `sensors`), the header's number, the name:
+`echo "nct6 2 CPU fan" | sudo tee -a /etc/kestrel/fans`. A named fan is shown even when it has
+not turned yet. Kestrel only reads the fans; it does not set their speed.
+
+**CPU power** comes from the CPU's energy counters (Intel, AMD Ryzen). Linux
+lets only root read them, because their fine detail can leak what other programs
+compute; `kestrel-ui.service` opens the whole-CPU counter to the `kestrel` group
+when it starts, until the next reboot. To keep it closed, clear `ExecStartPre=`
+in a drop-in (`sudo systemctl edit kestrel-ui`) and reboot: only the power line goes.
 
 ## Services
 
@@ -1142,7 +1154,7 @@ without it the answer is 401 `{"error": "sign in needed", "auth": true}`, and
 | `POST /api/pause` | `{"on": true}` pauses, `{"on": false}` plays, `{}` toggles. Returns `{"paused": bool}` |
 | `POST /api/compare/hold` | Holds the settings as they are now as the right half of the split-screen comparison, and shows it. Returns `{"compare": {...}}` |
 | `POST /api/compare/capture` | The comparison on the screen as a PNG file (`image/png`). 400 with the reason when Compare is off or nothing is playing |
-| `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, slowed}. Fields the hardware doesn't report are left out |
+| `GET /api/load` | How busy the box is, sampled once a second: `cpu` (% of all cores), `cpus`, `memory` {used_mb, total_mb}, `engine` {cpu (100 = one core), rss_mb, threads [{name, cpu}]}, `gpu` {name, busy, decoder, mem_used_mb, mem_total_mb, temp_c, clock_mhz, clock_max_mhz, power_w, fan_percent, slowed}, `cpu_info` {name, temp_c, limit_c (the CPU's own limit), power_w}, `fans` [{name, rpm}] (motherboard headers), `capture_fan` {rpm, percent}. Fields the hardware doesn't report are left out |
 | `GET /api/remote-debug` | What Claude's debugging tools on the box may do (`access`: `off`, `read` or `control`; `source`, `until`, `until_restart`, `locked` when the admin file sets it) and their recent control commands (`commands`, newest first). See docs/debugging.md |
 | `POST /api/remote-debug` | `{"access": "off"}` or `"read"`; `{"access": "control", "for": "1h" \| "4h" \| "restart"}` (needs a password set). 409 while `/etc/kestrel/remote-debug.json` sets it |
 | `POST /api/key/<name>` | A remote key: `menu`, `info`, `up`, `down`, `left`, `right`, `ok`, `back` (the on-screen menu, or playback when it is closed); `osd` opens Kestrel's menu even over Kodi's menus |

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""How busy the box is: CPU (whole box, the engine, its busiest threads),
-memory, and the GPU (Nvidia through nvidia-smi; AMD through sysfs).
+"""How busy the box is: CPU (whole box, the engine, its busiest threads; its
+temperature and power), memory, the GPU (Nvidia through nvidia-smi; AMD through
+sysfs) and the fans on the motherboard.
 
 Sampled about once a second on a background thread; GET /api/load returns the
 latest sample. Nothing here talks to the engine: Kestrel's own timings (GPU
@@ -15,11 +16,16 @@ import threading
 import time
 
 NVIDIA_FIELDS = ["utilization.gpu", "utilization.decoder", "memory.used", "memory.total", "temperature.gpu",
-                 "clocks.gr", "clocks.max.gr", "power.draw", "name"]
+                 "clocks.gr", "clocks.max.gr", "power.draw", "fan.speed", "name"]
 # Older drivers call it clocks_throttle_reasons, newer clocks_event_reasons.
 THROTTLE_FIELDS = ["clocks_event_reasons.active", "clocks_throttle_reasons.active"]
 # Reasons that mean the card is slowed down (not idle or app-clock limits).
 THROTTLE_BITS = {0x20: "power", 0x40: "temperature", 0x8: "power brake", 0x80: "power", 0x100: "temperature"}
+# hwmon chips that measure the CPU, with the label of the whole-chip sensor, best first.
+CPU_CHIPS = {"coretemp": ("Package id",), "k10temp": ("Tdie", "Tctl"), "zenpower": ("Tdie", "Tctl")}
+# Without one of those (ARM boards): the kernel's thermal zones, best first.
+CPU_ZONES = ("x86_pkg_temp", "cpu-thermal", "cpu_thermal", "package-thermal", "soc-thermal")
+GPU_CHIPS = ("amdgpu", "radeon", "nouveau")  # their fans are the graphics card's
 
 
 def _num(s):
@@ -31,12 +37,16 @@ def _num(s):
 
 class Load:
     def __init__(self, proc="/proc", sys="/sys", nvidia_smi=None, engine_name="kestreld", clock=time.monotonic,
-                 fan_file="/etc/kestrel/capture-fan"):
+                 fan_file="/etc/kestrel/capture-fan", names_file="/etc/kestrel/fans"):
         self.proc = proc
         self.sys = sys
         self.engine_name = engine_name
         self.clock = clock
         self.fan_file = fan_file
+        self.names_file = names_file
+        self._fans_seen = set()  # (chip folder, header): turned at least once since the start
+        self._energy = None  # (time, {package: microjoules})
+        self._cpu_name = None
         self.nvidia_smi = nvidia_smi if nvidia_smi is not None else shutil.which("nvidia-smi")
         self._throttle_field = None
         self._prev = None  # (time, box (busy, total), engine ticks, {tid: ticks})
@@ -112,6 +122,159 @@ class Load:
         if "MemTotal" in m and "MemAvailable" in m:
             return {"used_mb": round((m["MemTotal"] - m["MemAvailable"]) / 1024), "total_mb": round(m["MemTotal"] / 1024)}
         return None
+
+    # ------------------------------------------------------------------ CPU temperature, power
+    def _hwmon(self):
+        """[(folder, chip name)], in the kernel's order."""
+        root = os.path.join(self.sys, "class", "hwmon")
+        out = []
+        try:
+            dirs = sorted(os.listdir(root), key=lambda d: (len(d), d))
+        except OSError:
+            return out
+        for d in dirs:
+            try:
+                out.append((os.path.join(root, d), self._read(os.path.join(root, d, "name")).strip()))
+            except OSError:
+                pass
+        return out
+
+    def _int(self, *path):
+        try:
+            return int(self._read(os.path.join(*path)))
+        except (OSError, ValueError):
+            return None
+
+    def _cpu_temp(self, chips):
+        """(°C, the CPU's own limit or None); the hottest CPU when there are several."""
+        found = []
+        for d, chip in chips:
+            best = None
+            for f in os.listdir(d) if chip in CPU_CHIPS else ():
+                if not (f.startswith("temp") and f.endswith("_label")):
+                    continue
+                try:
+                    label = self._read(os.path.join(d, f)).strip()
+                except OSError:
+                    continue
+                rank = next((i for i, w in enumerate(CPU_CHIPS[chip]) if label.startswith(w)), None)
+                t = self._int(d, f[:-6] + "_input")
+                if rank is not None and t is not None and (best is None or rank < best[0]):
+                    best = (rank, t, self._int(d, f[:-6] + "_crit"))
+            if best:
+                found.append(best[1:])
+        if found:
+            t, crit = max(found, key=lambda x: x[0])
+            return t / 1000, crit / 1000 if crit and crit > 0 else None
+        root = os.path.join(self.sys, "class", "thermal")
+        zones = {}
+        try:
+            for z in sorted(os.listdir(root)):
+                if z.startswith("thermal_zone"):
+                    t = self._int(root, z, "temp")
+                    if t is not None:
+                        zones.setdefault(self._read(os.path.join(root, z, "type")).strip(), t)
+        except OSError:
+            pass
+        t = next((zones[z] for z in CPU_ZONES if z in zones), None)
+        return (None if t is None else t / 1000), None
+
+    def _cpu_power(self, now):
+        """Watts since the last sample, from the CPU's energy counters (Intel,
+        and AMD Ryzen under the same name). Only root may read them, unless
+        kestrel-ui.service has opened them to the kestrel group."""
+        root = os.path.join(self.sys, "class", "powercap")
+        energy, span = {}, {}
+        try:
+            for z in os.listdir(root):
+                # intel-rapl:0 is a whole CPU; intel-rapl:0:0 a part of it.
+                if z.startswith("intel-rapl:") and z.count(":") == 1 \
+                        and self._read(os.path.join(root, z, "name")).startswith("package"):
+                    energy[z] = int(self._read(os.path.join(root, z, "energy_uj")))
+                    span[z] = self._int(root, z, "max_energy_range_uj") or 0
+        except (OSError, ValueError):
+            energy = {}
+        prev, self._energy = self._energy, (now, energy)
+        if not energy or not prev or prev[1].keys() != energy.keys() or now <= prev[0]:
+            return None
+        used = 0
+        for z, e in energy.items():
+            d = e - prev[1][z]
+            if d < 0:  # the counter started again from 0
+                d += span[z]
+            if d < 0:
+                return None
+            used += d
+        return used / 1e6 / (now - prev[0])
+
+    def _cpu_model(self):
+        if self._cpu_name is None:
+            self._cpu_name = ""
+            try:
+                for line in self._read(os.path.join(self.proc, "cpuinfo")).splitlines():
+                    k, _, v = line.partition(":")
+                    if k.strip() == "model name":
+                        self._cpu_name = " ".join(v.replace("(R)", "").replace("(TM)", "").split())
+                        break
+            except OSError:
+                pass
+        return self._cpu_name
+
+    def _cpu_info(self, now, chips):
+        temp, limit = self._cpu_temp(chips)
+        power = self._cpu_power(now)
+        out = {"name": self._cpu_model() or None, "temp_c": None if temp is None else round(temp, 1),
+               "limit_c": limit, "power_w": None if power is None else round(power, 1)}
+        return {k: v for k, v in out.items() if v is not None}
+
+    # ------------------------------------------------------------------ fans
+    def _fan_lines(self, path):
+        """Lines "CHIP N [NAME]" of a settings file: [(chip or its start, header, name)]."""
+        out = []
+        try:
+            lines = self._read(path).splitlines()
+        except (OSError, ValueError):
+            return out
+        for line in lines:
+            p = line.split("#")[0].split(None, 2)
+            if len(p) >= 2 and p[1].isdecimal():
+                out.append((p[0], int(p[1]), p[2].strip() if len(p) > 2 else ""))
+        return out
+
+    def _fans(self, chips):
+        """Every fan on the motherboard that turns, or has turned since the
+        start. The board does not say what a header cools: names_file does, a
+        line each, "CHIP N NAME" (e.g. "nct6 2 CPU fan"); a fan named there is
+        always shown. The capture card's fan has its own place."""
+        names = self._fan_lines(self.names_file)
+        card = self._fan_lines(self.fan_file)[:1]
+        out = []
+        for d, chip in chips:
+            if chip in GPU_CHIPS:
+                continue
+            try:
+                heads = sorted(int(f[3:-6]) for f in os.listdir(d)
+                               if f.startswith("fan") and f.endswith("_input") and f[3:-6].isdecimal())
+            except OSError:
+                continue
+            for n in heads:
+                if any(chip.startswith(c) and n == k for c, k, _ in card):
+                    continue
+                rpm = self._int(d, f"fan{n}_input")
+                if rpm is None:
+                    continue
+                if rpm > 0:
+                    self._fans_seen.add((d, n))
+                name = next((w for c, k, w in names if w and chip.startswith(c) and k == n), "")
+                if not name and (d, n) not in self._fans_seen:
+                    continue  # nothing plugged in
+                if not name:
+                    try:
+                        name = self._read(os.path.join(d, f"fan{n}_label")).strip()
+                    except OSError:
+                        pass
+                out.append({"name": name or f"Fan {n}", "rpm": rpm})
+        return out
 
     # ------------------------------------------------------------------ GPU
     def _nvidia(self):
@@ -208,6 +371,13 @@ class Load:
                         by_name[name] = by_name.get(name, 0.0) + 100.0 * (ticks - old[1]) / hz
                 out["engine"]["threads"] = [{"name": n, "cpu": round(v, 1)}
                                             for n, v in sorted(by_name.items(), key=lambda kv: -kv[1])[:6] if v >= 0.5]
+        chips = self._hwmon()
+        info = self._cpu_info(now, chips)
+        if info:
+            out["cpu_info"] = info
+        fans = self._fans(chips)
+        if fans:
+            out["fans"] = fans
         mem = self._mem()
         if mem:
             out["memory"] = mem
@@ -246,7 +416,8 @@ def parse_nvidia(text, fields):
     g = {"name": d.get("name", ""), "busy": _num(d.get("utilization.gpu")), "decoder": _num(d.get("utilization.decoder")),
          "mem_used_mb": _num(d.get("memory.used")), "mem_total_mb": _num(d.get("memory.total")),
          "temp_c": _num(d.get("temperature.gpu")), "clock_mhz": _num(d.get("clocks.gr")),
-         "clock_max_mhz": _num(d.get("clocks.max.gr")), "power_w": _num(d.get("power.draw"))}
+         "clock_max_mhz": _num(d.get("clocks.max.gr")), "power_w": _num(d.get("power.draw")),
+         "fan_percent": _num(d.get("fan.speed"))}
     reasons = next((d[f] for f in THROTTLE_FIELDS if f in d), None)
     if reasons:
         try:
