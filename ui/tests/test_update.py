@@ -151,9 +151,20 @@ class Change(unittest.TestCase):
         self.assertEqual(self.last()["result"], "went back")
 
     def test_failed_install_goes_back(self):
-        self.u.put_in = lambda files: self.put.append(files) or ("dpkg: error" if NEW in files[0] else "")
+        def half(files):    # dpkg got as far as one of the two packages
+            self.put.append(files)
+            self.u.installed = lambda: {"kestrel": files[0][9:-4], "kestrel-ncnn": OLD}
+            return "dpkg: error" if NEW in files[0] else ""
+        self.u.put_in = half
         self.assertEqual(self.go(), 2)
         self.assertEqual(len(self.put), 2)
+
+    def test_install_that_changed_nothing(self):
+        self.u.put_in = lambda files: self.put.append(files) or "E: Failed to fetch"
+        with self.assertRaisesRegex(self.u.Stop, "Nothing was changed"):
+            self.go()
+        self.assertEqual(len(self.put), 1)      # nothing to go back from
+        self.assertFalse(os.path.exists(os.path.join(self.u.STATE, "last.json")))
 
     def test_box_still_bad_after_going_back(self):
         self.u.wait_well = lambda before, v: ["the graphics card was X, now none"]

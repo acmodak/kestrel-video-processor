@@ -42,6 +42,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -316,7 +317,7 @@ def fetch(version, names):
     final = folder(version)
     part = final + ".part"
     shutil.rmtree(part, ignore_errors=True)
-    os.makedirs(part, mode=0o700)
+    os.makedirs(part)   # readable for all: apt reads packages as its own user, _apt
     p = run(["apt-get"] + APT + OUR_LISTS + ["-o", "APT::Sandbox::User=root", "download"] +
             [f"{n}={version}" for n in names], cwd=part)
     if p.returncode != 0:
@@ -339,11 +340,20 @@ def held_changes(text):
 
 
 def apt_install(files, simulate=False):
-    return run(["apt-get"] + APT + ["install", "-y", "--allow-downgrades", "--no-install-recommends",
-                                    # Kestrel itself may be held; anything else held is refused first (held_changes).
-                                    "--allow-change-held-packages",
-                                    "-o", "Dpkg::Options::=--force-confold"] +
-               (["--simulate"] if simulate else []) + files)
+    # Without Kestrel's repository: apt knows these versions from there too, and
+    # would fetch them again instead of taking the files. Undo must work offline.
+    with tempfile.TemporaryDirectory(dir=STATE) as others:
+        os.chmod(others, 0o755)
+        for f in glob.glob(os.path.join(os.path.dirname(SOURCES), "*")):
+            if f != SOURCES:
+                os.symlink(f, os.path.join(others, os.path.basename(f)))
+        return run(["apt-get"] + APT + ["-o", "Dir::Etc::sourceparts=" + others,
+                                        "install", "-y", "--allow-downgrades", "--no-install-recommends",
+                                        # Kestrel itself may be held; anything else held is refused first
+                                        # (held_changes).
+                                        "--allow-change-held-packages",
+                                        "-o", "Dpkg::Options::=--force-confold"] +
+                   (["--simulate"] if simulate else []) + files)
 
 
 def put_in(files):
@@ -361,12 +371,12 @@ def hold(names):
 
 
 def start_again(units):
-    """Starts those that are down. The packages restart only what is running, and
-    a service that the new version crashed is not."""
-    down = [u for u in units if u not in services()]
-    if down:
-        run(["systemctl", "reset-failed"] + [u + ".service" for u in down])
-        run(["systemctl", "restart"] + [u + ".service" for u in down])
+    """Restarts them, also those that are down: the packages restart only what is
+    running, and a service that the new version crashed is not."""
+    names = [u + ".service" for u in units]
+    if names:
+        run(["systemctl", "reset-failed"] + names)
+        run(["systemctl", "restart"] + names)
 
 
 def keep_only(versions):
@@ -429,6 +439,8 @@ def change_to(version, args):
     say(f"Installing {version} (was {old})")
     err = put_in(new_files)
     hold(held)
+    if err and installed() == have_now:
+        raise Stop("apt could not install it. Nothing was changed:\n" + err)
     if not err:
         say("Checking that everything still works")
         bad = wait_well(before, version)
@@ -562,10 +574,12 @@ def main():
             return cmd_status(args)
         if os.geteuid() != 0:
             raise Stop("this needs root: sudo " + " ".join(["kestrel-update"] + sys.argv[1:]))
-        os.makedirs(os.path.join(STATE, "debs"), exist_ok=True)
-        # Everyone may read the record (status without sudo); only root writes.
-        os.chmod(STATE, 0o755)
+        # Everyone may read the record (status without sudo) and apt's own user the
+        # packages; only root writes.
         os.umask(0o022)
+        os.makedirs(os.path.join(STATE, "debs"), exist_ok=True)
+        os.chmod(STATE, 0o755)
+        os.chmod(os.path.join(STATE, "debs"), 0o755)
         lock = open(os.path.join(STATE, "lock"), "w")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

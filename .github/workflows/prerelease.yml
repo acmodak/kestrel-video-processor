@@ -129,6 +129,7 @@ jobs:
     container: ubuntu:${{ matrix.ubuntu }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false    # one Ubuntu version failing says nothing about the other
       matrix:
         ubuntu: ['24.04', '26.04']
     steps:
