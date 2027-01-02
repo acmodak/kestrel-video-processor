@@ -41,12 +41,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VirtualInput, name, port, settin
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InputSettings, source, path, decklink_device, v4l2_device,
                                                 capture_signal, signal_grace_s, port_names, virtual_inputs, selected, kodi_host, kodi_socket, kodi_display, home, remote, loop, hwdec,
                                                 game_mode, pattern, pattern_signal, pattern_level)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, passthrough, delay_ms, languages, track)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioSettings, device, light_ports, passthrough, delay_ms, languages, track)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ProjectorSettings, type, host, port, password, follow,
                                                 hold_seconds, memory_narrow, memory_medium, memory_wide, picture_mode_sdr, picture_mode_hdr)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SubtitleSettings, mode, languages, track, scale, nits,
                                                 placement, margin)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(OutputSettings, sink, path, display_index, display_name,
                                                 max_frames, queue_frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CompareSettings, mode, layout, split, line)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ServerSettings, enabled, bind, port)
@@ -858,9 +858,9 @@ json settings_schema()
     }
     for (const char *b : {"tonemap.enabled", "tonemap.lookahead_auto", "aspect.auto_detect", "aspect.keep_subtitles", "aspect.lock_keep", "aspect.projector_zoom",
                           "geometry.enabled", "scaling.upscale", "scaling.deband", "interp.enabled", "interp.adapt_whole", "interp.even_motion", "interp.even_film", "interp.occlusion_mask", "calibration.lut_on_patterns",
-                          "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "compare.line"})
+                          "calibration.enabled", "input.loop", "server.enabled", "audio.passthrough", "audio.light_ports", "compare.line"})
         out[b] = {{"type", "bool"}};
-    for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "interp.model_path", "interp.ncnn_model_path", "scaling.ai_shader_path", "calibration.lut3d_path",
+    for (const char *s : {"input.path", "input.v4l2_device", "input.kodi_display", "input.kodi_socket", "output.path", "output.display_name", "interp.model_path", "interp.ncnn_model_path", "scaling.ai_shader_path", "calibration.lut3d_path",
                           "audio.device", "audio.languages", "subtitles.languages", "projector.host",
                           "projector.password", "calibration.lut3d_path_hdr", "calibration.generator_host",
                           "projector.picture_mode_sdr", "projector.picture_mode_hdr"})

@@ -236,8 +236,10 @@ sharing there, so Kodi's window never appears (blank menus).
 
 ## Audio
 
-Kestrel plays the film's sound itself. Set `audio.device` (Audio → Advanced) to the
-HDMI output the receiver is on; `aplay -L` lists the names, for example
+Kestrel plays the film's sound itself. In the web UI, Audio → **Send it to**, pick
+the receiver. A receiver on its own cable from the graphics card needs **Turn on
+the port to the receiver** first: without a picture an HDMI port carries no sound.
+By hand: set `audio.device` (Audio → Advanced) to the HDMI output the receiver is on; `aplay -L` lists the names, for example
 `hdmi:CARD=NVidia,DEV=0`. With `audio.passthrough` on (the default), Dolby
 Digital, Dolby Digital Plus, Dolby TrueHD (with Atmos), DTS and DTS-HD Master
 Audio (with DTS:X) go to the receiver untouched, as IEC 61937 bitstreams; other

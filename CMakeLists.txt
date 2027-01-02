@@ -67,6 +67,7 @@ add_library(kestrel_core STATIC
   src/io/setup_patterns.cpp
   src/io/v4l2_format.cpp
   src/io/disc_path.cpp
+  src/io/display_choice.cpp
   src/subs/tracks.cpp
   src/subs/subtitles.cpp
   src/control/projector.cpp
@@ -135,6 +136,7 @@ if(TRUE)
     src/gpu/ai_upscaler.cpp
     src/gpu/shader_cache.cpp
     src/io/display_vk.cpp
+    src/io/sound_ports.cpp
   )
   list(APPEND KESTREL_APP_LIBS PkgConfig::PLACEBO PkgConfig::VULKAN)
   list(APPEND KESTREL_APP_DEFS KESTREL_WITH_GPU=1)
@@ -423,6 +425,7 @@ if(KESTREL_BUILD_TESTS)
     tests/test_delay_meter.cpp
     tests/test_kodi.cpp
     tests/test_disc_path.cpp
+    tests/test_display_choice.cpp
     tests/test_ai_upscale.cpp
   )
   target_link_libraries(kestrel_tests PRIVATE kestrel_core)

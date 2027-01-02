@@ -6,6 +6,7 @@
 // Atmos objects.
 #include "core/log.hpp"
 #include "io/audio.hpp"
+#include "io/sound_ports.hpp"
 
 #include <alsa/asoundlib.h>
 
@@ -148,6 +149,36 @@ private:
 std::unique_ptr<AudioSink> make_alsa_sink(const std::string &device)
 {
     return std::make_unique<AlsaSink>(device.empty() ? "default" : device);
+}
+
+std::vector<SoundPort> list_sound_ports()
+{
+    std::vector<SoundPort> out;
+    int card = -1;
+    while (snd_card_next(&card) >= 0 && card >= 0) {
+        snd_ctl_t *ctl = nullptr;
+        if (snd_ctl_open(&ctl, ("hw:" + std::to_string(card)).c_str(), SND_CTL_READONLY | SND_CTL_NONBLOCK) < 0)
+            continue;
+        snd_ctl_card_info_t *ci;
+        snd_ctl_card_info_alloca(&ci);
+        const std::string id = snd_ctl_card_info(ctl, ci) >= 0 ? snd_ctl_card_info_get_id(ci) : "";
+        int dev = -1;
+        while (snd_ctl_pcm_next_device(ctl, &dev) >= 0 && dev >= 0) {
+            snd_pcm_info_t *pi;
+            snd_pcm_info_alloca(&pi);
+            snd_pcm_info_set_device(pi, unsigned(dev));
+            snd_pcm_info_set_subdevice(pi, 0);
+            snd_pcm_info_set_stream(pi, SND_PCM_STREAM_PLAYBACK);
+            if (snd_ctl_pcm_info(ctl, pi) < 0)
+                continue;
+            // The name is the screen's own when one is active, else the id again.
+            const std::string pcm = snd_pcm_info_get_id(pi), name = snd_pcm_info_get_name(pi);
+            if (const std::string d = hdmi_device(id, pcm); !d.empty())
+                out.push_back({d, name == pcm ? "" : name});
+        }
+        snd_ctl_close(ctl);
+    }
+    return out;
 }
 
 } // namespace kestrel

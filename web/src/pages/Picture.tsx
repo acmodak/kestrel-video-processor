@@ -3,7 +3,8 @@
 // rest under Advanced. A setting that does nothing with the current choices is
 // left out until it does.
 import { useStore } from "../store";
-import { Advanced, Control, Controls, Group, Note, Resolution } from "../ui";
+import { Advanced, Control, Controls, Group, labelOf, Note, Resolution, Row, Switch } from "../ui";
+import { errMsg, type Obj } from "../util";
 import { AiUpscaling } from "./AiUpscaling";
 import { CompareBar } from "./Compare";
 
@@ -93,14 +94,52 @@ export function Display() {
   );
 }
 
+interface SoundPorts { ports: { device: string; screen: string }[]; lit: string[] }
+
+/** Which HDMI port the sound goes to, and lighting the one to a receiver. */
+function SoundOutput() {
+  const { settings, status, patch, toast } = useStore();
+  const info = status?.sound_ports as SoundPorts | null | undefined;
+  const device: string = settings.audio?.device || "";
+  const light = !!settings.audio?.light_ports;
+  const send = (p: Obj) => void patch(p).catch((e) => toast(errMsg(e)));
+  const ports = info?.ports || [];
+  const active = ports.filter((p) => p.screen);
+  const known = ports.some((p) => p.device === device);
+  // With a second screen connected, the picture must keep to this one.
+  const setLight = (on: boolean) =>
+    send({ audio: { light_ports: on }, ...(on && status?.output?.display ? { output: { display_name: status.output.display } } : {}) });
+  return (
+    <Group title="Where the sound goes">
+      {info && (
+        <Row name={labelOf("audio.light_ports")[0]} help={labelOf("audio.light_ports")[1]}>
+          <Switch checked={light} onChange={setLight} label={labelOf("audio.light_ports")[0]} />
+        </Row>
+      )}
+      {info && light && (
+        <Note>{info.lit.length ? `On: ${info.lit.join(", ")}.` : "No other connected port found yet. Is the receiver on, and its cable in?"}</Note>
+      )}
+      {active.length > 0 && (
+        <Row name="Send it to">
+          <select aria-label="Send the sound to" value={device} onChange={(e) => send({ audio: { device: e.target.value } })}>
+            {!active.some((p) => p.device === device) && <option value={device}>{known ? `${device} (nothing active)` : device || "not set"}</option>}
+            {active.map((p) => <option key={p.device} value={p.device}>{p.screen}</option>)}
+          </select>
+        </Row>
+      )}
+    </Group>
+  );
+}
+
 export function Audio() {
   return (
     <>
+      <SoundOutput />
       <Group title="Sound">
         <Controls paths={["audio.passthrough", "audio.delay_ms", "audio.languages"]} />
       </Group>
-      <Advanced about="Which output on the box">
-        <Controls paths={["audio.device"]} />
+      <Advanced about="Names typed by hand">
+        <Controls paths={["audio.device", "output.display_name"]} />
       </Advanced>
     </>
   );

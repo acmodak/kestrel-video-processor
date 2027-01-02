@@ -26,6 +26,7 @@
   "delay_ms": 0.0,
   "device": "default",
   "languages": "",
+  "light_ports": false,
   "passthrough": true,
   "track": -1
  },
@@ -133,11 +134,11 @@
  "interp": {
   "adapt_seconds": 0.0,
   "adapt_whole": false,
-  "even_motion": true,
-  "even_film": false,
   "confidence": 0.5,
   "cut_match": 0.6000000238418579,
   "enabled": false,
+  "even_film": false,
+  "even_motion": true,
   "flow_backend": "auto",
   "flow_fail": 80.0,
   "flow_width": 480,
@@ -161,6 +162,7 @@
  },
  "output": {
   "display_index": 0,
+  "display_name": "",
   "max_frames": 0,
   "path": "",
   "queue_frames": 3,
