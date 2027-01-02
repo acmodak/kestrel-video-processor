@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lets Kestrel's web UI (it runs as the kestrel user) start and restart
-// Kestrel's own services and reboot the box: Set-up > System. Nothing else:
-// no other unit, no stop, no power off, no other user.
+// Kestrel's own services and reboot the box (System > Services), and run the
+// service that mounts the network shares (Set-up > Network shares). Nothing
+// else: no other unit, no stop, no power off, no other user.
 polkit.addRule(function (action, subject) {
     if (subject.user !== "kestrel") {
         return polkit.Result.NOT_HANDLED;
@@ -10,7 +11,7 @@ polkit.addRule(function (action, subject) {
         var unit = action.lookup("unit");
         var verb = action.lookup("verb");
         if ((unit === "kestreld.service" || unit === "kestrel-ui.service" ||
-             unit === "kestrel-kodi.service") &&
+             unit === "kestrel-kodi.service" || unit === "kestrel-shares.service") &&
             (verb === "start" || verb === "restart")) {
             return polkit.Result.YES;
         }

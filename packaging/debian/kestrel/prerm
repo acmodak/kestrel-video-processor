@@ -5,6 +5,8 @@ set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
     systemctl stop kestrel-kodi.service kestrel-ui.service kestreld.service 2>/dev/null || true
     systemctl disable kestrel-kodi.service kestrel-ui.service kestreld.service 2>/dev/null || true
+    # Network shares mounted from the web UI.
+    (cd /usr/share/kestrel/ui && PYTHONDONTWRITEBYTECODE=1 python3 -m kestrel_ui.mount_shares --clear) || true
 fi
 
 # Python byte-code written next to the web UI and tools when they run.

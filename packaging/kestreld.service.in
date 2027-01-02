@@ -4,6 +4,8 @@ Description=Kestrel video processor
 After=systemd-udev-settle.service network.target sound.target
 # Rebuilds the RIFE engine first if the NVIDIA driver or card has changed.
 Wants=kestrel-rife-engine.service
+# Mounts the network shares set up in the web UI; the picture does not wait.
+Wants=kestrel-shares.service
 # Direct display output needs the screen to itself: stop the desktop first
 # (systemctl disable --now display-manager). With Kodi, Kestrel shares the
 # desktop's screen instead (see docs/install.md).

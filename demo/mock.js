@@ -542,6 +542,18 @@
       return { access: remoteDebug, source: remoteDebug === "read" ? "default" : "web", until: 0, until_restart: false,
                locked: false, password_set: false, commands: [] };
     }
+    if (head === "shares") {
+      if (method !== "GET") throw new Error("demo: no network here");
+      const share = (id, name, path, category, extra) => ({ id, name, kind: "nfs", host: "192.168.1.20", path, category,
+        folder_names: false, write: false, has_password: false, at: "/mnt/kestrel/" + id, mounted: true, error: "", detail: "",
+        in_kodi: true, ...extra });
+      return { shares: [share("films", "Films", "/mnt/pool/films", "movies"),
+                        share("tv_shows", "TV shows", "media/TV shows", "tvshows", { kind: "smb", user: "kodi", has_password: true }),
+                        share("concerts", "Concerts", "/mnt/pool/concerts", "videos", { mounted: false, in_kodi: false,
+                          error: "the NAS refuses this box: allow its address in the NFS export's settings" })],
+               others: [{ at: "/mnt/nas/music", kind: "nfs", source: "192.168.1.20:/mnt/pool/music" }], allowed: true, busy: false,
+               missing: [], kodi: { waiting: true, error: "", running: true, on: true } };
+    }
     if (head === "system") {
       if (method !== "GET") throw new Error("demo: nothing to restart here");
       const t0 = Math.floor(Date.now() / 1000) - 5400;

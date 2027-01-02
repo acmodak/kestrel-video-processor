@@ -3,8 +3,8 @@
 
 kestrel-ui runs as the kestrel user, so it asks systemd over D-Bus, and
 polkit decides. packaging/polkit/60-kestrel.rules lets the kestrel user
-start/restart only kestreld, kestrel-ui and kestrel-kodi, and reboot the box;
-nothing else. Without that rule (or without polkitd) systemd answers "access
+start/restart only kestreld, kestrel-ui and kestrel-kodi (and the service that
+mounts network shares, shares.py), and reboot the box; nothing else. Without that rule (or without polkitd) systemd answers "access
 denied" and the page says how to fix it.
 
 Restarting kestrel-ui itself and rebooting are started a second after the
@@ -64,6 +64,19 @@ def _since(v):
     return 0
 
 
+def _maybe_there(path):
+    """Whether the rule is there. Ubuntu 26.04 closes /etc/polkit-1/rules.d to
+    everyone but polkit at each boot: then we can't tell, and say yes (an action
+    that is refused still says what to install)."""
+    try:
+        os.stat(path)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
 class System:
     def __init__(self, run=_run, delay_s=1.0, rules=RULES, uptime_path="/proc/uptime"):
         self.run = run
@@ -102,7 +115,7 @@ class System:
             "services": services,
             "uptime_s": self._uptime(),
             "hostname": os.uname().nodename,
-            "allowed": any(os.path.exists(p) for p in self.rules),
+            "allowed": any(_maybe_there(p) for p in self.rules),
             "pending": self.pending,
             "error": self.error,
         }

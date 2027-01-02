@@ -100,6 +100,18 @@ What Kestrel does with the menus:
    - **Services → Control:** if you enable Kodi's web server, use port 8081
      (Kestrel's web UI has 8080).
 
+### Films on a NAS
+
+Add the folder in the web UI, Set-up > **Network shares**, and choose its
+category. Kestrel mounts it and adds it to Kodi with the category set; see
+`docs/ui.md`, "Network shares". Do not add `smb://` or `nfs://` addresses in
+Kodi itself: Kestrel plays files and cannot open those.
+
+Kodi has no command for setting a category, so before Kodi starts,
+`kestrel-kodi.service` writes `sources.xml` and the category in Kodi's video
+database (tested with Kodi 21.3). The files as they were are kept next to them,
+ending in `.before-kestrel`.
+
 ### Remote control
 
 Kestrel reads the remote itself and passes the keys on: **while Kodi's menus
