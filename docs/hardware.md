@@ -7,6 +7,17 @@
 | CPU / RAM | Any recent 4-core or better, 16–32 GB | Decoding and processing run on the GPU. AVX2 helps ML tooling. |
 | OS | Debian / Ubuntu, no desktop | The display must not be held by a desktop session. |
 
+## What Kestrel has run on
+
+| Part | Seen working |
+|---|---|
+| RTX 5070 Ti, RTX 5070 | 4K films with RIFE on TensorRT at 960 × 540, 24 → 60 Hz, no late motion frames. On the 5070 Ti motion takes about 18 ms per film frame of the 41.7 ms there are, and the GPU is about 40 % busy. |
+| GTX 1070 | 4K HDR films and the CPU motion estimator. RIFE on ncnn is too slow for every frame pair. |
+| DeckLink 8K Pro | HDMI sources up to 4K59.94 HDR, in a PCIe 3.0 slot with four lanes. The card runs hot: give it a fan, and watch its temperature on the Status page. |
+| Ubuntu 26.04 | The system of the box above, with the 580 NVIDIA driver. |
+
+4K at 120 Hz needs a display with HDMI 2.1 and has not been tried yet.
+
 ## Testing on an older GPU (GTX 10 series, Pascal)
 
 A GTX 1070 or similar is fine for first tests of everything except RIFE:

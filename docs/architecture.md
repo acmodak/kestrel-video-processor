@@ -12,6 +12,12 @@ Two programs, joined by a Unix socket (diagrams below).
 - **kestrel-ui** serves the web page and REST API and keeps profiles. If it
   restarts, the picture keeps going.
 
+Small helpers run beside them only when needed: `kestrel-play` (started by Kodi
+for each film), `kestrel-kodi` (Kodi itself, hosted by kestreld),
+`kestrel-shares` (root, mounts the network shares the web UI lists),
+`kestrel-rife-engine` (rebuilds the TensorRT engine after a driver or card
+change, before kestreld starts) and `kestrel-update`.
+
 ## Processes and threads
 
 **Programs.** kestrel-ui and kestrel-play only send commands and read status;
@@ -373,6 +379,24 @@ and Sony's SDCP (Picture Position) on a worker thread. `LensFollower` turns the
 detected content shape into a memory, waiting for the shape to settle and, in
 "film" mode, only ever widening within one film.
 
+## Discs
+
+`src/io/disc_path.cpp` tells a Blu-ray folder, image or playlist from a plain
+file. `src/io/bluray.cpp` asks libbluray for the title's clips and their in and out
+times; FFmpeg demuxes each clip on its own and the times are joined, so a film in
+many clips plays as one. An `.iso` without a disc structure is read with libudfread
+(`src/io/disc_video.cpp`), which plays the largest video file in it. Encrypted
+discs are refused.
+
+## Screens and sound ports
+
+`src/io/display_choice.cpp` picks the picture's screen by name
+(`output.display_name`), because port numbers move when screens come and go. An
+HDMI or DisplayPort output carries sound only together with a picture, so with
+`audio.light_ports` `src/io/sound_ports.cpp` shows a still card on every other
+connected output, from its own thread (`kestrel-ports`, normal priority). The sound
+goes to the port of the screen named in `audio.screen`.
+
 ## Clocks
 
 `ClockSync` (`src/interp/clock_sync.cpp`) maps each refresh to a source time:
@@ -387,12 +411,23 @@ One JSON object per line on `/run/kestrel/kestreld.sock`:
 | cmd | arguments | result |
 |---|---|---|
 | `status` | | signal, clock, counters, tone, aspect, timings, histogram |
-| `scopes` | `preview_width` | tone curve, waveform, preview picture |
-| `get_settings` / `schema` | | settings / ranges and choices |
-| `set_settings` | `patch` (partial settings) | applied at the next frame |
-| `save` | | write the config file |
+| `scopes` | `preview_width`, `waveform`, `scale`, `colour` | tone curve, waveform, preview picture |
+| `timings` | | stage timings and counters only |
+| `log` | `after` (a `seq`), `max` | recent log lines |
+| `inputs` | | capture inputs with names, signal and format |
+| `get_settings` / `get_saved` / `schema` | | settings in use / saved ones / ranges and choices |
+| `set_settings` | `patch` (partial settings), `shared` | applied at the next frame |
+| `save` | `scope`: `input` or `all` | write the config file |
+| `revert` | | back to the saved settings |
+| `pause` | `on` (left out: toggle) | |
+| `seek` | `to` or `by` (seconds) | |
+| `home` | | back to the home input (`input.home`), as after a film |
+| `key` | `name`, or `code` and `state` | a remote key |
+| `projector` | `memory`, `picture_mode` | send it now; the last result |
+| `compare_hold` | | hold the current settings as the right half |
+| `compare_capture` / `compare_capture_status` | | the comparison as a picture |
 | `bypass` | `tonemap`, `interp`, `warp`, `lut`, `ai_limit` (bools) | |
-| `trace` | `path` (empty stops) | one JSON line per output frame |
-| `tap` | `stage`: working, flow, synth, final; `path` | PFM file |
+| `trace` | `path` (empty stops), `max_mb` (default 256) | one JSON line per output frame |
+| `tap` | `stage`: working, flow, synth, synthset, final; `path` | PFM file |
 | `freeze` / `step` | `on` / `n` | hold and step the picture |
-| `stop` | | |
+| `stop` | | ends kestreld |

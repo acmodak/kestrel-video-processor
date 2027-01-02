@@ -9,29 +9,60 @@ UI), and HDMI sources through a Blackmagic DeckLink capture card or any
 Video4Linux2 capture device (such as the HDMI input of RK3588 boards). Everything is
 processed on the GPU and sent straight to the projector or TV.
 
+**Picture**
+
 - **Dynamic tone mapping**, frame by frame, with look-ahead: the curve resets on a
   scene cut's first frame and makes room for highlights before they appear.
+  Kestrel's own curve leaves the picture alone below the knee; scene memory keeps
+  a face equally bright as the camera cuts back and forth, and a steady
+  background stops a passing object from changing the rest.
+- **Look controls:** shadow detail, contrast, saturation, highlight desaturation
+  and gamut compression.
 - **Shape:** black-bar and IMAX detection, fit / fill / crop, non-linear
-  stretch, anamorphic lenses, constant-height and CIW layouts, masks, subtitles in
-  the bars kept in view.
+  stretch, anamorphic lenses, projectors that zoom, 17:9 panels used whole,
+  constant-height and CIW layouts, masks, subtitles in the bars kept in view, and
+  an aspect lock that holds picture, lens and masking to one shape.
 - **Geometry:** 8-point keystone, a fine warp grid (up to 17 × 17 points),
   curved-screen and off-centre lens correction, red / blue panel convergence
   for the whole picture and by zones, and alignment patterns drawn through the
   correction, with a visual editor in the web UI.
-- **Set-up patterns** built in: black and white clipping, grey steps and
-  ramps, colour bars and saturation, sharpness, framing, windows, full fields
-  and HDR highlight clipping, in SDR or HDR10, through the whole chain.
+- **AI upscaling** (ArtCNN, or your own mpv shader) for films below the
+  display's resolution.
 - **Motion interpolation** up to 4K120: motion is estimated once per frame pair at
-  reduced resolution (CPU reference, or RIFE on TensorRT), in-between frames are
-  built at full resolution on the GPU, with scene-cut and confidence fallbacks.
-- **Calibration:** network pattern generator for Calman, ColourSpace, HCFR
-  and DisplayCAL (Resolve protocol, exact code values), 3D LUTs (.cube)
-  uploaded in the web UI with separate SDR and HDR10 LUTs, display gamut
-  mapping, SDR / HDR10 output.
+  reduced resolution (RIFE on TensorRT or on any Vulkan GPU, or the CPU), in-between frames are
+  built at full resolution on the GPU, with scene-cut, mismatch and confidence
+  fallbacks. It can smooth only fast motion, and keeps an even rhythm at 24 → 60.
+- **Compare** side by side on the real screen: against the original, earlier
+  settings, film frames or the plain upscaler; saved as a picture if you like.
+
+**Sources and sound**
+
+- **Kodi** as the library: its menus on a desktop, or hosted inside Kestrel so they
+  go through the same picture chain (`docs/kodi.md`).
+- **Blu-ray and UHD Blu-ray folders and `.iso` images** (unencrypted, main film
+  without menus), and video files inside an `.iso`.
+- **Network shares:** NFS and SMB folders found and mounted from the web UI, and
+  added to Kodi with a category.
+- **HDMI capture** with software genlock, no-signal handling, the delay shown
+  part by part for lip sync, and **virtual inputs**: own picture settings for each
+  device behind one receiver (`docs/capture.md`).
+- **Game mode:** no look-ahead or interpolation for consoles and PCs.
+- **Sound:** Dolby and DTS as bitstream or PCM, to the screen or receiver you pick
+  by name, also to a receiver on its own cable from the graphics card.
 - **Subtitles** for files: text (SRT, ASS, WebVTT) and image (PGS, DVD, DVB)
   tracks and sidecar files, chosen by language (forced-only when you understand
   the audio), kept on the visible screen, at a comfortable brightness in HDR.
   Audio tracks chosen by language too.
+
+**Set-up and control**
+
+- **Set-up patterns** built in: black and white clipping, grey steps and
+  ramps, colour bars and saturation, sharpness, framing, windows, full fields
+  and HDR highlight clipping, in SDR or HDR10, through the whole chain.
+- **Calibration:** network pattern generator for Calman, ColourSpace, HCFR
+  and DisplayCAL (Resolve protocol, exact code values), 3D LUTs (.cube)
+  uploaded in the web UI with separate SDR and HDR10 LUTs, display gamut
+  mapping, SDR / HDR10 output.
 - **Projector control:** JVC and Sony projectors move their lens to match each
   film's shape (constant-height scope screens) and switch picture mode between
   SDR and HDR content.
@@ -39,15 +70,17 @@ processed on the GPU and sent straight to the projector or TV.
   receivers, lights and controllers when the film's shape, HDR / SDR or
   playback changes; a plain text automation protocol (TCP) for Control4,
   Crestron, Savant, RTI and Home Assistant (`docs/automation.md`).
-- **Game mode:** no look-ahead or interpolation for consoles and PCs.
 - **On-screen menu** on the remote's Menu key: picture, shape, motion,
-  subtitles and audio, geometry patterns, information.
-- **Software genlock** for capture: follows the source clock, absorbs drift.
-- **Web UI** (React) **and REST API**: a signal-chain view of the picture's path, live waveform (brightest channel, luma, RGB,
+  display, subtitles and audio, compare, information; over films and Kodi's menus.
+- **Web UI** (React) **and REST API**: a Watch page for everyday use, a
+  signal-chain view of the picture's path, live waveform (brightest channel, luma, RGB,
   parade; source or display scale), profiles, base settings to return to,
-  revert of unsaved changes, daily backups, and a debug API (stage taps,
-  per-frame trace, bypass switches, freeze/step, timings). An optional
+  revert of unsaved changes, daily backups, logs, and a status page with load,
+  temperatures, fans and delay. A debug API (stage taps, per-frame trace, bypass
+  switches, freeze/step, timings). An optional
   password covers the web UI, the REST API and the automation server.
+- **Updates** with `kestrel-update`: checks that everything still works
+  afterwards, and goes back by itself if it doesn't.
 
 Free software: **GNU GPL v3 or later** (`LICENSE`), with an additional
 permission to link with the DeckLink SDK, CUDA, TensorRT and the NVIDIA driver
@@ -61,30 +94,31 @@ licence. Contributions: see `CONTRIBUTING.md`.
 
 ## Status
 
+Kestrel is in daily development and has only test builds so far. Automated tests
+run the whole engine on a software Vulkan driver; the table says what has also
+run on real hardware.
+
 | Part | State |
 |---|---|
-| Core: analysis, look-ahead tone decisions, bars/subtitles, placement, NLS, geometry (keystone, grid, curved screen, lens), cadence, clock lock, track choice, subtitle layout, lens-memory control, on-screen menu, calibration pattern generator | done, 78 unit tests |
-| GPU pipeline (libplacebo / Vulkan): tone map, scale, gamut, 3D LUT, warp, frame synthesis | done, runs on a software Vulkan driver |
-| AI upscaling for films below the display's resolution (ArtCNN, once per film frame) | done; runs on a software Vulkan driver, speed not yet measured on a real GPU |
-| File player (FFmpeg) with ALSA audio, y4m / null outputs | done |
-| Window output (X11, with Kodi), keys / remote, frame-rate matching via XRandR | done, tested on a virtual X screen |
-| Direct display output (VK_KHR_display) | written, needs a real GPU + display to test |
-| Player: pause, seek, resume, kestrel-play for Kodi | done, tested |
-| Subtitles (libass text, PGS/DVD/DVB images, sidecar files), audio/subtitle track selection | done, tested with generated files |
-| Projector lens memories (JVC, Sony) | done against fake projectors that check the bytes; not yet run on a real projector |
-| On-screen menu (libass-drawn, remote / web / API keys) | done, 8 unit tests |
-| Calibration: Resolve-protocol pattern generator, LUT upload, SDR/HDR10 LUTs | done; exact patch values checked end to end; not yet run against real calibration software |
-| Control socket, debug API, web UI (Python) with geometry editor, profiles | done, 16 UI tests; guide in `docs/ui.md` |
-| DeckLink capture | built into the packages (driver found at run time); not run on a card |
-| V4L2 capture (RK3588 HDMI input, USB/PCIe capture cards) | built into the packages; formats, colour and GPU upload tested (lavapipe); not run on a device |
-| RIFE on TensorRT (plugin, package `kestrel-tensorrt`; RTX 20xx–50xx) | builds against TensorRT 10 and 11 headers; plugin loading tested with a stand-in; not run on a GPU |
-| RIFE on ncnn/Vulkan (plugin, package `kestrel-ncnn`; any Vulkan GPU, e.g. GTX 10xx) | done; run end to end on lavapipe (test model with known motion; RIFE graph checked against PyTorch); not run on a real GPU |
-| Offline RIFE prototype (`tools/interp_prototype.py`) | done, self-tested |
-| Training tools (`tools/train/`): film-like examples from high-frame-rate footage, fine-tuning scored through a PyTorch copy of Kestrel's synthesis (checked against the engine), evaluation, export | done; whole chain run on synthetic clips on CPU; no real fine-tune yet |
-| Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | done; packing verified against IEC 61937, not yet heard on a receiver |
-| Hardware decoding (NVDEC / VA-API / Vulkan, CPU fallback) | done; fallback tested, NVDEC needs the real GPU |
-| Packages: `.deb` for Ubuntu 24.04 and 26.04, test builds published from `main` after CI (install, update, going back and purge checked on clean systems) | done |
-| Zero-copy hardware decoding, Dolby Vision beyond libplacebo's mapping | planned |
+| Tone mapping, shape, geometry, scaling, subtitles, on-screen menu | done; films played on GTX 1070, RTX 5070 and RTX 5070 Ti |
+| Direct display output (VK_KHR_display) | done; run at 4K from 23.976 to 60 Hz. 4K120 not tried yet |
+| Window output (X11, with Kodi on a desktop) | done, tested on a virtual X screen |
+| Kodi inside Kestrel | done, in use on a real box; still marked experimental |
+| Hardware decoding (NVDEC / VA-API / Vulkan / V4L2 request, CPU fallback) | NVDEC in use with 4K HDR films; the others not tried on hardware |
+| RIFE on TensorRT (plugin, package `kestrel-tensorrt`; RTX 20xx–50xx) | run on RTX 5070 and 5070 Ti at 960 × 540, 24 → 60 Hz |
+| RIFE on ncnn/Vulkan (plugin, package `kestrel-ncnn`; any Vulkan GPU) | run on GTX 1070 and RTX 5070; the 1070 is too slow for every pair |
+| AI upscaling (ArtCNN) | done; speed on real GPUs not published yet |
+| DeckLink capture | run on a DeckLink 8K Pro up to 4K59.94 HDR |
+| V4L2 capture (RK3588 HDMI input, USB/PCIe capture cards) | formats, colour and GPU upload tested; not run on a device |
+| Blu-ray folders and images, video inside an `.iso` | done, tested with generated discs; not yet with real ones |
+| Network shares | tested against real NFS and Samba servers and Kodi 21.3, in a virtual machine |
+| Sound to a receiver on its own cable | the port lights up and carries sound on a TV; not yet tried with a receiver |
+| Bitstream audio (DD, DD+, TrueHD/Atmos, DTS, DTS-HD MA) | packing verified against IEC 61937, not yet heard on a receiver |
+| Projector lens memories and picture modes (JVC, Sony) | done against fake projectors that check the bytes; not yet run on a real projector |
+| Calibration: pattern generator, LUT upload, SDR/HDR10 LUTs | exact patch values checked end to end; not yet run against real calibration software |
+| Packages for Ubuntu 24.04 and 26.04, apt repository, `kestrel-update` | install, update, going back and purge checked on clean systems after every change; not yet on a real box |
+| Training tools (`tools/train/`) for RIFE on film | whole chain run on synthetic clips; no real fine-tune yet |
+| Deinterlacing, DVDs, disc menus, Dolby Vision with a full second layer (plays as HDR10), zero-copy decoding | not there yet |
 
 ## Install
 
@@ -126,7 +160,9 @@ build/kestreld -c config/kestrel.json -i file:/path/film.mkv -o display
 cd ui && python3 -m kestrel_ui --socket /run/kestrel/kestreld.sock
 ```
 
-More: [install](docs/install.md) · [web UI guide](docs/ui.md) · [calibration](docs/calibration.md) · [training](docs/training.md) · [build & install](docs/build.md) · [hardware](docs/hardware.md) ·
-[architecture](docs/architecture.md) · [debugging](docs/debugging.md) ·
-[interpolation](docs/interpolation.md) · [Kodi](docs/kodi.md) ·
+More: [install](docs/install.md) · [web UI guide](docs/ui.md) · [Kodi, discs and NAS](docs/kodi.md) ·
+[room control & automation](docs/automation.md) · [calibration](docs/calibration.md) ·
+[interpolation](docs/interpolation.md) · [training](docs/training.md) · [hardware](docs/hardware.md) ·
+[build from source](docs/build.md) · [architecture](docs/architecture.md) ·
+[debugging](docs/debugging.md) · [web demo](docs/demo.md) ·
 [capture](docs/capture.md) · [timing & real-time](docs/realtime.md)
