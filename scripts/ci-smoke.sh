@@ -231,6 +231,58 @@ PY
 done
 
 # ---------------------------------------------------------------------------
+say "HLG shows the same light as HDR10"
+# Six patches written twice: as HLG, and as the light HLG means on its 1000-nit
+# reference display in PQ. Also with the AI upscaler, which has its own path.
+python3 - "$WORK" <<'PY'
+import sys
+import numpy as np
+W, H = 320, 180
+KR, KB = 0.2627, 0.0593
+luma = np.array([KR, 1 - KR - KB, KB])
+e = np.zeros((H, W, 3))
+for i, c in enumerate([(.75, .75, .75), (.5, .5, .5), (.25, .25, .25), (.1, .1, .1), (.62, .5, .43), (.5, .05, .05)]):
+    e[i // 3 * 90:i // 3 * 90 + 90, i % 3 * 107:i % 3 * 107 + 107] = c
+a, b, c = .17883277, .28466892, .55991073
+scene = np.where(e <= .5, e * e / 3, (np.exp((np.maximum(e, .5) - c) / a) + b) / 12)
+nits = 1000 * np.maximum(scene @ luma, 1e-9)[..., None] ** .2 * scene
+y = (nits / 10000) ** .1593017578125
+pq = ((.8359375 + 18.8515625 * y) / (1 + 18.6875 * y)) ** 78.84375
+for name, rgb in ("hlg", e), ("pq", pq):
+    Y = rgb @ luma
+    planes = 64 + 876 * Y, 512 + 896 * (rgb[..., 2] - Y) / (2 * (1 - KB)), 512 + 896 * (rgb[..., 0] - Y) / (2 * (1 - KR))
+    open(f"{sys.argv[1]}/{name}.yuv", "wb").write(b"".join(np.round(p).astype("<u2").tobytes() for p in planes) * 12)
+PY
+for t in "hlg arib-std-b67" "pq smpte2084"; do
+    read -r name trc <<<"$t"
+    ffmpeg -loglevel error -y -f rawvideo -pix_fmt yuv444p10le -s 320x180 -r 24 -i "$WORK/$name.yuv" -c:v ffv1 \
+        -color_primaries bt2020 -color_trc "$trc" -colorspace bt2020nc -color_range tv "$WORK/$name.mkv"
+done
+for c in "sdr_bt2020 100 off" "hdr10 1000 off" "sdr_bt2020 100 artcnn_c4f16"; do
+    read -r out peak ai <<<"$c"
+    ok=1
+    for name in hlg pq; do
+        run "$name" -i "file:$WORK/$name.mkv" -o "y4m:$WORK/$name.y4m" -n 3 \
+            -s "{\"display\":{\"width\":640,\"height\":360,\"output\":\"$out\",\"peak_nits\":$peak,\"refresh_hz\":24},\"scaling\":{\"upscale\":true,\"ai_upscaler\":\"$ai\"},\"input\":{\"loop\":false}}" >/dev/null || ok=0
+    done
+    (( ok )) || continue
+    if [[ "$ai" != off ]] && ! grep -qi "artcnn" "$WORK/hlg.log"; then fail "HLG, $ai: the network did not run"; continue; fi
+    if msg=$(python3 - "$WORK/hlg.y4m" "$WORK/pq.y4m" <<'PY'
+import sys
+import numpy as np
+def frame(p):
+    d = open(p, "rb").read()
+    return np.frombuffer(d[-640 * 360 * 6:], "<u2").reshape(3, 360, 640).astype(float)
+a, b = map(frame, sys.argv[1:])
+worst = max(abs(a[:, y:y + 60, x:x + 60].mean((1, 2)) - b[:, y:y + 60, x:x + 60].mean((1, 2))).max()
+            for y in (60, 240) for x in (70, 290, 510))
+print(f"largest difference {worst:.1f} codes")
+sys.exit(0 if worst <= 8 and b[0].max() > 300 else 1)
+PY
+    ); then pass "$out, AI upscaling $ai: $msg"; else fail "$out, AI upscaling $ai: $msg (want 8 or less)"; fi
+done
+
+# ---------------------------------------------------------------------------
 say "Geometry: keystone, fine grid, curved screen, lens, convergence, pattern"
 # The alignment pattern is procedural, so this frame checks the whole warp path
 # (map, inverse, edge anti-aliasing, per-channel convergence) bit for bit.
