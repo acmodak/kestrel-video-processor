@@ -35,6 +35,25 @@ std::string hdmi_device(const std::string &card, const std::string &pcm_id)
     return "hdmi:CARD=" + card + ",DEV=" + pcm_id.substr(5);
 }
 
+bool parse_hdmi_device(const std::string &device, std::string *card, unsigned *number)
+{
+    if (device.rfind("hdmi:", 0) != 0)
+        return false;
+    card->clear();
+    *number = 0;
+    for (size_t at = 5; at < device.size();) {
+        const size_t end = std::min(device.find(',', at), device.size());
+        const std::string arg = device.substr(at, end - at);
+        if (arg.rfind("CARD=", 0) == 0)
+            *card = arg.substr(5);
+        else if (arg.rfind("DEV=", 0) == 0 && arg.size() > 4 && arg.size() < 7 &&
+                 std::all_of(arg.begin() + 4, arg.end(), [](unsigned char c) { return std::isdigit(c); }))
+            *number = unsigned(std::stoi(arg.substr(4)));
+        at = end + 1;
+    }
+    return !card->empty();
+}
+
 int PlaneClaims::claim(uint64_t display, const std::vector<uint32_t> &usable)
 {
     std::lock_guard<std::mutex> lk(m_);

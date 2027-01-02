@@ -266,7 +266,7 @@ struct SubtitleSettings {
 struct AudioSettings {
     std::string device = "default";      // ALSA device, e.g. "hdmi:CARD=NVidia,DEV=0"
     // Light the graphics card's other connected HDMI / DisplayPort outputs with
-    // a black picture: without one, a port to a receiver carries no sound.
+    // a still picture: without one, a port to a receiver carries no sound.
     bool light_ports = false;
     bool passthrough = true;             // send DD / DD+ / DTS / TrueHD / DTS-HD as bitstream
     float delay_ms = 0;                  // lip sync: positive delays the sound

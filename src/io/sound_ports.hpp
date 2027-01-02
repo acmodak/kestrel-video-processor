@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The HDMI ports sound can go to. An HDMI port carries sound only while it
-// carries a picture, so a port that goes to a receiver alone is lit with a black
+// carries a picture, so a port that goes to a receiver alone is lit with a still
 // one (audio.light_ports).
 #pragma once
 #include "gpu/gpu_context.hpp"
@@ -26,8 +26,8 @@ inline std::vector<SoundPort> list_sound_ports() { return {}; }
 #endif
 
 // Its own thread at normal priority: looks every few seconds which ports there
-// are, and lights the ones the picture does not use. Each gets a few black
-// frames and is then left alone (the display keeps showing the last one), so
+// are, and lights the ones the picture does not use. Each gets a still
+// picture and is then left alone (the display keeps showing the last one), so
 // the picture's output is not disturbed.
 class SoundPorts {
 public:

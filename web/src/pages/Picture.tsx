@@ -105,6 +105,9 @@ function SoundOutput() {
   const send = (p: Obj) => void patch(p).catch((e) => toast(errMsg(e)));
   const ports = info?.ports || [];
   const active = ports.filter((p) => p.screen);
+  // Two screens of one model have one name: add the port's number then.
+  const nameOf = (p: { device: string; screen: string }) =>
+    active.filter((q) => q.screen === p.screen).length > 1 ? `${p.screen} (sound port ${p.device.split("DEV=")[1]})` : p.screen;
   const known = ports.some((p) => p.device === device);
   // With a second screen connected, the picture must keep to this one.
   const setLight = (on: boolean) =>
@@ -123,7 +126,7 @@ function SoundOutput() {
         <Row name="Send it to">
           <select aria-label="Send the sound to" value={device} onChange={(e) => send({ audio: { device: e.target.value } })}>
             {!active.some((p) => p.device === device) && <option value={device}>{known ? `${device} (nothing active)` : device || "not set"}</option>}
-            {active.map((p) => <option key={p.device} value={p.device}>{p.screen}</option>)}
+            {active.map((p) => <option key={p.device} value={p.device}>{nameOf(p)}</option>)}
           </select>
         </Row>
       )}

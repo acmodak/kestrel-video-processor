@@ -18,6 +18,10 @@ int choose_display(const std::vector<std::string> &names, const std::string &wan
 // device is not an HDMI port.
 std::string hdmi_device(const std::string &card, const std::string &pcm_id);
 
+// The other way round, with or without more arguments: false when `device` is
+// not such a name.
+bool parse_hdmi_device(const std::string &device, std::string *card, unsigned *number);
+
 // A plane belongs to one display at a time. The picture's output gives its
 // surface back for a moment at every mode switch: without this, a port lit for
 // sound could take its plane then.

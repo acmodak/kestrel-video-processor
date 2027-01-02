@@ -105,7 +105,7 @@ export const LABELS: Record<string, [string, string?]> = {
   "input.home": ["After a film", "What the screen goes back to when a film stops"],
   "input.loop": ["Loop file"],
   "input.hwdec": ["Hardware decoding", "Auto tries the Nvidia decoder first, then VA-API, Vulkan and V4L2 request (ARM boards), then the CPU"],
-  "audio.light_ports": ["Turn on the port to the receiver", "For a cable that goes from the graphics card straight to a receiver. HDMI carries sound only together with a picture, so Kestrel sends a black one to every connected port that does not show the film"],
+  "audio.light_ports": ["Turn on the port to the receiver", "For a cable that goes from the graphics card straight to a receiver. HDMI carries sound only together with a picture, so Kestrel sends a still one to every connected port that does not show the film"],
   "output.display_name": ["Screen", "Which connected screen shows the picture, by name. Used at the next start"],
   "audio.device": ["Audio device", "ALSA name of the HDMI output, e.g. hdmi:CARD=NVidia,DEV=0 (aplay -L lists them)"],
   "audio.passthrough": ["Bitstream", "Send Dolby / DTS untouched for the receiver to decode (Atmos, DTS:X)"],

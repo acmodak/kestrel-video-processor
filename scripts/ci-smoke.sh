@@ -1650,6 +1650,7 @@ PY
     }
     ALL='["RECEIVER (HDMI-1)"]'
     lit "$ALL" && pass "picture on the named screen, the other port lit" || fail "displays: wrong ports"
+    grep -q "lit for sound: Kestrel card" "$WORK/fd.log" && pass "the lit port shows Kestrel's card" || fail "displays: no card on the port"
     echo 'SCREEN 4K (HDMI-0)' >"$WORK/displays"; lit '[]' && pass "unplugged: let go" || fail "displays: unplugging"
     both; lit "$ALL" && pass "plugged in again: lit again" || fail "displays: plugging in again"
     for m in 1920,1080,true 640,360,false 1920,1080,true; do

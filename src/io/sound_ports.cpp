@@ -2,6 +2,7 @@
 #include "io/sound_ports.hpp"
 #include "core/log.hpp"
 #include "io/display_planes.hpp"
+#include "osd/osd_render.hpp"
 
 #include <libplacebo/swapchain.h>
 
@@ -16,6 +17,7 @@ struct SoundPorts::Lit {
     std::string name;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     pl_swapchain sw = nullptr;
+    bool card = false; // shows the panel, else plain black
 };
 
 namespace {
@@ -30,6 +32,54 @@ VkDisplayModePropertiesKHR sound_mode(const std::vector<VkDisplayModePropertiesK
     };
     return *std::min_element(modes.begin(), modes.end(),
                              [&](auto &a, auto &b) { return distance(a) < distance(b); });
+}
+
+// What a lit port shows: a small panel on black that says what the port is for.
+// Opaque RGBA.
+std::vector<uint8_t> port_picture(const std::string &name, const std::string &film_on, int w, int h)
+{
+    std::vector<uint8_t> px(size_t(w) * h * 4, 0);
+    for (size_t i = 3; i < px.size(); i += 4)
+        px[i] = 255;
+    MenuView v;
+    v.title = "Kestrel";
+    auto line = [&](const char *label, const std::string &value) {
+        MenuLine l;
+        l.label = label;
+        l.value = value;
+        l.info = true;
+        v.lines.push_back(l);
+    };
+    line("This port is on", "for sound");
+    line("Port", name);
+    if (!film_on.empty())
+        line("The film is on", film_on);
+    OsdRenderer osd;
+    const SubImage im = osd.render(v, RectF{0, 0, float(w), float(h)}, 1.0f);
+    for (int y = std::max(0, -im.y); y < im.h && im.y + y < h; y++)
+        for (int x = std::max(0, -im.x); x < im.w && im.x + x < w; x++) {
+            const uint8_t *s = &im.rgba[(size_t(y) * im.w + x) * 4];
+            uint8_t *d = &px[(size_t(im.y + y) * w + im.x + x) * 4];
+            for (int c = 0; c < 3; c++)
+                d[c] = uint8_t(s[c] * s[3] / 255);
+        }
+    return px;
+}
+
+// nullptr: the card cannot copy it to the screen, which then stays black.
+pl_tex upload_picture(pl_gpu gpu, const std::vector<uint8_t> &px, int w, int h)
+{
+    pl_fmt fmt = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 8, pl_fmt_caps(PL_FMT_CAP_BLITTABLE | PL_FMT_CAP_SAMPLEABLE));
+    if (!fmt)
+        return nullptr;
+    pl_tex_params tp{};
+    tp.w = w;
+    tp.h = h;
+    tp.format = fmt;
+    tp.sampleable = true;
+    tp.blit_src = true;
+    tp.initial_data = px.data();
+    return pl_tex_create(gpu, &tp);
 }
 
 } // namespace
@@ -133,15 +183,34 @@ void SoundPorts::update_lit(bool want)
                 int w = got.width, h = got.height;
                 bool ok = l.sw && pl_swapchain_resize(l.sw, &w, &h);
                 const float black[4] = {0, 0, 0, 1};
+                pl_tex card = nullptr;
+                if (ok) {
+                    std::string film_on;
+                    for (auto &o : now)
+                        if (o.display == picture_)
+                            film_on = o.name;
+                    card = upload_picture(ctx_->gpu(), port_picture(d.name, film_on, w, h), w, h);
+                }
                 for (int i = 0; ok && i < 2; i++) {
                     pl_swapchain_frame f{};
                     ok = pl_swapchain_start_frame(l.sw, &f);
                     if (ok) {
-                        pl_tex_clear(ctx_->gpu(), f.fbo, black);
+                        if (card && f.fbo->params.blit_dst) {
+                            pl_tex_blit_params bp{};
+                            bp.src = card;
+                            bp.dst = f.fbo;
+                            bp.src_rc = {0, 0, 0, w, h, 1};
+                            bp.dst_rc = f.flipped ? pl_rect3d{0, h, 0, w, 0, 1} : pl_rect3d{0, 0, 0, w, h, 1};
+                            pl_tex_blit(ctx_->gpu(), &bp);
+                            l.card = true;
+                        } else {
+                            pl_tex_clear(ctx_->gpu(), f.fbo, black);
+                        }
                         ok = pl_swapchain_submit_frame(l.sw);
                         pl_swapchain_swap_buffers(l.sw);
                     }
                 }
+                pl_tex_destroy(ctx_->gpu(), &card);
                 if (!ok)
                     problem = "the graphics card refused the picture";
             }
@@ -156,7 +225,8 @@ void SoundPorts::update_lit(bool want)
             KLOGW("audio", "cannot light the port of %s for sound: %s", d.name.c_str(), problem);
             continue;
         }
-        KLOGI("audio", "port of %s lit for sound: black, %dx%d @ %.3f Hz", d.name.c_str(), got.width, got.height,
+        KLOGI("audio", "port of %s lit for sound: %s, %dx%d @ %.3f Hz", d.name.c_str(),
+              l.card ? "Kestrel card" : "black", got.width, got.height,
               got.refresh);
         lit_.push_back(std::move(l));
     }

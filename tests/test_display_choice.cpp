@@ -36,4 +36,12 @@ TEST(hdmi_device_names)
     CHECK(hdmi_device("PCH", "ALC897 Analog").empty());
     CHECK(hdmi_device("PCH", "HDMI ").empty());
     CHECK(hdmi_device("", "HDMI 0").empty());
+
+    std::string card;
+    unsigned n = 9;
+    CHECK(parse_hdmi_device("hdmi:CARD=NVidia,DEV=2", &card, &n) && card == "NVidia" && n == 2);
+    CHECK(parse_hdmi_device("hdmi:CARD=PCH", &card, &n) && card == "PCH" && n == 0);
+    CHECK(parse_hdmi_device("hdmi:CARD=NVidia,DEV=1,AES0=6", &card, &n) && n == 1);
+    CHECK(!parse_hdmi_device("default", &card, &n));
+    CHECK(!parse_hdmi_device("hdmi:", &card, &n));
 }

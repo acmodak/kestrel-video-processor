@@ -19,6 +19,31 @@ namespace {
 
 void quiet_alsa(const char *, int, const char *, int, const char *, ...) {}
 
+// An HDMI port can be muted in the driver, and is on a fresh system: then
+// everything plays, and nothing is heard.
+static void unmute_hdmi(const std::string &device)
+{
+    std::string card;
+    unsigned number = 0;
+    snd_ctl_t *ctl = nullptr;
+    if (!parse_hdmi_device(device, &card, &number) || snd_ctl_open(&ctl, ("hw:" + card).c_str(), SND_CTL_NONBLOCK) < 0)
+        return;
+    snd_ctl_elem_value_t *v;
+    snd_ctl_elem_value_alloca(&v);
+    snd_ctl_elem_value_set_interface(v, SND_CTL_ELEM_IFACE_MIXER);
+    snd_ctl_elem_value_set_name(v, "IEC958 Playback Switch");
+    snd_ctl_elem_value_set_index(v, number);
+    if (snd_ctl_elem_read(ctl, v) >= 0 && !snd_ctl_elem_value_get_boolean(v, 0)) {
+        snd_ctl_elem_value_set_boolean(v, 0, 1);
+        const int err = snd_ctl_elem_write(ctl, v);
+        if (err < 0)
+            KLOGW("audio", "'%s' is muted and cannot be unmuted: %s", device.c_str(), snd_strerror(err));
+        else
+            KLOGI("audio", "'%s' was muted: unmuted", device.c_str());
+    }
+    snd_ctl_close(ctl);
+}
+
 class AlsaSink final : public AudioSink {
 public:
     explicit AlsaSink(std::string dev) : dev_(std::move(dev)) {}
@@ -39,6 +64,7 @@ public:
             snd_pcm_close(pcm_);
             pcm_ = nullptr;
         }
+        unmute_hdmi(dev_);
         // Bitstreams need the IEC 958 "non-audio" flag on HDMI / S/PDIF devices.
         std::string dev = dev_;
         if (bitstream && (dev.rfind("hdmi", 0) == 0 || dev.rfind("iec958", 0) == 0))
